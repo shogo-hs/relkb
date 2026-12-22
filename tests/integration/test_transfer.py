@@ -1301,10 +1301,12 @@ def test_a_document_cut_short_while_importing_is_not_left_behind(
     monkeypatch.setenv("RELKB_HOME", str(new.root))
 
     sync = os.fsync
+    written: list[str] = []
 
     def full(descriptor: int) -> None:
         # 文書の一時ファイルを書いたところで、空きが無くなる
         if new.docs.exists() and any(new.docs.iterdir()):
+            written.extend(path.name for path in new.docs.iterdir())
             raise OSError(28, "No space left on device")
         sync(descriptor)
 
@@ -1312,6 +1314,8 @@ def test_a_document_cut_short_while_importing_is_not_left_behind(
         patch.setattr(os, "fsync", full)
         assert main(["import", str(tmp_path / "some")]) == 1
 
+    # 電源が落ちて残っても、置き場を開くときに片付く名前にする
+    assert [name.startswith(".relkb-tmp-") for name in written] == [True]
     # 切れた文書が残ると、やり直しても「既にある」とみなして写し直さない
     assert list(new.docs.iterdir()) == []
     new.store.rename(tmp_path / "aside")

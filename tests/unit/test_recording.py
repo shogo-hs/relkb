@@ -3,7 +3,7 @@ from dataclasses import replace
 import pytest
 
 from relkb.domain.entities.operations import RawCall, Vocab
-from relkb.domain.services.ops_rules import vocab_problems
+from relkb.domain.services.ops_rules import MAX_PATTERN, vocab_problems
 from relkb.domain.services.recording import (
     MAX_MATCHED,
     cut,
@@ -139,6 +139,15 @@ def test_broken_or_exploding_pattern_is_rejected(pattern: str) -> None:
 )
 def test_ordinary_patterns_are_accepted(pattern: str) -> None:
     assert vocab_problems([Vocab("ふつう", "read", pattern, "")]) == []
+
+
+def test_a_pattern_of_the_longest_length_is_still_looked_into() -> None:
+    pattern = "(" + "a|" * 248 + "a)+"
+
+    assert len(pattern) == MAX_PATTERN
+    assert [p.reason for p in vocab_problems([Vocab("ぴったり", "read", pattern, "")])] == [
+        "bad_value"
+    ]
 
 
 def test_a_pattern_that_is_too_long_is_refused_without_looking_into_it() -> None:
