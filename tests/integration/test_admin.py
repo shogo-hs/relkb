@@ -6,6 +6,7 @@ import json
 import re
 import secrets
 import socket
+import sys
 import threading
 import urllib.error
 import urllib.request
@@ -118,18 +119,20 @@ class Answer:
         return found
 
 
-def start_admin(home: Home, clock: FakeClock, ticks: Callable[[], float] | None = None) -> Admin:
+def start_admin(
+    home: Home, clock: FakeClock, ticks: Callable[[], float] | None = None, port: int = 0
+) -> Admin:
     # 渡さなければ、期限を測る時計も FakeClock と一緒に進む
     ticks = ticks or (lambda: clock.now.timestamp())
-    server = Server(home, 0, clock, admin=AdminPort(0, ORIGIN), ticks=ticks)
+    server = Server(home, 0, clock, admin=AdminPort(port, ORIGIN), ticks=ticks)
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     wait_until(lambda: server.started or not thread.is_alive())
     assert server.started
     assert server.address is not None and server.admin_address is not None
     assert server.public_address is None
-    port = server.address[1]
-    private = Running(f"http://127.0.0.1:{port}/mcp", home.token(), port)
+    private_port = server.address[1]
+    private = Running(f"http://127.0.0.1:{private_port}/mcp", home.token(), private_port)
     return Admin(f"http://127.0.0.1:{server.admin_address[1]}", server, thread, private)
 
 
@@ -1362,23 +1365,44 @@ def refused_start(home: Home, port: int) -> str:
 def test_the_screen_holds_the_same_port_on_both_loopback_addresses(admin: Admin) -> None:
     # ブラウザは http://localhost を ::1 から先に試す。空けておくと、別のプロセスが画面を横取りできる
     port = int(admin.url.rpartition(":")[2])
+    screen = replace(admin, url=f"http://[::1]:{port}")
 
-    page = send(replace(admin, url=f"http://[::1]:{port}"), "/passkeys")
+    page = send(screen, "/passkeys")
 
     assert page.status == 200 and "登録済みのパスキー: 0 本" in page.text
-    for family, host in ((socket.AF_INET6, "::1"), (socket.AF_INET6, "::")):
-        with socket.socket(family) as other, pytest.raises(OSError) as taken:
+    for host in ("::1", "::"):
+        with socket.socket(socket.AF_INET6) as other:
             other.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             other.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-            other.bind((host, port))
-        assert taken.value.errno == errno.EADDRINUSE
+            if host == "::" and sys.platform == "darwin":
+                # macOS では :: でも待ち受けられるが、[::1] への接続は画面に届く
+                other.bind((host, port))
+                other.listen()
+                page = send(screen, "/passkeys")
+                assert page.status == 200 and "登録済みのパスキー: 0 本" in page.text
+                continue
+            with pytest.raises(OSError) as taken:
+                other.bind((host, port))
+            assert taken.value.errno == errno.EADDRINUSE
     # 今の口は 127.0.0.1 だけのまま
     with pytest.raises(ConnectionRefusedError):
         socket.create_connection(("::1", admin.private.port), WAIT)
 
 
 @pytest.mark.usefixtures("ipv6")
-@pytest.mark.parametrize("host", ["::1", "::", "127.0.0.1"])
+@pytest.mark.parametrize(
+    "host",
+    [
+        "::1",
+        pytest.param(
+            "::",
+            marks=pytest.mark.skipif(
+                sys.platform == "darwin", reason="macOS では :: が使用中でも [::1] を取れる"
+            ),
+        ),
+        "127.0.0.1",
+    ],
+)
 def test_a_process_already_on_either_loopback_address_stops_the_start(
     home: Home, host: str
 ) -> None:
@@ -1391,6 +1415,23 @@ def test_a_process_already_on_either_loopback_address_stops_the_start(
     where = "127.0.0.1" if host == "127.0.0.1" else "[::1]"
     assert text.startswith(f"{where}:{port} で待ち受けられない（Address already in use）")
     assert "RELKB_ADMIN_PORT" in text
+
+
+@pytest.mark.usefixtures("ipv6")
+@pytest.mark.skipif(sys.platform != "darwin", reason="ほかの OS では起動を断る")
+def test_on_macos_the_screen_wins_over_a_process_already_on_every_address(
+    home: Home, clock: FakeClock
+) -> None:
+    with socket.create_server(("::", 0), family=socket.AF_INET6, reuse_port=True) as other:
+        port = other.getsockname()[1]
+        handle = start_admin(home, clock, port=port)
+        try:
+            page = send(replace(handle, url=f"http://[::1]:{port}"), "/passkeys")
+        finally:
+            handle.server.stop()
+            handle.thread.join(WAIT)
+
+    assert page.status == 200 and "登録済みのパスキー: 0 本" in page.text
 
 
 @pytest.mark.parametrize("code", [errno.EAFNOSUPPORT, errno.EADDRNOTAVAIL])
