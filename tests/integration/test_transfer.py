@@ -1,6 +1,7 @@
 import json
 import re
 import shutil
+import stat
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -304,10 +305,14 @@ def test_import_checks_the_rules_and_leaves_no_store(
     for index, values in change.items():
         rows[index].update(values)
     rewrite(folder, rows)
+    capsys.readouterr()
 
     assert main(["import", str(folder)]) == 1
 
-    assert message in capsys.readouterr().err
+    printed = capsys.readouterr()
+    # 取り込みをやめたことから、標準エラーにだけ出す
+    assert (printed.out, printed.err.startswith("取り込みをやめた")) == ("", True)
+    assert message in printed.err
     assert not home.store.exists()
 
 
@@ -1001,15 +1006,17 @@ def test_aliases_survive_export_and_import(home: Home, clock: FakeClock, tmp_pat
 
 
 @pytest.mark.parametrize(
-    "aliases",
+    ("aliases", "why"),
     [
         # 見えない書式文字を混ぜた別名は、見た目が同じで名前の一意を破る
-        ["pgvector\u200b"],
+        (["pgvector\u200b"], "e1: bad_value"),
         # 文字列を、1 文字ずつの別名として読まない
-        "RA",
+        ("RA", "entities.jsonl の 1 行目が読めない: リストの欄に str が入っている"),
     ],
 )
-def test_import_refuses_a_bad_alias(home: Home, clock: FakeClock, aliases: object) -> None:
+def test_import_refuses_a_bad_alias(
+    home: Home, clock: FakeClock, capsys: pytest.CaptureFixture[str], aliases: object, why: str
+) -> None:
     kb = open_knowledge_base(home, clock)
     kb.remember(
         CALLER, fact("保存先はフォルダの形にする", about=[{"name": "relate", "definition": "DB"}])
@@ -1020,6 +1027,7 @@ def test_import_refuses_a_bad_alias(home: Home, clock: FakeClock, aliases: objec
     home.store.rename(home.root / "store.old")
 
     assert main(["import"]) == 1
+    assert why in capsys.readouterr().err
     assert not home.store.exists()
 
 
@@ -1141,6 +1149,23 @@ def test_a_store_that_cannot_be_read_is_told_in_one_line(
     assert advice in line
 
 
+def test_a_store_error_of_several_lines_stops_the_start_with_its_first_line(
+    home: Home, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: object, **__: object) -> None:
+        raise relate.OperationalError("storage error: 1 行目\n2 行目の詳しい中身")
+
+    open_knowledge_base(home, clock).close()
+    monkeypatch.setattr("relkb.adapters.home.RelateStore", broken)
+
+    with pytest.raises(StoreBehindError) as refused:
+        open_knowledge_base(home, clock)
+
+    assert str(refused.value).startswith(
+        f"保存先（{home.store}）を開けない（storage error: 1 行目）。"
+    )
+
+
 @pytest.mark.parametrize("left", [b"", b"abc"])
 @pytest.mark.parametrize("name", ["store", "ops"])
 def test_a_log_left_empty_by_a_full_disk_is_named_and_can_be_moved_away(
@@ -1257,3 +1282,35 @@ def test_the_documents_of_an_export_come_back_with_import(
 
     assert f"文書 1 本を {new.docs} に写した" in capsys.readouterr().err
     assert (new.docs / "d1.md").read_bytes() == (home.docs / "d1.md").read_bytes()
+    assert stat.S_IMODE(new.docs.stat().st_mode) == 0o700
+
+
+def test_import_keeps_the_documents_at_hand_and_does_not_bring_back_purged_ones(
+    kb: KnowledgeBase, home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for number, text in enumerate(
+        ["料金は月 100 円です。", "会場は横浜の本社です。", "窓口は佐藤さんです。"], start=1
+    ):
+        url = f"https://example.com/{number}"
+        original(kb, url, text)
+        assert kb.remember(CALLER, fact(text, sources=[{"locator": url, "quote": text}])).ok
+    assert kb.retire(CALLER, "c2", "誤登録").ok
+    purged = kb.docs.meta(2)
+    assert purged is not None
+    kb.store.purge([2], [purged], at="2026-12-20T07:00:00Z", proposal=None, reason="誤登録")
+    # 消した文書（d2）のファイルが、片付ける前の置き場から写されて残っている
+    folder = tmp_path / "out"
+    write_snapshot(folder, kb.store.snapshot(with_calls=False), with_calls=False)
+    shutil.copytree(home.docs, folder / "docs")
+    assert (folder / "docs" / "d2.md").is_file()
+    new = Home(tmp_path / "new")
+    new.docs.mkdir(parents=True)
+    (new.docs / "d1.md").write_text("手元で直した d1", encoding="utf-8")
+    monkeypatch.setenv("RELKB_HOME", str(new.root))
+
+    assert main(["import", str(folder)]) == 0
+
+    assert {path.name: path.read_text(encoding="utf-8") for path in new.docs.iterdir()} == {
+        "d1.md": "手元で直した d1",
+        "d3.md": (home.docs / "d3.md").read_text(encoding="utf-8"),
+    }

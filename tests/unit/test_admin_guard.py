@@ -10,6 +10,7 @@ import pytest
 from relkb.adapters.inbound.admin import (
     CHALLENGE_SECONDS,
     MAX_BODY,
+    MAX_PATH,
     AdminPort,
     Challenges,
     guard_admin,
@@ -122,6 +123,16 @@ def test_a_request_without_a_host_is_misdirected(capsys: pytest.CaptureFixture[s
     assert "承認画面: 421 127.0.0.1 /sweep" in capsys.readouterr().err
 
 
+def test_a_request_from_an_unknown_peer_is_still_refused(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # すぐ切れた接続では、相手のアドレスが取れないことがある
+    passed = run_guard({**request(), "client": None}, chunk(b"{}"))
+
+    assert (passed.status, passed.seen) == (421, [])
+    assert capsys.readouterr().err == "承認画面: 421 送信元不明 /sweep\n"
+
+
 def test_a_refused_path_cannot_control_the_terminal(capsys: pytest.CaptureFixture[str]) -> None:
     run_guard({**request(), "path": "/\x1b[2K\u202ex"}, chunk(b"{}"))
 
@@ -138,6 +149,10 @@ def test_a_path_too_long_for_this_screen_is_not_found(capsys: pytest.CaptureFixt
     assert capsys.readouterr().err == f"承認画面: 404 127.0.0.1 {path[:100]}…\n"
     longest = "/p/" + "9" * 19 + "/options"
     assert run_guard({**request(*GOOD), "path": longest}, chunk(b"{}")).status == 200
+    # 断るのは、上限を超えたときだけ
+    for length, status in ((MAX_PATH, 200), (MAX_PATH + 1, 404)):
+        path = "/p/".ljust(length, "1")
+        assert run_guard({**request(*GOOD), "path": path}, chunk(b"{}")).status == status
 
 
 @pytest.mark.parametrize("method", ["GET", "HEAD"])

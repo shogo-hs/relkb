@@ -53,6 +53,10 @@ def mask(text: str) -> str:
         (f"APP_CREDENTIALS={W} run", "APP_CREDENTIALS=*** run"),
         (f"API_KEY_STAGING={W} run", "API_KEY_STAGING=*** run"),
         (f"DB_PASSWORD={'12' * 3} run", "DB_PASSWORD=*** run"),
+        # 伏せた印と同じ長さの値も伏せる
+        (f"DB_PASSWORD={W[:3]} run", "DB_PASSWORD=*** run"),
+        # 数に英字が付いた値は、数ではない
+        (f"API_TOKEN=X{'12' * 4} run", "API_TOKEN=*** run"),
         (f"aws_secret_access_key = {W}\nregion = x", "aws_secret_access_key = ***\nregion = x"),
         (f"password: {W}\nuser: a", "password: ***\nuser: a"),
         (f'{{"user": "a", "password": "{W}"}}', '"password": ***}'),
@@ -63,6 +67,8 @@ def mask(text: str) -> str:
         (f"AccountKey={V}==;x=1", "AccountKey=***;x=1"),
         (f"sed -i 's/PASSWORD=.*/PASSWORD={W}/' .env", "PASSWORD=***"),
         (f"run key={V}", "key=***"),
+        (f"run key='{V}' x", "key=*** x"),
+        (f'{{"user": "a", "key": "{V}"}}', '"key": ***}'),
         # オプション
         (f"run --password {W} x", "--password *** x"),
         (f"run --password={W} x", "--password=*** x"),
@@ -106,6 +112,8 @@ def mask(text: str) -> str:
         (f"DB_PASSWORD=app.{W} run", "DB_PASSWORD=*** run"),
         # 前のコマンドの $( … ) の中の gcloud は、このコマンドの名前ではない
         (f"hook --project $(gcloud config get-value project) --secret {W}", "--secret ***"),
+        # gcloud の --secret に渡す名前は残しても、そのあとのトークンは伏せる
+        ("gcloud run --secret X " + "gh" + "p_" + "a1" * 18, "--secret X ***"),
         # 名前の後ろの番号
         (f"DB_PASSWORD2={W} run", "DB_PASSWORD2=*** run"),
         (f"TOKEN1={W} run", "TOKEN1=*** run"),
@@ -160,6 +168,7 @@ def test_secret_values_are_masked(text: str, expected: str) -> None:
         "python -m tokenize a.py && tokenizer=fast run --tokenizer bert",
         "run --max-tokens 4096 && MAX_TOKENS=4096 run",
         'body = {"max_tokens": 4096, "key": "PROJ-12"}',
+        'body = {"max_tokens": "4096"}',
         # 値ではなく、変数やコマンドで渡しているもの
         'curl -H "Authorization: Bearer $TOKEN" u && curl -u "$U:$P" u',
         'headers = {"Authorization": f"Bearer {token}", "Cookie": ""}',
@@ -224,6 +233,22 @@ def test_a_value_found_once_is_masked_everywhere() -> None:
         "SITE_KEY=***",
         "postgres",
     ]
+
+
+@pytest.mark.parametrize("form", ['API_KEY="{}" run', "API_KEY='{}' run", 'API_KEY=\\"{}\\" run'])
+def test_a_quoted_value_is_masked_elsewhere_without_its_quotes(form: str) -> None:
+    # 外すのは囲む引用符だけ。値の端の字まで外すと、ほかの文にその字が残る
+    value = f"X{V}X"
+    hide = masker([form.format(value)])
+
+    assert hide(f"auth failed for key {value}") == "auth failed for key ***"
+
+
+def test_a_value_that_starts_with_another_value_is_masked_to_its_end() -> None:
+    # 短いほうから探すと、長いほうの残りが伏せられずに残る
+    hide = masker([f"API_KEY={V}", f"SITE_KEY={V}{W}"])
+
+    assert hide(f"auth failed for {V}{W} and {V}") == "auth failed for *** and ***"
 
 
 @pytest.mark.parametrize(

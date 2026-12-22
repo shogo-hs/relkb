@@ -480,7 +480,9 @@ def test_merge_command_reports_a_broken_pack(
     (folder / "sources.jsonl").write_text("", encoding="utf-8")
 
     assert main(["merge", str(folder)]) == 1
-    assert "参照の先が無い" in capsys.readouterr().err
+    printed = capsys.readouterr()
+    assert printed.out == ""
+    assert "足すのをやめた" in printed.err and "参照の先が無い" in printed.err
 
 
 def test_merge_does_not_run_while_a_server_holds_the_folder(
@@ -1430,6 +1432,8 @@ def test_export_tells_which_inferences_were_left_out_and_merge_succeeds(
     put(kb, "京都は紅葉が有名", about=[OTHER])
     seed(kb)
     infer(kb, "紅葉の時期は窓口が混む", "c1", "自治体")
+    put(kb, "十二月は雪が降る")  # c4（対象が無い）
+    infer(kb, "雪の日は電話で済ませる", "c4", "自治体")
     kb.close()
     folder = tmp_path / "out"
     monkeypatch.setenv("RELKB_HOME", str(source.root))
@@ -1440,6 +1444,8 @@ def test_export_tells_which_inferences_were_left_out_and_merge_succeeds(
     assert "根拠が書き出しに入らない推論は外した" in err
     assert "c3 [推論] 紅葉の時期は窓口が混む" in err
     assert "根拠: c1（対象: 旅行）" in err
+    assert "c5 [推論] 雪の日は電話で済ませる" in err
+    assert "根拠: c4（対象: なし）" in err
     assert "根拠の対象も --about に足すと、一緒に書き出せる" in err
 
     monkeypatch.setenv("RELKB_HOME", str(tmp_path / "dest"))

@@ -1,5 +1,6 @@
 """長さと件数の上限。境目（ちょうどは通り、1 つ多いと断る）を値で確かめる。"""
 
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 
@@ -257,6 +258,18 @@ def test_long_query_is_refused_without_reporting_it_as_empty(kb: KnowledgeBase) 
     # 長すぎる問いは語に区切らずに断るので、空白だけの長い問いも too_long だけになる
     assert kb.search(CALLER, " " * 2001).text.splitlines() == ["rejected: too_long", QUERY_ADVICE]
     assert reason(kb.search(CALLER, " " * 2000)) == "rejected: empty_query"
+
+
+def test_long_query_is_refused_before_it_is_split_into_words(kb: KnowledgeBase) -> None:
+    # 並べ替えの要る結合文字が続く問いは、そろえる時間が字数の 2 乗で延び、そのあいだサーバー全体が止まる
+    query = "a" + "\u0301\u0316" * 100_000
+
+    # CPU の時間で見る（ほかの処理やディスクを待つ時間を数えない）
+    started = time.process_time()
+    refused = kb.search(CALLER, query)
+
+    assert refused.text.splitlines() == ["rejected: too_long", QUERY_ADVICE]
+    assert time.process_time() - started < 2
 
 
 def test_call_record_cuts_the_client_name_and_the_query(kb: KnowledgeBase) -> None:

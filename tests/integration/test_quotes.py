@@ -1090,6 +1090,19 @@ def test_a_quote_typed_with_plain_punctuation_matches_an_english_original(
     assert kb.docs.body(1) == body
 
 
+def test_a_new_quote_that_glues_two_table_cells_is_refused(kb: KnowledgeBase) -> None:
+    # 12 と 34 のマスを、原文に無い 1234 として通さない（ADR 0026）
+    original(kb, "売上（百万円）の合計は\t12\t34\n", "2026-11-25T00:00:00Z")
+
+    glued = kb.remember(
+        CALLER, fact("売上の主張", sources=[cite(URL, "売上（百万円）の合計は1234")])
+    )
+
+    assert reason(glued) == "rejected: quote_not_found"
+    spaced = cite(URL, "売上（百万円）の合計は 12 34")
+    assert kb.remember(CALLER, fact("売上の主張", sources=[spaced])).ok
+
+
 @pytest.mark.parametrize("quote", ["東京の担当は営業部\u200b", "\u200b東京の担当は営業部"])
 def test_invisible_characters_do_not_count_toward_the_ten_characters(
     kb: KnowledgeBase, quote: str

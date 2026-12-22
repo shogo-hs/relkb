@@ -339,6 +339,8 @@ def test_word_forms_share_a_stem(words: str) -> None:
         "one",
         "安定",
         "gptqhq5",
+        # 数字の混ざる語（コミットの番号など）は、語尾に見える字も番号のうち
+        "4f2a9ce",
     ],
 )
 def test_words_that_only_look_inflected_are_left_alone(word: str) -> None:

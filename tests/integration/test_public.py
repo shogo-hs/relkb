@@ -276,6 +276,21 @@ def test_the_public_token_file_is_private(home: Home) -> None:
     assert home.public_token() == token
 
 
+def test_a_broken_public_token_file_stops_the_start(
+    home: Home, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("RELKB_PORT", "0")
+    monkeypatch.setenv("RELKB_PUBLIC_PORT", "0")
+    monkeypatch.setenv("RELKB_PUBLIC_HOSTS", PUBLIC_HOST)
+    home.root.mkdir(parents=True)
+    home.public_token_file.write_text("abc\n", encoding="utf-8")
+    assert main(["serve"]) == 1
+    last = capsys.readouterr().err.splitlines()[-1]
+    # 合言葉と公開トークンのどちらを作り直すのかを名指しし、中身は書き換えない
+    assert last.startswith(f"公開トークンのファイル（{home.public_token_file}）の形が違う")
+    assert home.public_token_file.read_text(encoding="utf-8") == "abc\n"
+
+
 def test_without_the_setting_only_one_port_is_opened(
     home: Home, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:

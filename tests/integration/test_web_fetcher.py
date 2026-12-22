@@ -15,6 +15,7 @@ import subprocess
 import tarfile
 import threading
 import time
+import tracemalloc
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -588,12 +589,17 @@ def test_refuses_one_byte_over_the_limit(site: Site) -> None:
     fetcher, _ = make(site)
     error = failure(fetcher, "http://example.org/")
     assert (error.failure, error.reason) == (FetchFailure.TOO_LARGE, "too_long")
+    assert "5 MiB" in str(error)
 
 
-@pytest.mark.parametrize("declared", [len(TEXT.encode()) + 1, MAX_BYTES * 2])
-def test_a_body_shorter_than_its_length_is_not_the_whole_page(site: Site, declared: int) -> None:
+@pytest.mark.parametrize(
+    ("size", "declared"), [(300, 301), (300, MAX_BYTES * 2), (MAX_BYTES, MAX_BYTES + 1)]
+)
+def test_a_body_shorter_than_its_length_is_not_the_whole_page(
+    site: Site, size: int, declared: int
+) -> None:
     # 名乗った長さだけで大きすぎるとは断らず、途中で切れたページとして断る
-    site.routes["/"] = reply(TEXT, headers={"Content-Length": str(declared)})
+    site.routes["/"] = reply(b"a" * size, headers={"Content-Length": str(declared)})
     fetcher, _ = make(site)
     assert failure(fetcher, "http://example.org/").failure is FetchFailure.UNREACHABLE
 
@@ -677,13 +683,29 @@ def test_a_gzip_cut_short_is_refused_unless_it_is_an_error_page(site: Site) -> N
 def test_limits_the_unpacked_size(site: Site) -> None:
     bomb = gzip.compress(b"a" * (MAX_BYTES + 1))
     site.routes["/"] = reply(bomb, headers={"Content-Encoding": "gzip"})
-    site.routes["/exact"] = reply(
-        gzip.compress(b"a" * MAX_BYTES), headers={"Content-Encoding": "x-gzip"}
-    )
+    exact = gzip.compress(b"a" * MAX_BYTES)
+    site.routes["/exact"] = reply(exact, headers={"Content-Encoding": "x-gzip"})
+    # 末尾の 8 バイト（検査の値と長さ）が無いので、続きがあったのかが分からない
+    site.routes["/cut"] = reply(exact[:-8], headers={"Content-Encoding": "gzip"})
     fetcher, _ = make(site)
     assert len(bomb) < 64 * 1024
     assert failure(fetcher, "http://example.org/").failure is FetchFailure.TOO_LARGE
     assert len(fetcher.fetch("http://example.org/exact").text) == MAX_BYTES
+    assert failure(fetcher, "http://example.org/cut").failure is FetchFailure.UNSUPPORTED
+
+
+def test_a_gzip_bomb_is_not_unpacked_past_the_limit(site: Site) -> None:
+    # 全部を展開してから大きさを見て断るのでは、メモリを使い切られる
+    bomb = gzip.compress(bytes(MAX_BYTES * 8))
+    site.routes["/"] = reply(bomb, headers={"Content-Encoding": "gzip"})
+    fetcher, _ = make(site)
+    tracemalloc.start()
+    try:
+        assert failure(fetcher, "http://example.org/").failure is FetchFailure.TOO_LARGE
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < MAX_BYTES * 4
 
 
 @pytest.mark.parametrize(
@@ -720,8 +742,10 @@ def test_meta_charset_other_than_the_fallbacks(site: Site) -> None:
 
 def test_a_bom_is_dropped_when_the_header_names_the_charset(site: Site) -> None:
     site.routes["/"] = reply(b"\xef\xbb\xbf" + TEXT.encode(), ctype="text/plain; charset=utf-8")
+    site.routes["/broken"] = reply(b"\xef\xbb\xbf" + TEXT.encode() + b"\xe2")
     fetcher, _ = make(site)
     assert fetcher.fetch("http://example.org/").text == TEXT
+    assert fetcher.fetch("http://example.org/broken").text == TEXT + "\ufffd"
 
 
 def test_html_title_and_nested_skipped_elements(site: Site) -> None:
@@ -753,6 +777,14 @@ def test_a_page_that_names_utf_16_in_its_meta_is_utf_8(site: Site, pad: str) -> 
     site.routes["/"] = reply(page.encode(), ctype="text/html")
     fetcher, _ = make(site)
     assert fetcher.fetch("http://example.org/").text == body
+
+
+def test_a_broken_page_that_names_utf_32_in_its_meta_is_refused(site: Site) -> None:
+    # utf-32 では 4 バイトが 1 字に減り、壊れが少なく見えるので、試すと別の文字コードの文字化けを本文にしてしまう
+    page = b'<meta charset="utf-32">' + "é".encode() * 120 + b"\xe9" * 100
+    site.routes["/"] = reply(page, ctype="text/html")
+    fetcher, _ = make(site)
+    assert failure(fetcher, "http://example.org/").failure is FetchFailure.UNSUPPORTED
 
 
 def test_meta_is_not_read_in_plain_text(site: Site) -> None:
@@ -800,6 +832,29 @@ def test_one_broken_byte_does_not_change_the_rest_of_the_page(
 
 
 @pytest.mark.parametrize(
+    ("name", "line"),
+    [
+        ("euc-jp", "（注）上限は一分に百回です。"),
+        # 1 字が 1 バイトの文字コードは、読めない字が少なくても、合っているとはみなさない
+        ("iso-8859-7", "壊れている文字"),
+        ("koi8-t", "壊れている文字"),
+    ],
+)
+def test_a_broken_utf_8_page_with_another_charset_name(site: Site, name: str, line: str) -> None:
+    body = line * 40
+    site.routes["/"] = reply(body.encode() + b"\xae \xaf", ctype=f"text/plain; charset={name}")
+    fetcher, _ = make(site)
+    assert fetcher.fetch("http://example.org/").text == body + "\ufffd \ufffd"
+
+
+def test_a_page_with_half_of_its_accents_broken_is_still_utf_8(site: Site) -> None:
+    body = "a" * MIN_CHARS + "é " * 5
+    site.routes["/"] = reply(body.encode() + b"\xe9 " * 5 + b".")
+    fetcher, _ = make(site)
+    assert fetcher.fetch("http://example.org/").text == body + "\ufffd " * 5 + "."
+
+
+@pytest.mark.parametrize(
     ("name", "code", "text"),
     [
         # 名乗る名前の字の表には無い字を、ブラウザーと同じく広いほうの文字コードで読む
@@ -819,10 +874,28 @@ def test_wider_characters_than_the_named_charset(
 
 def test_windows_characters_in_euc_jp(site: Site) -> None:
     # Python の euc_jp は読めず、euc_jis_2004 は「髙」を別の漢字にする
-    body = TEXT.encode("euc_jp") + b"\xfc\xe2\xb6\xb6 \xad\xa1\xad\xea \xa9"
+    body = TEXT.encode("euc_jp") + b"\xfc\xe2\xb6\xb6 \xad\xa1\xad\xea \xf9\xac \xad\xe0 \xa9"
     site.routes["/"] = reply(body, ctype="text/plain; charset=euc-jp")
     fetcher, _ = make(site)
-    assert fetcher.fetch("http://example.org/").text == TEXT + "髙橋 ①㈱ \ufffd"
+    assert fetcher.fetch("http://example.org/").text == TEXT + "髙橋 ①㈱ 彅 〝 \ufffd"
+
+
+@pytest.mark.parametrize(
+    ("broken", "read"),
+    [
+        (b"\xaeB", "\ufffdB"),
+        (b"\xa1\xff.", "\ufffd\ufffd."),
+        (b"\xff\xa1.", "\ufffd\ufffd."),
+        (b"\xa9\xa1.", "\ufffd\ufffd."),  # どちらの表にも字が無い 2 バイト
+        (b"\xad", "\ufffd"),  # ページの終わりで切れた字
+    ],
+)
+def test_broken_bytes_in_euc_jp_do_not_become_other_characters(
+    site: Site, broken: bytes, read: str
+) -> None:
+    site.routes["/"] = reply(TEXT.encode("euc_jp") + broken, ctype="text/plain; charset=euc-jp")
+    fetcher, _ = make(site)
+    assert fetcher.fetch("http://example.org/").text == TEXT + read
 
 
 @pytest.mark.parametrize("name", ["gb2312", "shift_jis", "euc-kr", "big5"])
@@ -872,6 +945,23 @@ def test_windows_1252_keeps_its_quotes_dashes_and_accents(
     assert fetcher.fetch("http://example.org/").text == body
 
 
+def test_adjacent_quotes_in_a_page_labelled_latin_1(site: Site) -> None:
+    # 名乗る名前を使わずに推し量ると、続いた引用符が漢字 1 字に見える
+    body = "He said “…” and left.\n" * 20
+    site.routes["/"] = reply(body.encode("cp1252"), ctype="text/plain; charset=iso-8859-1")
+    fetcher, _ = make(site)
+    assert fetcher.fetch("http://example.org/").text == body
+
+
+def test_a_byte_windows_1252_does_not_have_is_replaced(site: Site) -> None:
+    body = "\n".join([WESTERN] * 20)
+    site.routes["/"] = reply(
+        body.encode("cp1252") + b" \x9d end", ctype="text/plain; charset=windows-1252"
+    )
+    fetcher, _ = make(site)
+    assert fetcher.fetch("http://example.org/").text == body + " \ufffd end"
+
+
 @pytest.mark.parametrize("code", ["cp932", "utf-8"])
 def test_a_japanese_page_labelled_latin_1_is_still_read(site: Site, code: str) -> None:
     site.routes["/"] = reply(TEXT.encode(code), ctype="text/plain; charset=iso-8859-1")
@@ -889,6 +979,7 @@ def test_a_japanese_page_labelled_latin_1_is_still_read(site: Site, code: str) -
         ("unicode_escape", "\\ud800 "),
         ("raw-unicode-escape", "\\ud800 "),
         ("a\0b", "abc "),
+        ("hex", "abc "),  # Python は知っているが、文字コードではない
     ],
 )
 def test_codecs_that_are_not_page_charsets_are_passed_over(
@@ -957,7 +1048,7 @@ def test_source_line_wraps_are_spaces_and_blocks_are_lines(site: Site) -> None:
     body = (
         "<h1>Limits</h1>\nEvery plan has\r\n    a <b>hard</b>\nlimit.<div>One</div>two<br/>three"
         "\n<ul>\n<li>first\nitem</li><li>second</li></ul>after"
-        "<pre>def f():\n    return 1\n\nf()</pre>\n<p>\n  The end.\n</p>" + f"<p>{TEXT}</p>"
+        "<pre><b>def</b> f():\n    return 1\n\nf()</pre>\n<p>\n  The end.\n</p>" + f"<p>{TEXT}</p>"
     )
     site.routes["/"] = html(body)
     fetcher, _ = make(site)
@@ -971,7 +1062,7 @@ def test_source_line_wraps_are_spaces_and_blocks_are_lines(site: Site) -> None:
         "first item",
         "second",
         "after",
-        # pre の中の改行は残す（字下げは今までどおり空白 1 つ）
+        # pre の中の改行は、色分けの要素が閉じたあとも残す（字下げは今までどおり空白 1 つ）
         "def f():",
         " return 1",
         "",
@@ -981,6 +1072,12 @@ def test_source_line_wraps_are_spaces_and_blocks_are_lines(site: Site) -> None:
         "",
         TEXT,
     ]
+
+
+def test_paragraphs_of_only_a_space_do_not_add_blank_lines(site: Site) -> None:
+    site.routes["/"] = html(f"<p>{TEXT}</p><p>&nbsp;</p><p>&nbsp;</p><p>終わり</p>")
+    fetcher, _ = make(site)
+    assert fetcher.fetch("http://example.org/").text == f"{TEXT}\n\n終わり"
 
 
 def test_html_becomes_text(site: Site) -> None:
@@ -1314,12 +1411,15 @@ def test_arxiv_uses_the_source_when_there_is_no_html(arxiv: tuple[Site, WebFetch
     assert ("arxiv.org", f"/html/{AID}v2") in site.seen
 
 
-def test_arxiv_uses_the_source_when_the_html_is_too_short(arxiv: tuple[Site, WebFetcher]) -> None:
+@pytest.mark.parametrize(("length", "form"), [(MIN_CHARS - 1, "e-print"), (MIN_CHARS, "html")])
+def test_arxiv_uses_the_source_when_the_html_is_too_short(
+    arxiv: tuple[Site, WebFetcher], length: int, form: str
+) -> None:
     site, fetcher = arxiv
-    site.routes[("arxiv.org", f"/html/{AID}v2")] = html("<p>No content.</p>", title="t")
+    site.routes[("arxiv.org", f"/html/{AID}v2")] = html(f"<p>{'あ' * length}</p>", title="t")
     site.routes[("arxiv.org", f"/e-print/{AID}v2")] = reply(tar_gz({"a.tex": TEXT}))
     page = fetcher.fetch(f"https://arxiv.org/abs/{AID}")
-    assert page.url == f"https://arxiv.org/e-print/{AID}v2"
+    assert page.url == f"https://arxiv.org/{form}/{AID}v2"
 
 
 @pytest.mark.parametrize("form", ["e-print", "src"])
@@ -1658,10 +1758,10 @@ def test_the_unreadable_allowance_grows_by_one_percent(site: Site, bad: int, ok:
 
 
 def test_a_head_after_the_body_is_not_skipped(site: Site) -> None:
-    page = f"<body><p>{TEXT}</p><head><p>後ろ</p></head>"
+    page = f"<body><p>{TEXT}</p><head>すぐ後ろ<p>後ろ</p></head>"
     site.routes["/"] = reply(page, ctype="text/html")
     fetcher, _ = make(site)
-    assert fetcher.fetch("http://example.org/").text == f"{TEXT}\n後ろ"
+    assert fetcher.fetch("http://example.org/").text == f"{TEXT}\nすぐ後ろ\n後ろ"
 
 
 def test_arxiv_source_of_exactly_the_limit(arxiv: tuple[Site, WebFetcher]) -> None:

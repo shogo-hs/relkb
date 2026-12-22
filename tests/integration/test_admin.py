@@ -27,7 +27,7 @@ from relkb.adapters.inbound.public import PUBLIC_TOOLS, PublicPort
 from relkb.adapters.inbound.server import ServeError, Server
 from relkb.adapters.outbound.relate_store import RelateStore
 from relkb.application.use_cases import disposal
-from relkb.domain.entities.records import Proposal
+from relkb.domain.entities.records import NewProposal, Proposal
 
 from .conftest import CALLER, FakeClock, fact
 from .test_disposal import WEATHER, WHY, bundle, propose
@@ -192,9 +192,15 @@ def send(
     )
     try:
         with urllib.request.urlopen(request, timeout=WAIT) as response:  # noqa: S310
-            return Answer(response.status, response.read().decode(), _lower(response.headers))
+            answer = Answer(response.status, response.read().decode(), _lower(response.headers))
     except urllib.error.HTTPError as error:
-        return Answer(error.code, error.read().decode(), _lower(error.headers))
+        answer = Answer(error.code, error.read().decode(), _lower(error.headers))
+    if answer.headers.get("content-type", "").startswith("text/html"):
+        # どの画面にも題があり、断った画面には、題のすぐ下に理由がある
+        why = r"<p[^>]*>[^<]+</p>" if answer.status >= 400 else ""
+        assert re.search(r"<h1>[^<]+</h1>" + why, answer.text), answer.text
+        assert ">None<" not in answer.text, answer.text
+    return answer
 
 
 def _lower(headers: Any) -> dict[str, str]:
@@ -483,6 +489,29 @@ def test_a_digest_other_than_the_current_one_is_not_executed(admin: Admin, home:
     assert states(home) == ["pending", "pending"]
 
 
+def test_a_refusal_without_words_of_its_own_is_told_by_its_name(
+    home: Home, clock: FakeClock
+) -> None:
+    def setup(kb: KnowledgeBase) -> None:
+        bundle(kb)
+        found = {c.id: c for c in kb.store.snapshot(with_calls=False).claims}
+        # 提案の検査を通さずに、束の主張（c2）が引いていないまとめ（d1）を入れた提案を置く
+        seen = disposal._fingerprint((2,), found, (1,), kb.docs)
+        at, until = "2026-11-25T12:00:00Z", "2026-12-02T12:00:00Z"
+        loose = NewProposal(at, until, "test", "bundle", WHY, (2,), (1,), seen)
+        assert kb.store.add_proposal(loose, None) == 1
+
+    with running(home, clock, setup) as handle:
+        key = Authenticator()
+        assert enroll(handle, key).status == 200
+
+        answer = decide(handle, 1, signed(handle, key, 1, "approve"))
+
+    assert answer.status == 409
+    assert "実行できなかった。何も消していない（理由: not_in_bundle）" in answer.text
+    assert states(home) == ["pending"] and claim_ids(home) == [1, 2, 3]
+
+
 @pytest.mark.parametrize(
     ("overrides", "status"),
     [
@@ -643,6 +672,7 @@ def test_a_sweep_is_not_proposed_again_while_one_is_pending(home: Home, clock: F
 
         assert again.status == 200
         assert '掃除の提案 <a href="/p/1">x1</a> が承認待ちなので、新しく作らなかった' in again.text
+        assert '<p><a href="/">承認待ちの提案</a></p>' in again.text
         assert len(proposals(home)) == 1
         # 却下すれば、また作れる
         assert decide(handle, 1, signed(handle, key, 1, "reject")).status == 200
@@ -824,7 +854,8 @@ def test_a_malformed_key_file_stops_everything(
         assert "x1" not in answer.text and "data-action" not in answer.text
     assert home.passkeys_file.read_text(encoding="utf-8") == content
     assert states(home) == ["pending", "pending"]
-    assert "承認画面: パスキーのファイルが読めない（" in capsys.readouterr().err
+    (line,) = [x for x in capsys.readouterr().err.splitlines() if "パスキーのファイル" in x]
+    assert line.startswith("承認画面: パスキーのファイルが読めない（") and "None" not in line
 
 
 def _cose(change: dict[int, Any]) -> str:
@@ -864,8 +895,12 @@ def test_a_key_that_could_never_sign_is_found_at_the_start(
         "created_at": "2026-11-25T12:00:00Z",
     }
     home.passkeys_file.parent.mkdir(parents=True)
-    home.passkeys_file.write_text(json.dumps([good]), encoding="utf-8")
-    assert [k.id for k in Passkeys(home.passkeys_file).all()] == [key.id]
+    # 使った回数は 4 バイトなので、その上限まで使った鍵も読める
+    for count in (0, 2**32 - 1):
+        home.passkeys_file.write_text(json.dumps([{**good, "sign_count": count}]), encoding="utf-8")
+        assert [(k.id, k.sign_count) for k in Passkeys(home.passkeys_file).all()] == [
+            (key.id, count)
+        ]
     assert capsys.readouterr().err == ""
 
     # 署名のときに 500 にせず、起動のときに理由を 1 行出して止める
@@ -874,7 +909,7 @@ def test_a_key_that_could_never_sign_is_found_at_the_start(
         found = Passkeys(home.passkeys_file)
         assert (found.broken, found.all()) == (True, [])
         (line,) = capsys.readouterr().err.splitlines()
-        assert line.startswith("承認画面: パスキーのファイルが読めない（")
+        assert line.startswith("承認画面: パスキーのファイルが読めない（") and "None" not in line
 
 
 def test_a_key_that_could_not_be_read_back_is_not_enrolled(
@@ -1097,7 +1132,10 @@ def test_decided_or_expired_proposals_show_only_their_state(admin: Admin, clock:
     page = send(admin, "/p/1").text
     assert "期限（2026-12-02T12:00:00Z）を過ぎたので実行できない" in page
     assert "data-action" not in page
-    assert 'href="/p/1"' not in send(admin, "/").text
+    # 承認待ちが 1 つも無くなっても、一覧は開ける
+    listed = send(admin, "/")
+    assert listed.status == 200
+    assert '<ul class="cards"><li>承認待ちの提案は無い</li></ul>' in listed.text
 
 
 def test_the_script_and_the_style_are_served_from_the_package(admin: Admin) -> None:
@@ -1129,6 +1167,8 @@ def test_a_second_key_is_added_and_removed_with_a_signature(admin: Admin, home: 
     assert [c["id"] for c in created["create"]["excludeCredentials"]] == [first.id]
     added = send(admin, "/passkeys/register", {"credential": second.create(created["create"])})
     assert added.status == 200, added.text
+    # どの鍵を足した・外したかは、一覧と同じ先頭 12 字で出す
+    assert f'<p class="reply">パスキー {second.id[:12]} を登録した</p>' in added.text
     page = send(admin, "/passkeys").text
     assert first.id[:12] in page and second.id[:12] in page
     assert "最後に使った 2026-11-25T12:00:00Z" in page and "最後に使った まだ使っていない" in page
@@ -1149,6 +1189,7 @@ def test_a_second_key_is_added_and_removed_with_a_signature(admin: Admin, home: 
     ask = send(admin, "/passkeys/options", {"action": "remove", "key": first.id}).json()
     removed = send(admin, "/passkeys/decide", {"credential": second.get(ask["get"])})
     assert removed.status == 200, removed.text
+    assert f'<p class="reply">パスキー {first.id[:12]} を外した</p>' in removed.text
     assert [k["id"] for k in stored_keys(home)] == [second.id]
     assert [(c.tool, c.query) for c in calls(home) if c.tool.endswith("_passkey")] == [
         ("add_passkey", first.id[:12]),
@@ -1364,6 +1405,9 @@ def test_a_machine_without_ipv6_serves_the_screen_on_ipv4(
 
         def bind(self, address: Any) -> None:
             if self.family == socket.AF_INET6:
+                # Linux は、::1 が無いことより先に、1024 より小さいポートの権限を確かめて断る
+                if 0 < address[1] < 1024:
+                    raise PermissionError(errno.EACCES, "Permission denied")
                 raise OSError(code, "Cannot assign requested address")
             super().bind(address)
 

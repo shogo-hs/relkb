@@ -346,6 +346,8 @@ PAGE = (
         ("In March 5,000 users signed up.", ["5,000"]),
         ("On May 5 the limit rose to 1500 requests.", ["1500"]),
         ("On May 5 1500 requests failed.", ["1500"]),
+        # 外した日付の場所は空白にし、前の名前と後ろの数値をつなげない
+        ("In Q3-Dec 2026 500 teams joined.", ["500"]),
     ],
 )
 def test_numbers_in_english_sentences(text: str, expected: list[str]) -> None:
@@ -410,6 +412,7 @@ def test_a_quote_that_starts_with_a_space_is_quick_to_check() -> None:
     [
         ("The plan costs USD 90 a month.", "The plan costs USD 40 a month.", ["90"]),
         ("料金は USD 90。", "The plan costs USD 40 a month.", ["90"]),
+        ("USD 90 is the monthly price.", "The plan costs USD 40 a month.", ["90"]),
         ("Usage was 12.5 million in May 13.5 million.", "12.5 million", ["13.5"]),
         ("Churn rose in March 35% to a peak.", "Churn was 30%.", ["35"]),
         ("Acme had in May 12 million users.", "Acme had 11 million users.", ["12"]),
@@ -420,6 +423,9 @@ def test_a_quote_that_starts_with_a_space_is_quick_to_check() -> None:
         ("It costs $15 per seat.", "$15.05 per seat", ["15"]),
         ("It costs $2.5 per seat.", "$2.50 per seat", []),
         ("It costs $2.50 per seat.", "$2.5 per seat", []),
+        # 省いてよいのは末尾の 0 だけ
+        ("It costs $2.55 per seat.", "$2.5 per seat", ["2.55"]),
+        ("It costs $2.505 per seat.", "$2.5 per seat", ["2.505"]),
         # 1 桁の 5.0 は、記号が無ければ、図の番号や個数の 5 とは別
         ("It costs $3.00 per seat.", "$3 per seat", []),
         ("The error rate was 5.0%.", "The error rate was 7.2% (see Figure 5).", ["5.0"]),

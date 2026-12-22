@@ -420,6 +420,17 @@ def test_folder_that_cannot_be_written_is_an_error(tmp_path: Path) -> None:
         SharedFolder(tmp_path / "file").write("p1.json", "x")
 
 
+def test_a_file_without_permission_cannot_be_read(kb: KnowledgeBase, tmp_path: Path) -> None:
+    path = tmp_path / "p1.json"
+    path.write_text("{}")
+    path.chmod(0)
+
+    ok, lines = share(kb, direction="in", path=str(path))
+
+    assert (ok, lines[0]) == (False, "rejected: read_failed")
+    assert str(path) in lines[1]
+
+
 def test_out_says_when_the_file_cannot_be_written(kb: KnowledgeBase, home: Home) -> None:
     pid = make(kb, [step("a")], state="adopted", decided_at="x")
     home.shared.write_text("フォルダではない")

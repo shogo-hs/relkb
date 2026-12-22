@@ -1,3 +1,4 @@
+import re
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import date
@@ -22,6 +23,7 @@ from relkb.domain.services.rules import (
     MAX_LOCATOR,
     MAX_REASON,
     clipped,
+    definition_problem,
     name_problem,
     shown,
     snapshot_problems,
@@ -114,6 +116,27 @@ def test_half_width_characters_count_as_half(text: str, limit: int) -> None:
     assert refused(500 * limit, 120 * limit) == []
     assert len(refused(500 * limit + 1, 120 * limit)) == 1
     assert len(refused(500 * limit, 120 * limit + 1)) == 1
+
+
+def test_a_value_cut_to_the_stated_limit_passes() -> None:
+    """断られたエージェントは、直し方に書かれた字数まで縮めて渡し直す。その字数で、もう一度断らない。"""
+
+    def refused(size: int, definition: int) -> list[str]:
+        entity = replace(ENTITY, definition="a" * definition)
+        claim = replace(CLAIM, text="a" * size)
+        return snapshot_problems(Snapshot((claim,), (entity,), (SOURCE,)), TODAY)
+
+    def limit(problem: str) -> int:
+        return int(re.findall(r"半角は ([\d,]+) 字", problem)[0].replace(",", ""))
+
+    claim, entity = refused(5000, 5000)
+    assert [claim[:4], entity[:4]] == ["c1: ", "e1: "]
+    assert refused(limit(claim), limit(entity)) == []
+    assert len(refused(limit(claim) + 1, limit(entity) + 1)) == 2
+    # 覚えるときの直し方にも、取り込むときと同じ字数を書く
+    problem = definition_problem("a" * 5000)
+    assert problem is not None
+    assert limit(problem.advice) == limit(entity)
 
 
 def test_duplicate_ids_and_names_are_refused() -> None:
@@ -365,6 +388,7 @@ def test_tombstones_that_keep_to_the_rules_have_no_problems() -> None:
         ),
         # urlsplit が読めない取得元も、例外にせず挙げる
         (replace(GONE_DOC, origin="https://["), f"痕跡 doc 4: {ORIGIN}"),
+        (replace(GONE_DOC, origin="http://["), f"痕跡 doc 4: {ORIGIN}"),
         (replace(GONE_DOC, via="Direct"), f"痕跡 doc 4: {VIA}"),
         (replace(GONE_DOC, origin="", via="reader"), f"痕跡 doc 4: {VIA}"),
         (replace(GONE_DOC, via=""), f"痕跡 doc 4: {VIA}"),
