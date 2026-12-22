@@ -1,11 +1,10 @@
 """本文と問いを、全文検索の語に区切る（ADR 0006）。"""
 
 import re
-import unicodedata
 from collections.abc import Iterable
 
 from relkb.domain.entities.records import Entity, NewEntity
-from relkb.domain.value_objects.names import normalize_name
+from relkb.domain.value_objects.names import normalize_name, unify
 
 # 英数字をつなぐ記号は、決まった英数字の並びに置き換えて 1 語にする（`1.2.0` で `1.0.1` に当たらないように）
 _JOINERS = {".": "qdq", "-": "qhq", "_": "quq", "+": "qpq", "#": "qsq", "/": "qlq"}
@@ -263,8 +262,8 @@ def _folded(text: str) -> str:
     Returns:
         そろえた文字列。日本語の濁点とハングルは変わらない。
     """
-    spread = unicodedata.normalize("NFD", normalize_name(text))
-    return unicodedata.normalize("NFC", _ACCENTS.sub("", spread))
+    spread = unify(normalize_name(text), "NFD")
+    return unify(_ACCENTS.sub("", spread), "NFC")
 
 
 def _pairs(run: str) -> list[str]:

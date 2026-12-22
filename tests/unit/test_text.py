@@ -25,7 +25,21 @@ from relkb.domain.value_objects.names import (
     mentions,
     normalize_locator,
     normalize_name,
+    unify,
 )
+
+
+def test_unify_splits_only_long_runs_of_combining_marks() -> None:
+    # 100 個までは Unicode の正規形のまま。超えたところにだけ、どこから始まっていても、区切りの字が入る
+    assert unify("ｶﾞ" + "x\u0301\u0316" + "が") == "ガx\u0316\u0301が"
+    assert unify("e\u0301", "NFC") == "é"
+    for before in ("x", "x" * 99, "x" * 150):
+        assert unify(before + "\u0316" * 100) == before + "\u0316" * 100
+        assert unify(before + "\u0316" * 201) == before + "\u034f".join(
+            ["\u0316" * 100, "\u0316" * 100, "\u0316"]
+        )
+    # 半角の濁点は、そろえると重ねる印になる
+    assert unify("ﾞ" * 101) == "\u3099" * 100 + "\u034f\u3099"
 
 
 def test_japanese_is_indexed_by_one_and_two_characters() -> None:

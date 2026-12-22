@@ -8,6 +8,7 @@ import contextlib
 import json
 import os
 import re
+import shutil
 import tempfile
 from collections.abc import Sequence, Set
 from dataclasses import asdict
@@ -25,6 +26,26 @@ _TAIL = " -->"
 # 書きかけの一時ファイルの名前の頭。文書の名前の形に当たらないようにする
 _TEMPORARY = ".relkb-tmp-"
 _FIELDS = ("kind", "title", "origin", "via", "created_at", "updated_at")
+
+
+def place_copy(source: Path, target: Path) -> None:
+    """文書のファイルを、別の置き場から写す。
+
+    途中で落ちたり空きが無くなったりしても、切れたファイルが文書の名前で残らない（残ると、写し直されない）。
+
+    Args:
+        source: 写す元。
+        target: 置く場所。
+
+    Raises:
+        OSError: 写せないとき。
+    """
+    temporary = target.with_name(_TEMPORARY + target.name)
+    try:
+        shutil.copyfile(source, temporary)
+        temporary.replace(target)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def render(meta: DocMeta, body: str) -> str:

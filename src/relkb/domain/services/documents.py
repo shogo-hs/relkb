@@ -2,7 +2,6 @@
 
 import functools
 import re
-import unicodedata
 from collections.abc import Iterable
 from decimal import Decimal
 
@@ -13,6 +12,7 @@ from relkb.domain.value_objects.names import (
     means_url,
     normalize_locator,
     normalize_name,
+    unify,
 )
 from relkb.i18n import tr
 
@@ -261,7 +261,7 @@ def _piece(part: str) -> str:
     if known := _SPELLED.get(part) or _SAME.get(part):
         return known
     # é や が は、1 字でも、字と印の 2 字でも書ける（macOS のファイル名や PDF から来た文は 2 字のことがある）
-    forms = dict.fromkeys([part, *(unicodedata.normalize(f, part) for f in ("NFC", "NFD"))])
+    forms = dict.fromkeys([part, unify(part, "NFC"), unify(part, "NFD")])
     return re.escape(part) if len(forms) == 1 else f"(?:{'|'.join(map(re.escape, forms))})"
 
 
@@ -416,7 +416,7 @@ def claim_numbers(text: str) -> list[str]:
     Returns:
         本文に書かれた形（NFKC にしたもの）の数値。
     """
-    text = unicodedata.normalize("NFKC", text)
+    text = unify(text)
     english = _JAPANESE.search(text) is None
     text = _UNCHECKED.sub(lambda m: " " * len(m.group()), text)
     if english:
@@ -485,5 +485,5 @@ def stray_numbers(text: str, bodies: Iterable[str]) -> list[str]:
     Returns:
         どの本文にも無い数値（claim_numbers の形）。出てきた順。
     """
-    joined = "\n".join(unicodedata.normalize("NFKC", body) for body in bodies)
+    joined = "\n".join(map(unify, bodies))
     return [token for token in claim_numbers(text) if not _number_pattern(token).search(joined)]

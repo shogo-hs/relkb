@@ -26,7 +26,7 @@ from relkb.adapters.home import (
     open_knowledge_base,
     setting,
 )
-from relkb.adapters.outbound.doc_folder import DocFiles
+from relkb.adapters.outbound.doc_folder import DocFiles, place_copy
 from relkb.adapters.outbound.fastembed_embedder import EmbedderError, FastEmbedder
 from relkb.adapters.outbound.kb_folder import SnapshotFormatError, read_snapshot, write_snapshot
 from relkb.adapters.outbound.relate_store import QueryError, RelateStore
@@ -953,5 +953,5 @@ def _import_docs(home: Home, folder: Path, snapshot: Snapshot) -> None:
         return
     home.docs.mkdir(mode=0o700, parents=True, exist_ok=True)
     for number in numbers:
-        shutil.copyfile(folder / "docs" / f"d{number}.md", home.docs / f"d{number}.md")
+        place_copy(folder / "docs" / f"d{number}.md", home.docs / f"d{number}.md")
     print(tr(t"文書 {len(numbers)} 本を {home.docs} に写した"), file=sys.stderr)

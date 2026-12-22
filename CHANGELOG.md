@@ -25,6 +25,7 @@ The first public version.
 - A passkey that could never sign is reported when the server starts, not when you try to approve something.
 - `fetch_doc` stops at its deadline even if a page declares an unusual character set or nests elements deeply.
 - A shared procedure can no longer bring in patterns that freeze the server.
+- A very long run of combining characters, in a request or on a web page, can no longer freeze the server.
 - Control characters in requests and claims can no longer change your terminal.
 
 ### Better with English text

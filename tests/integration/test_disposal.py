@@ -693,8 +693,8 @@ def test_a_sweep_skips_originals_read_or_fetched_in_the_last_seven_days(
     fetched(kb, "https://example.com/b")
     fetched(kb, "https://example.com/c")
     clock.now += 10 * DAY
-    # 取り直さずに使い回している最中の原文（URL でも番号でも）
-    kb.read_doc(CALLER, "https://EXAMPLE.com/a/")
+    # 取り直さずに使い回している最中の原文（URL でも番号でも。頭に見えない字の付いた URL も read_doc は読める）
+    assert kb.read_doc(CALLER, "\u200bhttps://EXAMPLE.com/a/").ok
     kb.read_doc(CALLER, "doc:d2")
     assert kb.sweep(ADMIN) == Reply(True, "提案 x1 を作った（原文 1 本）")
     assert proposal(kb).docs == (3,)

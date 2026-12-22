@@ -751,7 +751,9 @@ def _origin(value: str) -> str | None:
     Returns:
         そろえた URL。URL でないか、URL として読めない（`https://[` など）ときは None。
     """
-    return clean_origin(value) if is_url(value) else None
+    # 見えない字の混ざった URL も read_doc は読めるので、そろえてから見る
+    origin = clean_origin(value)
+    return origin if is_url(origin) else None
 
 
 def check(

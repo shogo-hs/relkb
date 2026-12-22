@@ -696,7 +696,7 @@ def _gone_doc_problems(origin: str, via: str) -> list[str]:
     """
     found = []
     # 読めない URL（`https://[` など）は、そろえても元のまま返るので、別に見る
-    broken = origin.startswith(("http://", "https://")) and not is_url(origin)
+    broken = origin.lower().startswith(("http://", "https://")) and not is_url(origin)
     if broken or origin != normalize_locator(clean_line(origin)) or len(origin) > MAX_LOCATOR:
         found.append(
             tr(

@@ -123,6 +123,9 @@ _NUMBER_OR_PATH = re.compile(
 _RANDOM = re.compile(r"(?=\S*\d)(?=\S*[a-z])[a-z0-9+=]{16,}", _FLAGS)
 # ほかの文でも探して伏せる値。`postgres` のようなふつうの語まで探すと、手順が読めなくなる
 _DISTINCT = re.compile(r"(?=\S*\d)(?=\S*[a-z])\S{8,} | \S{16,}", _FLAGS)
+# 伏せるところに一緒に入った、値の端の記号（`{key: 値}`・`値, 次の欄`・文の終わりの `値.`）と、`名前=値` の名前
+_AROUND = "\"'\\,;.{}[]"
+_PAIR = re.compile(r"[\w.-]+=(?=[^=])", re.ASCII)
 
 
 def masker(texts: Iterable[str]) -> Callable[[str], str]:
@@ -155,7 +158,7 @@ def _cover(text: str, found: set[str]) -> str:
 
     Args:
         text: 文。
-        found: 伏せた値を足す先（囲む引用符は外す）。
+        found: 伏せた値を足す先（値だけの形にする）。
 
     Returns:
         値を `***` に替えた文。名前・ヘッダーの種類・URL のほかの部分は残す。
@@ -164,7 +167,7 @@ def _cover(text: str, found: set[str]) -> str:
     def cover(match: re.Match[str]) -> str:
         if _harmless(match):
             return match[0]
-        found.add(match["value"].strip("\"'\\"))
+        found.update(_alone(match["value"]))
         start, end = (at - match.start() for at in match.span("value"))
         return match[0][:start] + MASK + match[0][end:]
 
@@ -173,6 +176,23 @@ def _cover(text: str, found: set[str]) -> str:
     return _CURL.sub(
         lambda command: _CURL_TOKEN.sub(cover, _CURL_LOGIN.sub(cover, command[0])), text
     )
+
+
+def _alone(value: str) -> set[str]:
+    """伏せるところから、ほかの文に値だけで書かれたときの形を取り出す。
+
+    伏せるところには、値のあとの記号や、続きの欄（`sid=値; b=2`・`値 (expired)`）も入る。そのままの形だけで探すと、
+    失敗の理由などに値だけが書かれたときに伏せられない。
+
+    Args:
+        value: 伏せるところ。
+
+    Returns:
+        全体と、`,`・`;` で区切ったそれぞれの頭の語と、その `名前=値` の値。端の記号は外す。
+    """
+    words = {value} | {word for part in re.split("[,;]", value) for word in part.split()[:1]}
+    words |= {_PAIR.sub("", word.strip(_AROUND), count=1) for word in words}
+    return {word.strip(_AROUND) for word in words}
 
 
 def _harmless(match: re.Match[str]) -> bool:

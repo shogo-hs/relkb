@@ -8,6 +8,7 @@ import pytest
 
 from relkb.adapters.home import KnowledgeBase
 from relkb.application.services.replies import Caller, Reply
+from relkb.application.use_cases.read_ops import ReadOpsRequest
 from relkb.application.use_cases.remember import RememberRequest
 
 from .conftest import CALLER, SOURCE, FakeClock, content, fact, last_outcome, original, reason
@@ -260,15 +261,33 @@ def test_long_query_is_refused_without_reporting_it_as_empty(kb: KnowledgeBase) 
     assert reason(kb.search(CALLER, " " * 2000)) == "rejected: empty_query"
 
 
-def test_long_query_is_refused_before_it_is_split_into_words(kb: KnowledgeBase) -> None:
-    # 並べ替えの要る結合文字が続く問いは、そろえる時間が字数の 2 乗で延び、そのあいだサーバー全体が止まる
-    query = "a" + "\u0301\u0316" * 100_000
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda kb, text: kb.search(CALLER, text),
+        lambda kb, text: kb.history(CALLER, text),
+        lambda kb, text: kb.retire(CALLER, text, "提供が終わった"),
+        lambda kb, text: kb.recheck(CALLER, "c1", {"locator": text, "quote": QUOTE}),
+        lambda kb, text: kb.read_doc(CALLER, text),
+        lambda kb, text: kb.read_doc(CALLER, claim=text),
+        lambda kb, text: kb.read_ops(ReadOpsRequest(op=text)),
+        lambda kb, text: kb.remember(
+            CALLER, fact("料金は月 100 円", sources=[{"locator": text, "quote": QUOTE}])
+        ),
+    ],
+    ids=["search", "history", "retire", "recheck", "doc", "claim", "op", "locator"],
+)
+def test_a_long_run_of_marks_does_not_stop_the_server(
+    kb: KnowledgeBase, call: Callable[[KnowledgeBase, str], Reply]
+) -> None:
+    # 重ねる印が続く値は、そのままそろえると時間が字数の 2 乗で延び、そのあいだサーバー全体が止まる
+    text = "a" + "\u0301\u0316" * 100_000
 
     # CPU の時間で見る（ほかの処理やディスクを待つ時間を数えない）
     started = time.process_time()
-    refused = kb.search(CALLER, query)
+    refused = call(kb, text)
 
-    assert refused.text.splitlines() == ["rejected: too_long", QUERY_ADVICE]
+    assert refused.text.startswith("rejected: ")
     assert time.process_time() - started < 2
 
 

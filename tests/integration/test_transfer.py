@@ -1285,6 +1285,33 @@ def test_the_documents_of_an_export_come_back_with_import(
     assert stat.S_IMODE(new.docs.stat().st_mode) == 0o700
 
 
+def test_a_document_cut_short_while_importing_is_not_left_behind(
+    kb: KnowledgeBase, home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original(kb, "https://example.com/a", "料金は月 100 円です。")
+    source = {"locator": "https://example.com/a", "quote": "料金は月 100 円です。"}
+    about = [{"name": "Acme", "definition": "例の会社"}]
+    assert kb.remember(CALLER, fact("料金は月 100 円", sources=[source], about=about)).ok
+    kb.close()
+    assert main(["export", str(tmp_path / "some"), "--about", "Acme"]) == 0
+    new = Home(tmp_path / "new")
+    monkeypatch.setenv("RELKB_HOME", str(new.root))
+
+    def full(source: Path, target: Path) -> None:
+        target.write_bytes(source.read_bytes()[:20])
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "copyfile", full)
+        assert main(["import", str(tmp_path / "some")]) == 1
+
+    # 切れた文書が残ると、やり直しても「既にある」とみなして写し直さない
+    assert list(new.docs.iterdir()) == []
+    new.store.rename(tmp_path / "aside")
+    assert main(["import", str(tmp_path / "some")]) == 0
+    assert (new.docs / "d1.md").read_bytes() == (home.docs / "d1.md").read_bytes()
+
+
 def test_import_keeps_the_documents_at_hand_and_does_not_bring_back_purged_ones(
     kb: KnowledgeBase, home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

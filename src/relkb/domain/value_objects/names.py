@@ -1,7 +1,9 @@
 """名前と出所の場所を、比べられる形にそろえる。"""
 
+import functools
 import re
 import unicodedata
+from typing import Literal
 from urllib.parse import urlsplit, urlunsplit
 
 # URL を書こうとして崩れた形（ADR 0025）。スキームの崩れ（https:/x・https:x・https//x）と、
@@ -10,6 +12,45 @@ _BROKEN_SCHEME = re.compile(r"https?(?::|/(?!\d))")
 _BARE_HOST = re.compile(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+/")
 # 中身をそれぞれの決まりで見る出所の頭
 _OWN_RULES = ("command:", "doc:")
+# 重ねる印が続いてよい数
+_MAX_MARKS = 100
+
+
+@functools.cache
+def _marks() -> frozenset[str]:
+    """重ねる印（アクセント・濁点など。そろえると印になる半角の濁点も）を全部返す。"""
+    return frozenset(
+        char
+        for char in map(chr, range(0x300, 0x1F000))
+        if all(map(unicodedata.combining, unicodedata.normalize("NFKD", char)))
+    )
+
+
+@functools.cache
+def _long_marks() -> re.Pattern[str]:
+    """重ねる印が _MAX_MARKS 個を超えて続くところに当たる形を作る。"""
+    marks = f"[{''.join(sorted(_marks()))}]"
+    return re.compile(f"{marks}{{{_MAX_MARKS}}}(?={marks})")
+
+
+def unify(text: str, form: Literal["NFC", "NFD", "NFKC"] = "NFKC") -> str:
+    """Unicode の正規形にそろえる。どんな入力でも、かかる時間は字数に比例する。
+
+    `unicodedata.normalize` は、重ねる印が続くと、並べ替えに、続いた数の 2 乗の時間を使う（20 万字で 20 秒を超え、
+    そのあいだサーバー全体が止まる）。長く続くところにだけ、区切りの字（U+034F）を挟む
+    （Unicode の Stream-Safe Text Format、UAX #15 と同じやり方）。ふつうの文には、印がこれほど続くところは無い。
+
+    Args:
+        text: 受け取った文。
+        form: 正規形の名前。
+
+    Returns:
+        そろえた文字列。
+    """
+    # _MAX_MARKS 個を超えて続くところは、その間隔で拾った字に必ず印が入る
+    if not _marks().isdisjoint(text[::_MAX_MARKS]):
+        text = _long_marks().sub("\\g<0>\u034f", text)
+    return unicodedata.normalize(form, text)
 
 
 def normalize_name(name: str) -> str:
@@ -23,7 +64,7 @@ def normalize_name(name: str) -> str:
     Returns:
         そろえた文字列。
     """
-    return unicodedata.normalize("NFKC", name).casefold().strip()
+    return unify(name).casefold().strip()
 
 
 def normalize_locator(locator: str) -> str:
@@ -39,7 +80,7 @@ def normalize_locator(locator: str) -> str:
         それ以外は前後の空白を落としただけのもの。
     """
     locator = locator.strip()
-    head, colon, name = unicodedata.normalize("NFKC", locator).partition(":")
+    head, colon, name = unify(locator).partition(":")
     if colon and head.strip().casefold() == "person":
         return f"person:{name.strip()}"
     if is_url(locator):
@@ -82,7 +123,7 @@ def means_url(value: str) -> bool:
     """
     if is_url(value):
         return True
-    wide = unicodedata.normalize("NFKC", clean_line(value)).casefold()
+    wide = unify(clean_line(value)).casefold()
     if wide.startswith(_OWN_RULES):
         return False
     return bool(

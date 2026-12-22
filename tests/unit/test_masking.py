@@ -244,6 +244,37 @@ def test_a_quoted_value_is_masked_elsewhere_without_its_quotes(form: str) -> Non
     assert hide(f"auth failed for key {value}") == "auth failed for key ***"
 
 
+@pytest.mark.parametrize(
+    "form",
+    [
+        "API_KEY={}, user=a",
+        "{{api_key: {}, user: a}}",
+        "[api_key: {}]",
+        "api_key: {}.",
+        "API_KEY={},user=a",
+        "API_KEYS=first,{}",
+        "Cookie: sid={}; theme=dark",
+        "Cookie: theme=dark; sid={}",
+        "Authorization: Bearer {} (expired)",
+        "Authorization: AWS4-HMAC-SHA256 SignedHeaders=host, Signature={}",
+    ],
+)
+def test_a_value_followed_by_other_text_is_masked_elsewhere(form: str) -> None:
+    # 伏せるところに続きの記号や欄が入っていても、ほかの文に値だけで書かれたものを伏せる
+    hide = masker([form.format(V)])
+
+    assert hide(f"auth failed for key {V} now") == "auth failed for key *** now"
+
+
+def test_the_words_around_a_header_value_stay_readable_elsewhere() -> None:
+    hide = masker(
+        [f"Cookie: remember_user_token={V}", f"Authorization: Bearer {W} for project-a-2024"]
+    )
+
+    text = "remember_user_token is set for project-a-2024"
+    assert hide(text) == text
+
+
 def test_a_value_that_starts_with_another_value_is_masked_to_its_end() -> None:
     # 短いほうから探すと、長いほうの残りが伏せられずに残る
     hide = masker([f"API_KEY={V}", f"SITE_KEY={V}{W}"])

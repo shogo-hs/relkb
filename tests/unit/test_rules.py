@@ -389,6 +389,7 @@ def test_tombstones_that_keep_to_the_rules_have_no_problems() -> None:
         # urlsplit が読めない取得元も、例外にせず挙げる
         (replace(GONE_DOC, origin="https://["), f"痕跡 doc 4: {ORIGIN}"),
         (replace(GONE_DOC, origin="http://["), f"痕跡 doc 4: {ORIGIN}"),
+        (replace(GONE_DOC, origin="HTTP://["), f"痕跡 doc 4: {ORIGIN}"),
         (replace(GONE_DOC, via="Direct"), f"痕跡 doc 4: {VIA}"),
         (replace(GONE_DOC, origin="", via="reader"), f"痕跡 doc 4: {VIA}"),
         (replace(GONE_DOC, via=""), f"痕跡 doc 4: {VIA}"),
