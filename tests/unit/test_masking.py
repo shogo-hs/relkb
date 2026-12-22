@@ -86,6 +86,9 @@ def mask(text: str) -> str:
         (f"curl -s \\\n  --user 'me:{W}' https://a.example", "--user 'me:***' https"),
         (f"curl -u {ME}{W} --proxy-user {ME}{V} https://a", "-u me:*** --proxy-user me:*** https"),
         (f"curl -u {ME}$P --proxy-user {ME}{V} https://a", "-u me:$P --proxy-user me:*** https"),
+        # 利用者の名前が空の形（個人用のトークンを渡すとき）
+        (f"curl -u :{V} https://a", "-u :*** https"),
+        (f'curl -u ":{V}" https://a', '-u ":***" https'),
         (f'curl -u "{ME}open {W} x" https://a', '-u "me:***" https'),
         (f"curl -u {ME}open\\ {W} https://a", "-u me:*** https"),
         (f"sshpass -p {W} ssh h", "sshpass -p *** ssh h"),
@@ -257,6 +260,13 @@ def test_a_quoted_value_is_masked_elsewhere_without_its_quotes(form: str) -> Non
         "Cookie: theme=dark; sid={}",
         "Authorization: Bearer {} (expired)",
         "Authorization: AWS4-HMAC-SHA256 SignedHeaders=host, Signature={}",
+        "Authorization: SSWS {}",
+        "Authorization: Basic {}==",
+        "(Authorization: Bearer {})",
+        "Cookie: a=1 sid={}.",
+        "invalid api_key: {}: not found",
+        "api_key: {}。次に進む",
+        "printf 'API_KEY={}\\nB=2'",
     ],
 )
 def test_a_value_followed_by_other_text_is_masked_elsewhere(form: str) -> None:
@@ -266,13 +276,53 @@ def test_a_value_followed_by_other_text_is_masked_elsewhere(form: str) -> None:
     assert hide(f"auth failed for key {V} now") == "auth failed for key *** now"
 
 
-def test_the_words_around_a_header_value_stay_readable_elsewhere() -> None:
-    hide = masker(
-        [f"Cookie: remember_user_token={V}", f"Authorization: Bearer {W} for project-a-2024"]
-    )
+@pytest.mark.parametrize(
+    "value", ["aB3xY9z.", "{a1b2c3}", "[k9k9k9]", "aB3xY9;,", "Abcdefghijklmno."]
+)
+def test_a_short_value_with_marks_at_its_ends_is_masked_elsewhere(value: str) -> None:
+    # 端の記号を外した形だけで探すと、短くなってふつうの語とみなされ、丸ごと残る
+    hide = masker([f"export API_KEY='{value}'"])
 
-    text = "remember_user_token is set for project-a-2024"
-    assert hide(text) == text
+    assert hide(f"login failed: {value} rejected") == "login failed: *** rejected"
+
+
+def test_a_value_before_a_mark_is_masked_elsewhere_even_if_it_looks_like_words() -> None:
+    # 続きの欄の無いところでは、値だと分かっているので、でたらめに見えなくても探す
+    hide = masker([f"{WORD}: blue-42-sky."])
+
+    assert hide("login failed: blue-42-sky rejected") == "login failed: *** rejected"
+
+
+@pytest.mark.parametrize(
+    ("found", "text"),
+    [
+        (f"Cookie: remember_user_token={V}", "remember_user_token is set"),
+        (f"Authorization: Bearer {W} for project-a-2024", "open project-a-2024"),
+        (f"Cookie: sid={V}; theme=solarized", "use solarized"),
+        # 変数
+        ("Cookie: sid=$SESSIONNAME2; theme=dark", 'test -n "$SESSIONNAME2"'),
+        ("Cookie: sid=${SESSIONNAME2}; theme=dark", "echo ${SESSIONNAME2}"),
+        ("API_KEY=$OPENAI_API_KEY_1.", 'echo "$OPENAI_API_KEY_1"'),
+        ("f({ token: process.env.GITHUB_TOKEN, a: 1 })", "test -n process.env.GITHUB_TOKEN"),
+        # ファイルの場所・ホスト・日付・数・ヘッダーの名前
+        ("token: config/keys-2026.json, a: 1", "cat config/keys-2026.json"),
+        (
+            f"Cookie: sid={V}; Path=/api/v1/users; Domain=app2.example.com; Expires=23-Dec-2026",
+            "curl https://app2.example.com/api/v1/users # 23-Dec-2026",
+        ),
+        (
+            f"Cookie: sid={V}; at=1766448000; a=internationalization",
+            "1766448000 internationalization",
+        ),
+        (
+            f"Authorization: AWS4-HMAC-SHA256 SignedHeaders=x-amz-content-sha256, Signature={V}",
+            "curl -H 'x-amz-content-sha256: UNSIGNED-PAYLOAD' https://a.example",
+        ),
+    ],
+)
+def test_the_words_around_a_value_stay_readable_elsewhere(found: str, text: str) -> None:
+    # 続きの欄には、値でないものも並ぶ。ほかの文でまで伏せると、手順が読めない
+    assert masker([found])(text) == text
 
 
 def test_a_value_that_starts_with_another_value_is_masked_to_its_end() -> None:
@@ -304,11 +354,15 @@ def test_a_value_that_starts_with_another_value_is_masked_to_its_end() -> None:
         "token=a.",
         "://a1",
         "a.token",
+        "=",
+        "${",
+        "a1;",
     ],
 )
-def test_long_commands_do_not_hang(part: str) -> None:
+@pytest.mark.parametrize("head", ["", "curl -u", "Cookie: ", "API_KEY="])
+def test_long_commands_do_not_hang(head: str, part: str) -> None:
     # 取り込みは 1 本のスレッドで進む（ADR 0010）。上限の長さのコマンドで固まらない
-    text = part * (50000 // len(part))
+    text = head + part * (50000 // len(part))
     started = time.perf_counter()
 
     mask(text)
