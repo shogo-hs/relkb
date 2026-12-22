@@ -1,0 +1,136 @@
+# Changelog
+
+What changes for people who use relkb, by version. How versions are numbered is in [ADR 0034](docs/adr/0034-version-relkb-and-release-on-every-deploy.md) (in Japanese).
+
+Entries before 0.5.0 are in Japanese. Numbers such as #97 in them refer to the private repository where relkb was developed until 0.5.0.
+
+## 0.5.0 - unreleased
+
+The first public version.
+
+**Before you update from 0.4:** replies, pages, and command output are now in English by default. To keep Japanese, set `RELKB_LANG=ja` for both the server and your shell.<br>
+**0.4 から上げる人へ:** 返事・画面・コマンドの文は、既定で英語になった。日本語のまま使うには、サーバーとシェルの両方に `RELKB_LANG=ja` を設定する。
+
+### New
+
+- English and Japanese: tool descriptions, replies, errors, the approval page, the skills, the command help, and the guides. Your claims are never translated (ADR 0041).
+- On the first start, `relkb serve` prints the exact command that connects Claude Code.
+- `relkb import` also restores the documents in a folder written by `relkb export --about`. A full `relkb export` now says that documents are not included.
+
+### Security
+
+- `ingest_run` masks values that look like passwords, tokens, and keys before it stores commands. `share_procedure` masks them again when it writes a file, no longer includes failures from other tasks, and writes files that only you can read. **Commands ingested by 0.4 or earlier stay unmasked in your data folder, and so do files you shared earlier.**
+- The approval page also listens on `[::1]` when it is opened through `localhost`, so another program on the same machine cannot take its place.
+- The time limits for registering the first passkey and for signing no longer depend on the wall clock, and other requests can no longer push out a signature you are in the middle of.
+- A passkey that could never sign is reported when the server starts, not when you try to approve something.
+- `fetch_doc` stops at its deadline even if a page declares an unusual character set or nests elements deeply.
+- A shared procedure can no longer bring in patterns that freeze the server.
+- Control characters in requests and claims can no longer change your terminal.
+
+### Better with English text
+
+- Unrelated English claims are no longer rejected as similar. Similarity is now measured by words instead of letter pairs.
+- Search matches word forms (`configure` finds `configuration`) and ignores common words such as *the* and *how*. On a test set of 44 English questions, it recognizes the right claim as a match in 33, up from 23. Questions without any Latin letters return the same results as before. The search index of an existing data folder is rebuilt once, the first time the server starts.
+- Words with accents or in other alphabets, such as Cyrillic, are searched as whole words, with or without the accents.
+- Part of a longer name, such as `GPT-5.2` or `home.py`, is found when nothing matches the whole name.
+- A claim can be up to 1,000 characters and a definition up to 240 when written in English. The limits for Japanese and Chinese stay at 500 and 120.
+- Quotes match when only the style of quotation marks, dashes, or ligatures differs.
+- Numbers in English claims are checked against the source, and English dates are no longer marked as missing numbers.
+
+### Fixed
+
+- Web pages: values in neighbouring table cells no longer run together, sentences are no longer split where the HTML source wraps, pages in windows-1252 or in East Asian encodings with extended characters are read correctly, and pages cut off in transit are refused. Because pages are read differently, fetching a page again may store it as a new version once, even if the page did not change.
+- A broken URL in a query or a source no longer causes an error without advice.
+- When the data folder or a store cannot be opened, read, or written, relkb gives the reason and the fix in one line. If a full disk left an empty file behind, it names the file to move.
+- An error in the middle of an approval no longer clears the page. If it happened after you signed, the page tells you to check whether it already went through.
+- A source or a description that starts with a name such as `HTTP/3` is no longer refused as a broken URL.
+- Settings that are empty or contain only spaces count as not set. `RELKB_EVENTS` accepts only `1` or `0`.
+- `relkb --version` no longer shows the commit of the project it is installed in.
+- With embeddings, reading on with `offset` no longer repeats or skips claims.
+- Your own git ignore and attributes files no longer affect the history in `kb/`.
+- A claim remembered in a time zone where it is already tomorrow can be closed and imported.
+- Adding to a run with an overlapping range keeps the operations in order, and `used` refuses a procedure for another task.
+- `read_ops` with an operation that does not exist is now refused (`not_found`) instead of answered.
+
+## 0.4.2 - 2026-12-21
+
+- 同じ置き場で `relkb serve` が動いているあいだ（承認画面を開いているときなど）も、`relkb call` と `relkb tools` を使えるようにした（#97、ADR 0040）。今までは 30 秒待って終了コード 1 で終わっていた。serve は今の口のポートを置き場のロックのファイルに書き、`call` と `tools` はそれを読んで serve に HTTP でつなぎ、同じツールを呼ぶ。設定は要らない。serve が居なければ、今までどおり手元で開く。呼び出しの記録の名前は `relkb-cli` のまま。
+  - serve に要求を送ったあとで返事を受け取れなかったときは、手元で呼び直さずに 1 で終わり、「通ったかを search や history で確かめてから呼び直す」と出す。serve に委ねたときの要求の本体は 1 MiB まで（超えると `rejected: too_long`）。
+  - 環境変数のプロキシ（`HTTP_PROXY` など）は見ずに、127.0.0.1 の serve に直につなぐ。
+  - `call ingest_run` の `source` と `call share_procedure` の `path` の相対パスは、叩いたフォルダからの絶対パスにしてから渡す（serve の作業フォルダで読まないように）。残る `source` も絶対パスになる。`~` で始まるパスはそのまま。
+- 依存に httpx2（今までは fastmcp を通して入っていたもの）を足した。
+
+## 0.4.1 - 2026-12-21
+
+- 承認画面で、提案の中から消すものを選んで承認できるようにした（ADR 0038）。提案の中身の主張と文書に 1 件ずつ「消す」のチェックが付き、外したものは残す。初めは全部が消すで、何も外さなければ今までと同じ。
+  - 選んだ状態はサーバーが持ち、ページを送っても開き直しても残る。「全部「消す」／「残す」にする」と、2 ページ以上あるときの「このページを全部「消す」／「残す」にする」でまとめて選べる。消すものを残すにする（消す範囲を狭める）のに署名は要らない。残すものを消すに戻す（消す範囲を広げる）のは、承認・却下と同じくパスキーの署名が要り、署名はその提案・その対象・そのとき見た画面にだけ使える（署名なしの口に送ると 403）。提案に無いものは足せない。MCP・公開口・`relkb call` には無い。
+  - 残すものが頼っているもの（残す主張が出所にしている文書・残すまとめが本文に書いている文書・残す主張が根拠か置き換え元にしている主張）は、理由を出して一緒に残す。
+  - 合計・指紋・署名は消すものだけのもの。合計はページの先頭にも出し、承認のボタンに件数を入れる（「承認して、主張 3 件・文書 1,999 本を消す（残す 文書 1 本）」）。置き換えの知らせも、実際に消す主張で数える（置き換え元を残すにすると出る）。チェックを送ってから画面が変わるまで、そのページの入力は止まる。承認を押したあとで選び直したときと、消すものが 1 つも無いときは実行しない。残したものには触らず、提案は実行済みになる。残したものは、承認か却下のときに呼び出しの記録（`x3 残した: 主張 1 件・文書 1 本（c3、d1）`）と提案に残る。
+  - ツールの呼び方は変わらない。保存先は、`:Proposal` に残すものの欄（`kept_claims`・`kept_docs`）が増えるだけで、前の版の提案もそのまま読める（PATCH。ADR 0034）。
+- 承認画面で断ったときの文（`changed`）に、残すものを選び直したときのことを足した。
+
+## 0.4.0 - 2026-12-20
+
+- 間違って登録した主張と、どの主張からも引かれていない Web の原文を消せるようにした。消すのは、人が承認画面でパスキーの署名をしたときだけで、エージェントは提案しかできない（ADR 0038）。
+  - 新しいツール `propose_disposal(claims, docs, reason)` で、閉じた主張（先に retire で閉じる）と、その束だけが引くまとめ・原文を、消すことを提案する。提案は知識を何も変えず、7 日で期限が切れる。束の外から根拠・置き換え・出所・まとめの本文で指されているもの、捨てていない手順の根拠は断る。返事に承認画面の URL（設定していなければ「承認画面が設定されていない」）が載る。今の口と `relkb call` にあり、公開口には無い。
+  - 承認画面: 環境変数 `RELKB_ADMIN_PORT` と `RELKB_ADMIN_ORIGIN` を両方設定したときだけ、127.0.0.1 に 3 本目の待ち受けを開く。同じ機械のブラウザから `http://localhost:<ポート>` で開くか、HTTPS の逆プロキシの後ろに置く。承認待ちの一覧・提案の中身（主張の本文・文書の題と大きさ・合計・指紋）・引かれていない原文の掃除の提案・承認と却下がある。パスキーは 1 本も無いときだけ、サーバーが起動してから 10 分の間に署名なしで登録でき、2 本目からと外すときは登録済みのパスキーの署名が要る（最後の 1 本は外せない）。承認画面の GET は認証なしで読めるので、逆プロキシは届く相手を限った口にだけ置く。公開鍵は `$RELKB_HOME/admin/passkeys.json`。手順は docs/operations.ja.md の「消す提案を承認する」。設定しなければ、起動は今までと同じ。
+  - 承認・実行・却下・掃除・提案の一覧は、MCP・公開口・`relkb call` のどれにも無い。画面からの操作は、呼び出しの記録に相手の名前 `admin` で残る。
+- 消した主張と文書は、本文を残さず痕跡（番号・消した日時・提案・理由など）だけを残す。保存先に `:Tombstone` と `:Proposal` のノード、書き出しに `kb/tombstones.jsonl` が増える（保存先と書き出しの形が変わるので、MINOR を上げた。ADR 0034）。この版で初めて起動すると、空の `tombstones.jsonl` を作ってコミットし、「書き出しが保存先と違っていたので、保存先に合わせて書き直した」と 1 回出る。
+- 消した主張と文書の番号は使い回さない。起動時の確かめで比べる数を 4 つ（主張・閉じた主張・出所の引用の数に痕跡の分を足した数と、痕跡の件数）にした。消す前の控えから保存先を戻すと、開かない。
+- 消した主張の番号を history に渡すと「c<番号> は <日時> に取り消した（理由: …、提案 …）」の 1 行を返す。消した文書の番号を read_doc に渡すと「その文書は無い」になる。サーバーが取った原文を消したあとも、その URL には `fetch_doc` の `given` を受けない。
+- 依存に webauthn 3.0.1（py_webauthn、BSD-3）と starlette（今までは fastmcp を通して入っていたもの）を足した。
+
+## 0.3.7 - 2026-12-20
+
+- MCP Events（`io.modelcontextprotocol/events`）の試しを足した。常駐に環境変数 `RELKB_EVENTS=1` を渡したときだけ、今の口（非公開）に 2 つの出来事を載せる。`relkb.claims_overdue` はその日に初めて「要再確認」の印が付いた主張、`relkb.basis_closed` は根拠にされていた主張が閉じたこと。中身は日付・主張の id・件数だけで、出来事は保存せず購読者が取りに来るたびに保存先から読む。配り方は poll と push（#15、ADR 0037）。公開口と CLI には載せない。既定では何も変わらない。
+- 依存に fastmcp-events 4.2.10 を足した。
+
+## 0.3.6 - 2026-12-20
+
+- search・history・`relkb read` の期間の表示で、valid_from が記録した日と同じ事実に「（記録した日と同じ。実際の開始日とは限らない）」と添える。valid_from を省くと記録した日が入るので、前から成り立っていた事実がその日に始まったように見えていた。決定・教訓・手順・推論、置き換えた主張、正しかった期間が空の主張（最初から誤りだった主張・同じ日に閉じた主張）には添えない。記録した日時は、機械のタイムゾーン（夏時間を含む）で日付にする（#72、ADR 0036）。保存先の形とツールの呼び方は変わらない。
+- 移し替えのスキルの「valid_from が分からなければ文書の作成日にする」を直した。文書に書いた日が事実の始まった日（リリース日・決めた日・その日の実測）なら valid_from に、前から成り立つ事実を確かめた日なら出所の at に入れ、確かめた日が無ければ文書の作成日を at に入れる。
+- fastmcp を 4.2.7 から 4.2.10 に上げた（#77）。ほかに uvicorn 0.57.0・ruff 0.17.7・fastembed 0.10.0（埋め込みを使うときだけ）。
+
+## 0.3.5 - 2026-12-19
+
+- `read_ops(view=adopted)` で、採用済みの手順の根拠の主張に「⚠ 根拠の主張が閉じている」「⚠ 根拠の主張が見つからない」「⚠ 根拠の主張が要再確認」の印を付ける。根拠の主張そのものと、その根拠を何段でもたどった先を見る（見つからないは、手順が直接持つ根拠だけ）。閉じている・見つからないときは、今の根拠の一覧も出す（#68、ADR 0017）。
+- 同じ URL の原文を取り直して版が増えたとき、最新の原文に無く旧版にだけある数値を、新しい印「⚠ 数値が旧版の原文にしか無い」で知らせる。過去の値・版についての主張なら正しいので、誤りの印「数値が原文に無い」とは分ける。最新の原文の本文が読めないときは、数値の印をどちらも付けない。`read_doc(claim=...)` は、旧版の原文に当たったら「旧版（最後に確かめた日時 …）で、最新の doc:d18 には無い」と書く（#71、ADR 0033）。
+- 出所がまとめだけの主張は、同じまとめを引き直す `recheck` では確かめた日を進めない。まとめごとに最初に引いた日の中で、最も新しい日を確かめた日にする。初めて引くまとめ（測り直して新しく書いたまとめなど）なら進む。`recheck` の返事で、まとめの引用を数えなかった理由とその主張で効く直し方、数えたときは今の実物を確かめたかはサーバーに分からないことを伝える（#70、ADR 0025）。実際に使っている置き場の該当 800 件で、確かめた日が戻る主張は 0 件だった。
+- writing-claims のスキルと remember の `valid_from` の説明に、出所に日付があれば渡し、無ければ推し量らずに省く（省くと「少なくとも今日には正しかった」の意味になる）ことと、測った値・しきい値・見立ての分け方を書いた（#72）。
+- ツールの呼び方と保存先の形は変わらない。
+
+## 0.3.4 - 2026-12-19
+
+- 探した結果（search）と `relkb read` に「⚠ 根拠が要再確認: c1（c2 経由）」の印を足した。根拠の主張が閉じていなくても、再確認の期限を過ぎていれば、それを何段かで根拠にする主張に印が付く。前は閉じた根拠にしか印が付かず、期限を持たない決定・推論は、根拠の事実が古くなっても無印のまま返っていた。根拠の主張を recheck すると消え、remember の replaces で置き換えるか retire すると「根拠が閉じている」に変わる（#67、ADR 0035）。ツールの呼び方と保存先の形は変わらない。
+
+## 0.3.3 - 2026-12-19
+
+- `decide_procedure` で採る（state=adopted）とき、claims を省くと、手順が今持っている根拠の主張を確かめずに引き継いでいた（直して採るときと、採り直すとき）。今は引き継ぐ根拠も確かめ、閉じた主張・無い主張があれば `already_closed`・`not_found` で断る。当てはまる主張を全部挙げ、「p1 が根拠にしている c1 は既に閉じている。今の有効な主張は c3。p1 の今の根拠は c1、c2。claims に、残す根拠と置き換え先を全部渡し直す」のように、手順の今の根拠と直し方を返す。根拠を外すなら claims に空のリストを渡す。捨てる（dropped）ときは、引き継ぐ根拠を確かめない（#69、ADR 0017）。
+
+## 0.3.2 - 2026-12-17
+
+- relate-db を 1.6.0 から 1.7.0 に上げた。relate の発表では、1.7.0 は大きな保存先（540 万ノード）で開いたあとのメモリが 10.8 GB から 9.0 GB に減るが、実際に使っている置き場のコピー（主張 5,414 件）では減らなかった（検索 1 回のプロセスの最大メモリは 1.6.0 が 345〜347 MB、1.7.0 が 353〜356 MB）。ツールの呼び方・返事・保存先の形は変わらない。検索・文書・手順の結果は、実際に使っている置き場のコピーで流した 39 件の呼び出しで 1.6.0 と同じだった。
+- 保存先の形式の版は 9 のまま変わらない。1.7.0 で書いたあとの保存先も、relate の CLI 1.6.0 で読める。開く前の保存先は、置き場に `store.bak-1.6.0-…`・`ops.bak-1.6.0-…` として自動で控えられる。
+
+## 0.3.1 - 2026-12-16
+
+- 推論を別の relkb に移すとき（`export --about` と `merge`、ADR 0030）の不具合を直した。0.3.0 では、根拠が選ばなかった対象にある推論を、根拠を外して書き出していたため、`merge` が「決まりに外れている」として全体を断っていた。今は、そうした推論を書き出しから外し、根拠の対象とともに標準エラーに挙げる（根拠の対象も `--about` に足せば一緒に書き出せる）。
+- 根拠が元で閉じている推論（とその上に積んだ推論）は、`merge` が足さずに「元の c1 は元で閉じている（元の c4 に置き換え）」のように理由を挙げる。前は remember の直し方（先に remember で覚える）がそのまま出ていた。
+
+## 0.3.0 - 2026-12-16
+
+- 主張の種類に推論（`inference`）を足した。推論は `based_on` に根拠の主張を 1 件以上つなぐ。つながないと remember が `no_basis` で断る（[ADR 0035](docs/adr/0035-inferences-need-bases-and-marks-follow-every-step.md)）。
+- 「⚠ 根拠が閉じている」の印を、根拠を何段でもたどって付けるようにした。2 段目より先は `c1（c2 経由）` のように通った根拠を添える。remember の置き換えと retire の返事の「根拠にしていた主張がある」も同じく何段でもたどる。
+- **戻せない変更:** 推論の主張を 1 件でも覚えると、0.2 以前の relkb ではその主張を読めない。
+
+## 0.2.1 - 2026-12-12
+
+- 依存の更新（#57）: fastmcp 4.2.6 → 4.2.7、uvicorn 0.54.0 → 0.56.0、mutmut 3.9.0 → 3.10.0（開発用）。ツールの呼び方・返事・保存先は変わらない。
+
+## 0.2.0 - 2026-12-12
+
+最初のリリース。これより前の変更は git の履歴にある。
+
+- relate-db を 1.5.0 から 1.6.0 に上げた。全文検索が速くなる。検索・文書・手順の結果は、実際に使っている置き場のコピーで流した 29 件の呼び出しで 1.5.0 と同じだった。
+- **戻せない変更:** 1.6.0 で最初に開くと、保存先の形式の版が 5 から 9 に上がり、1.5 以前の relate（relkb 0.1.0 を含む）では開けなくなる。開く前の保存先は、置き場に `store.bak-1.5.0-…`・`ops.bak-1.5.0-…` として自動で控えられる。保存先を relate の CLI で読んでいるなら（`relate serve` など）、CLI も 1.6.0 に上げる。
+- `relkb --version` で、relkb の版・動いているコミット・relate の版が出る。MCP でつないだときのサーバー情報にも relkb の版が載る。

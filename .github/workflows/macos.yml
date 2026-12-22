@@ -1,0 +1,24 @@
+name: macOS
+
+# macOS で動くことを確かめる。公開のリポジトリでは GitHub の macOS の runner が無料で使えるので、公開のときだけ流す
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    if: ${{ !github.event.repository.private }}
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+      - run: uv sync --locked --dev
+      - run: uv run pytest -q --no-cov

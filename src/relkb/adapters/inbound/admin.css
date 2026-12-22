@@ -1,0 +1,37 @@
+/* relkb の承認画面（ADR 0038）。PC の幅でもスマートフォンの幅でも、横にはみ出さない */
+:root { color-scheme: light dark; --line: #8884; --accent: #2563eb; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.6 system-ui, sans-serif; }
+main { max-width: 48rem; margin: 0 auto; padding: 1rem; }
+h1 { font-size: 1.4rem; }
+h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+main, li, dd, p, code { overflow-wrap: anywhere; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; }
+dt { color: GrayText; }
+dd { margin: 0; }
+.cards { list-style: none; padding: 0; }
+.cards li { border: 1px solid var(--line); border-radius: 0.5rem; padding: 0.75rem; margin: 0.5rem 0; }
+/* 消すか残すかのチェックボックスは、指で押せる大きさ（44px 以上）にして、カードの左に置く */
+.cards li:has(.pick) { display: flex; gap: 0.5rem; align-items: flex-start; }
+.cards li > div { flex: 1; min-width: 0; }
+.pick { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.1rem;
+  min-width: 2.75rem; min-height: 2.75rem; font-size: 0.8rem; cursor: pointer; }
+.pick input { width: 1.5rem; height: 1.5rem; margin: 0; accent-color: #b91c1c; cursor: inherit; }
+.pick:has(:disabled) { cursor: default; color: GrayText; }
+/* 残すものは、枠を点線にして中身を薄くする（消すものと見分ける） */
+.cards li.kept { border-style: dashed; }
+.cards li.kept > div { color: GrayText; }
+.state { margin: 0.25rem 0 0; font-weight: bold; color: CanvasText; }
+.total { font-weight: bold; }
+/* 「残す」にするボタン（署名なし）と「消す」に戻すボタン（署名つき）は両端に離し、消すほうは赤い枠にする */
+.tools { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem 2rem; }
+.tools span { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.widen { border: 2px solid #b91c1c; }
+.reply { white-space: pre-wrap; }
+/* 承認（消す）と却下は両端に離し、押し間違えにくくする */
+.actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2rem; }
+/* 消す操作のボタン */
+.danger { background: #b91c1c; border-color: #b91c1c; color: #fff; font-weight: bold; }
+footer { margin-top: 2rem; border-top: 1px solid var(--line); font-size: 0.85rem; color: GrayText; }
+button { font: inherit; min-height: 2.75rem; padding: 0.6rem 1rem; border-radius: 0.5rem; border: 1px solid var(--accent); cursor: pointer; }
+button:disabled { opacity: 0.5; cursor: default; }

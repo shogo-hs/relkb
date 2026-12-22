@@ -1,0 +1,14 @@
+name: "Idea / 提案"
+description: "Suggest a change / 変えたいこと・足したいこと"
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: "What are you trying to do, and what gets in the way? / 何をしたくて、何に困っているか"
+    validations:
+      required: true
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: "What would help? / どうなるとよいか"

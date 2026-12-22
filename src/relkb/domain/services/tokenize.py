@@ -1,0 +1,291 @@
+"""本文と問いを、全文検索の語に区切る（ADR 0006）。"""
+
+import re
+import unicodedata
+from collections.abc import Iterable
+
+from relkb.domain.entities.records import Entity, NewEntity
+from relkb.domain.value_objects.names import normalize_name
+
+# 英数字をつなぐ記号は、決まった英数字の並びに置き換えて 1 語にする（`1.2.0` で `1.0.1` に当たらないように）
+_JOINERS = {".": "qdq", "-": "qhq", "_": "quq", "+": "qpq", "#": "qsq", "/": "qlq"}
+# 空白で語を分ける文字（英数字と、ラテン・ギリシャ・キリル・ヘブライ・アラビアなどの字）の 1 字
+_LETTER = r"(?:(?=[^\W_])[0-9a-z\u00df-\u07ff])"
+# word: その文字の語。記号は、字の間にあるものと、末尾の + と #（c++・c#）だけを語に入れる
+#       （文末の . や / まで入れると、`1.2.0.` と書かれた本文が `1.2.0` で当たらなくなる）
+# run:  ほかの文字のひと続き（日本語など、空白で語を分けないもの）
+_SEGMENT = re.compile(
+    rf"(?P<word>{_LETTER}+(?:[.\-_+#/]+{_LETTER}+)*[+#]*)|(?P<run>(?:(?!{_LETTER})[^\W_])+)"
+)
+_PART = re.compile(rf"{_LETTER}+")
+# 字に付くアクセント（é・ü・й の印）。日本語の濁点はこの範囲に無い
+_ACCENTS = re.compile(r"[\u0300-\u036f]")
+# 問いから外す、英語のよくある語（冠詞・前置詞・代名詞・助動詞・疑問詞）。どの主張にも出てくるので、当たりの割合を乱す
+_STOP = frozenset(
+    [
+        "a",
+        "an",
+        "the",
+        "of",
+        "to",
+        "in",
+        "on",
+        "at",
+        "by",
+        "for",
+        "from",
+        "with",
+        "into",
+        "over",
+        "under",
+        "and",
+        "or",
+        "but",
+        "if",
+        "so",
+        "as",
+        "than",
+        "then",
+        "that",
+        "this",
+        "these",
+        "those",
+        "is",
+        "are",
+        "was",
+        "were",
+        "be",
+        "been",
+        "being",
+        "am",
+        "do",
+        "does",
+        "did",
+        "have",
+        "has",
+        "had",
+        "can",
+        "could",
+        "will",
+        "would",
+        "shall",
+        "should",
+        "may",
+        "might",
+        "must",
+        "i",
+        "me",
+        "my",
+        "we",
+        "us",
+        "our",
+        "you",
+        "your",
+        "he",
+        "she",
+        "it",
+        "its",
+        "they",
+        "them",
+        "their",
+        "there",
+        "here",
+        "what",
+        "which",
+        "who",
+        "whom",
+        "whose",
+        "when",
+        "where",
+        "why",
+        "how",
+        "not",
+        "no",
+        "s",
+        "t",
+    ]
+)
+# 英語の語尾。上から試し、最初に当てはまったものを 1 回だけ落とす。-ate の動詞は、-ation の名詞とそろえる
+_TAILS = (
+    ("ations", ""), ("ation", ""), ("ates", ""), ("ated", ""), ("ating", ""), ("ate", ""), ("ies", "y"), ("ied", "y"), ("ings", ""), ("ing", ""),
+    ("ions", ""), ("ion", ""), ("ed", ""), ("es", ""), ("s", ""), ("e", ""),
+)  # fmt: skip
+_VOWEL = re.compile(r"[aeiouy]")
+# 語尾の決まりから外れる、技術の文書によく出る語
+_ODD = {"used": "use", "using": "use", "embed": "embed"}
+# 語尾の前で l を重ねる動詞（controlled）。ほかの -ll は、もとから重なっている（installed）
+_ONE_L = frozenset({"cancel", "control", "label", "model", "signal", "travel"})
+
+
+def index_tokens(text: str) -> list[str]:
+    """索引に入れる語を返す。細かい語と粗い語の両方を入れる。
+
+    Args:
+        text: 主張の本文や、対象の名前。
+
+    Returns:
+        日本語などは 1 文字ずつと 2 文字ずつ、英数字の語はそのまま、
+        記号でつながった英数字は部品とつないだ 1 語。
+    """
+    tokens: list[str] = []
+    for match in _SEGMENT.finditer(_folded(text)):
+        run, word = match["run"], match["word"]
+        if run:
+            tokens += [*run, *_pairs(run)]
+        elif _PART.fullmatch(word):
+            tokens.append(word)
+        else:
+            tokens += [*_PART.findall(word), _joined(word)]
+    return tokens
+
+
+def query_tokens(text: str) -> list[str]:
+    """問いに使う語を返す。粗い語だけを使う。
+
+    Args:
+        text: 探す言葉。
+
+    Returns:
+        日本語などは 2 文字ずつ（1 文字だけなら 1 文字）、英数字はつないだ 1 語。
+        同じ語は 1 つにまとめる。文字も数字も無ければ空。
+    """
+    tokens: list[str] = []
+    for match in _SEGMENT.finditer(_folded(text)):
+        run, word = match["run"], match["word"]
+        tokens += (_pairs(run) or [run]) if run else [_joined(word)]
+    return list(dict.fromkeys(tokens))
+
+
+def search_terms(text: str, *, parts: bool = False) -> list[str]:
+    """探すための語を返す。`query_tokens` の語から、英語のよくある語を外し、語形をそろえる。
+
+    Args:
+        text: 探す言葉。
+        parts: 真なら、記号でつながった語（`gpt-5.2`）を部品に分ける。
+
+    Returns:
+        語形をそろえた語。同じ語は 1 つにまとめる。よくある語しか無い問いでは、外さずに使う。
+    """
+    tokens = [
+        piece for token in query_tokens(text) for piece in (_split(token) if parts else [token])
+    ]
+    kept = [token for token in tokens if token not in _STOP] or tokens
+    return list(dict.fromkeys(map(stem, kept)))
+
+
+def stem(word: str) -> str:
+    """英字だけの語の、複数形・過去形・-ing・-ation などの語尾を落とす（configure と configuration が当たるように）。
+
+    辞書は使わないので、別の語が同じ形になることもある。索引と問いに同じ形で当てるので、当たりが少し
+    広がるだけで、語そのもので探して見つからなくなることは無い。2 回当てると形が変わるので、1 回だけ使う。
+
+    Args:
+        word: 区切った語。
+
+    Returns:
+        語尾を落とした語。3 字以下の語・英字だけでない語・落とすと短すぎるか、よくある語になる語は元のまま。
+    """
+    if word in _ODD:
+        return _ODD[word]
+    if len(word) < 4 or not (word.isascii() and word.isalpha()):
+        return word
+    if word.endswith(("ss", "eed", "us", "is")):
+        return word
+    for tail, put in _TAILS:
+        base = word.removesuffix(tail) + put
+        if not word.endswith(tail) or len(base) < 3 or base in _STOP or not _VOWEL.search(base):
+            continue
+        # repeated・floating の at は語尾ではない（create と creation も、creat にそろう）
+        if tail.startswith("at") and base[-1] in "eo":
+            continue
+        doubled = len(base) > 3 and base[-1] == base[-2] and base[-1] not in "lsz"
+        if (tail in ("ing", "ings", "ed") and doubled) or base[:-1] in _ONE_L:
+            return base[:-1]
+        return base
+    return word
+
+
+def _split(token: str) -> list[str]:
+    """つないだ 1 語を、部品に戻す。
+
+    Args:
+        token: `query_tokens` の語。
+
+    Returns:
+        部品の語。つないだ語でなければ、そのまま 1 つ。
+    """
+    for code in _JOINERS.values():
+        token = token.replace(code, " ")
+    return token.split()
+
+
+def claim_index(text: str, about: Iterable[Entity | NewEntity]) -> str:
+    """主張の、全文検索用のコピーを、本文と対象の名前・別名から作る。
+
+    覚えるとき・別名を足して作り直すとき・取り込むときに、同じ作り方にする。
+
+    Args:
+        text: 主張の本文。
+        about: 主張の対象。既にある対象は、足す別名を足したあとの形。
+
+    Returns:
+        索引に入れる語を空白でつないだもの。
+    """
+    names = [
+        name
+        for entity in about
+        for name in (
+            (entity.name, *entity.aliases) if isinstance(entity, Entity) else (entity.name,)
+        )
+    ]
+    return index_text(text, names)
+
+
+def index_text(text: str, names: Iterable[str]) -> str:
+    """主張の、全文検索用のコピーを作る。
+
+    Args:
+        text: 主張の本文。
+        names: その主張の対象の名前と別名。本文に名前が出てこない主張も、名前で探せるようにする。
+
+    Returns:
+        索引に入れる語を空白でつないだもの。
+    """
+    return " ".join(token for part in (text, *names) for token in index_tokens(part))
+
+
+def _folded(text: str) -> str:
+    """全角半角と大文字小文字をそろえ、アクセントを落とす（`modèle` と `modele` を同じ語にする）。
+
+    Args:
+        text: 本文か問い。
+
+    Returns:
+        そろえた文字列。日本語の濁点とハングルは変わらない。
+    """
+    spread = unicodedata.normalize("NFD", normalize_name(text))
+    return unicodedata.normalize("NFC", _ACCENTS.sub("", spread))
+
+
+def _pairs(run: str) -> list[str]:
+    """ひと続きを、隣り合う 2 文字ずつに区切る。
+
+    Args:
+        run: 英数字以外の文字のひと続き。
+
+    Returns:
+        2 文字の組。1 文字しか無ければ空。
+    """
+    return [run[i : i + 2] for i in range(len(run) - 1)]
+
+
+def _joined(word: str) -> str:
+    """記号を決まった英数字の並びに置き換えて、1 語にする。
+
+    Args:
+        word: 英数字と、それをつなぐ記号。
+
+    Returns:
+        英数字だけの 1 語。記号が無ければ元のまま。
+    """
+    return "".join(_JOINERS.get(char, char) for char in word)

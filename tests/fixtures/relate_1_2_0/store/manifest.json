@@ -1,0 +1,220 @@
+{
+  "format_version": 5,
+  "next_node_id": 3,
+  "next_rel_id": 0,
+  "checkpoint_lsn": 9,
+  "commit_ts": 9,
+  "node_parts": [
+    {
+      "path": "nodes/0-262144-5693cfbb38908e0065a4816d4e6975b7.parquet",
+      "id_lo": 0,
+      "id_hi": 262144,
+      "rows": 3,
+      "bytes": 3028
+    }
+  ],
+  "rel_parts": [],
+  "bytes_per_node": 1086.1,
+  "bytes_per_rel": 0.0,
+  "codec": "parquet",
+  "indexes": [
+    {
+      "name": "call_id",
+      "label": "Call",
+      "property": "id#RANGE#call_id"
+    },
+    {
+      "name": "claim_id",
+      "label": "Claim",
+      "property": "id#RANGE#claim_id"
+    },
+    {
+      "name": "claim_text",
+      "label": "Claim",
+      "property": "text_index#FULLTEXT#claim_text"
+    },
+    {
+      "name": "entity_id",
+      "label": "Entity",
+      "property": "id#RANGE#entity_id"
+    },
+    {
+      "name": "source_id",
+      "label": "Source",
+      "property": "id#RANGE#source_id"
+    },
+    {
+      "name": "source_locator",
+      "label": "Source",
+      "property": "locator#RANGE#source_locator"
+    }
+  ],
+  "constraints": [
+    {
+      "name": "call_id",
+      "relationship": false,
+      "label": "Call",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "claim_id",
+      "relationship": false,
+      "label": "Claim",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "entity_id",
+      "relationship": false,
+      "label": "Entity",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "source_id",
+      "relationship": false,
+      "label": "Source",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "source_locator",
+      "relationship": false,
+      "label": "Source",
+      "properties": [
+        "locator"
+      ],
+      "kind": "unique",
+      "property_type": null
+    }
+  ],
+  "theater": {
+    "databases": {
+      "neo4j": [
+        25,
+        false
+      ],
+      "system": [
+        25,
+        false
+      ],
+      "system_ontologies": [
+        25,
+        false
+      ]
+    },
+    "index_details": {
+      "call_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Call"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "claim_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Claim"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "claim_text": {
+        "kind": "Fulltext",
+        "relationship": false,
+        "labels": [
+          "Claim"
+        ],
+        "properties": [
+          "text_index"
+        ],
+        "with_properties": []
+      },
+      "entity_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Entity"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "source_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Source"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "source_locator": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Source"
+        ],
+        "properties": [
+          "locator"
+        ],
+        "with_properties": []
+      }
+    },
+    "index_options": {
+      "call_id": {},
+      "claim_id": {},
+      "claim_text": {
+        "indexConfig": {
+          "t": "map",
+          "v": {
+            "fulltext.analyzer": {
+              "t": "string",
+              "v": "standard-no-stop-words"
+            },
+            "fulltext.eventually_consistent": {
+              "t": "bool",
+              "v": false
+            }
+          }
+        }
+      },
+      "entity_id": {},
+      "source_id": {},
+      "source_locator": {}
+    },
+    "graph_types": {},
+    "current_graph_type": {
+      "node_types": [],
+      "edge_types": [],
+      "constraints": [],
+      "drop_constraint_names": []
+    },
+    "derived_constraints": {}
+  },
+  "query_engine": "in-memory",
+  "write_engine": "local"
+}

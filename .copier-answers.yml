@@ -1,0 +1,6 @@
+# copier がテンプレートの版と回答を記録する。手で書き換えない（更新の取り込みに使う）
+_commit: v1.6.1
+_src_path: gh:shogo-hs/python-project-template
+description: エージェントと人が使う、グラフ構造のナレッジベース
+package_name: relkb
+project_name: relkb

@@ -1,0 +1,260 @@
+"""秘密の値を伏せる形の表。値は、秘密の検査に当たらないように、ここでつないで作る。"""
+
+import time
+
+import pytest
+
+from relkb.domain.services.masking import masker
+
+# 英字と数字の混ざった、でたらめの値
+V = "Zq7" + "xK2" * 5
+W = "hunter" + "two!"
+WORD = "pass" + "word"
+ME = "me" + ":"
+PEM = "-----BEGIN " + "RSA PRIVATE KEY-----"
+PEM_END = "-----END " + "RSA PRIVATE KEY-----"
+
+
+def mask(text: str) -> str:
+    return masker([text])(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # ヘッダー
+        (f"curl -H 'Authorization: Bearer {V}' https://a.example/x", "'Authorization: Bearer ***'"),
+        (f'curl -H "authorization: Basic {W}" u', '"authorization: Basic ***"'),
+        (f"-H 'Authorization: {V}' u", "'Authorization: ***' u"),
+        (f'{{"Authorization": "Bearer {V}", "a": 1}}', '"Authorization": "Bearer ***", "a": 1'),
+        (f'h["Authorization"] = "Bearer {V}"', 'h["Authorization"] = "Bearer ***"'),
+        (f"-H 'Authorization: AWS4-HMAC-SHA256 Credential=a/b, Signature={V}'", "SHA256 ***'"),
+        (f"-H 'X-Api-Key: {W}' u", "'X-Api-Key: ***' u"),
+        (f"-H 'PRIVATE-TOKEN: {W}' u", "'PRIVATE-TOKEN: ***' u"),
+        (f"-H 'Cookie: sid={V}; b=2' u", "'Cookie: ***' u"),
+        (f"401 for Bearer {V}.", "401 for Bearer ***"),
+        # URL
+        (f"psql postgresql://app:{W}@db.example/x", "postgresql://app:***@db.example/x"),
+        (f"git clone https://x:p@{V}@h.example/a.git", "https://x:***@h.example/a.git"),
+        (f"redis://:{W}@h.example:6379/0", "redis://:***@h.example:6379/0"),
+        (f"https://a.example/f?se=2026&sig={V}%3D&x=1", "?se=2026&sig=***&x=1"),
+        (f"https://a.example/f?key={W}", "?key=***"),
+        (f"https://a.example/f?access_token={W}#x", "?access_token=***"),
+        (f"https://a.example/f?X-Amz-Signature={V}&a=1", "X-Amz-Signature=***&a=1"),
+        # 環境変数の代入と、設定ファイルの行
+        (f"export SERVICE_KEY={W} && run", "SERVICE_KEY=*** && run"),
+        (f"KEY={W} run", "KEY=*** run"),
+        (f"GH_TOKEN='{W} x' run", "GH_TOKEN=*** run"),
+        (f'DB_PASSWORD="{W}"; run', "DB_PASSWORD=***; run"),
+        (f"PGPASSWORD={W} psql", "PGPASSWORD=*** psql"),
+        (f"SSHPASS={W} sshpass -e ssh h", "SSHPASS=*** sshpass"),
+        (f"MYSQL_PWD={W} mysql", "MYSQL_PWD=*** mysql"),
+        (f"MY_PASSWD={W} run", "MY_PASSWD=*** run"),
+        (f"APP_CREDENTIALS={W} run", "APP_CREDENTIALS=*** run"),
+        (f"API_KEY_STAGING={W} run", "API_KEY_STAGING=*** run"),
+        (f"DB_PASSWORD={'12' * 3} run", "DB_PASSWORD=*** run"),
+        (f"aws_secret_access_key = {W}\nregion = x", "aws_secret_access_key = ***\nregion = x"),
+        (f"password: {W}\nuser: a", "password: ***\nuser: a"),
+        (f'{{"user": "a", "password": "{W}"}}', '"password": ***}'),
+        (f'-d "{{\\"token\\": \\"{W}\\"}}"', '\\"token\\": ***'),
+        (f"psql 'host=h password={W} user=a'", "password=*** user=a"),
+        (f"-d 'user=a&client_secret={W}&b=1'", "client_secret=***&b=1"),
+        (f'connect(api_key="{W}")', "api_key=***)"),
+        (f"AccountKey={V}==;x=1", "AccountKey=***;x=1"),
+        (f"sed -i 's/PASSWORD=.*/PASSWORD={W}/' .env", "PASSWORD=***"),
+        (f"run key={V}", "key=***"),
+        # オプション
+        (f"run --password {W} x", "--password *** x"),
+        (f"run --password={W} x", "--password=*** x"),
+        (f"run --api-key '{W}' x", "--api-key *** x"),
+        (f"run --client-secret {W} x", "--client-secret *** x"),
+        (f"run -token {W} x", "-token *** x"),
+        (f"run --key {V} x", "--key *** x"),
+        (f"aws configure set aws_secret_access_key {W}", "aws_secret_access_key ***"),
+        (f"set -gx API_KEY {W}; run", "set -gx API_KEY ***; run"),
+        (f"setx API_KEY {W}", "setx API_KEY ***"),
+        (f"machine a.example login me password {W}\nmachine b", "password ***\nmachine b"),
+        (f"gh secret set DEPLOY --repo a/b --body {W}", "--body ***"),
+        (f"redis-cli -h h -a {W} ping", "-a *** ping"),
+        (f"curl -s -u {ME}{W} https://a.example", "-u me:*** https"),
+        (f"curl -s \\\n  --user 'me:{W}' https://a.example", "--user 'me:***' https"),
+        (f"curl -u {ME}{W} --proxy-user {ME}{V} https://a", "-u me:*** --proxy-user me:*** https"),
+        (f"curl -u {ME}$P --proxy-user {ME}{V} https://a", "-u me:$P --proxy-user me:*** https"),
+        (f'curl -u "{ME}open {W} x" https://a', '-u "me:***" https'),
+        (f"curl -u {ME}open\\ {W} https://a", "-u me:*** https"),
+        (f"sshpass -p {W} ssh h", "sshpass -p *** ssh h"),
+        (f"docker login -u me -p {W} r.example", "-p *** r.example"),
+        (f"mysql -u root -p{W} shop", "-p*** shop"),
+        (f"ALTER USER a WITH PASSWORD '{W}';", "PASSWORD ***;"),
+        # 引用符の中の区切りの字では、コマンドは終わらない
+        (f'curl -H "a; b" -u {ME}{W} https://a.example', "-u me:*** https"),
+        (f'curl "https://a.example/?a=1&&b=2" -u {ME}{W}', "-u me:***"),
+        (f"mysql -e 'a; b' -p{W} shop", "-p*** shop"),
+        (f"docker login r.example \\\n  -u me -p {W}", "-p ***"),
+        (f"curl -sS -d'a && b' -u {ME}{W} https://a", "-u me:*** https"),
+        (f"curl $([ -n x ] && echo -k) -u {ME}{W} https://a", "-u me:*** https"),
+        (f"curl https://a \\\n -d '{{\n \"a\": 1\n}}' \\\n -u {ME}{W}", "-u me:***"),
+        (f"docker login -u $(id -un && true) -p {W} r.example", "-p *** r.example"),
+        (f"docker exec my-mysql sh -c 'mariadb -u root -p{W} shop'", "-p*** shop"),
+        (f"curl -sSfu {ME}{W} https://a", "-sSfu me:*** https"),
+        # 名前に似た、ふつうの語だけの値
+        (f"MYSQL_ROOT_PASSWORD=root_{WORD} up", "MYSQL_ROOT_PASSWORD=*** up"),
+        (f"psql postgresql://app:app_{WORD}@db.example/x", "app:***@db.example/x"),
+        (f"curl -u {ME}my_{WORD} https://a", "-u me:*** https"),
+        (f"run --{WORD} my_{WORD} x", f"--{WORD} *** x"),
+        (f'{{"{WORD}": "admin_{WORD}"}}', f'{{"{WORD}": ***}}'),
+        (f"DB_PASSWORD=app.{W} run", "DB_PASSWORD=*** run"),
+        # 前のコマンドの $( … ) の中の gcloud は、このコマンドの名前ではない
+        (f"hook --project $(gcloud config get-value project) --secret {W}", "--secret ***"),
+        # 名前の後ろの番号
+        (f"DB_PASSWORD2={W} run", "DB_PASSWORD2=*** run"),
+        (f"TOKEN1={W} run", "TOKEN1=*** run"),
+        (f"password1: {W}", "password1: ***"),
+        (f"pass: {W}", "pass: ***"),
+        (f"DB_PASS: {W}", "DB_PASS: ***"),
+        # 代わりの値が秘密
+        (f"TOKEN=${{TOKEN:-{V}}} run", "TOKEN=*** run"),
+        # 点でつないだ、でたらめの値
+        (f"token={V}.Cl2FMQ.{V}", "token=***"),
+        # 利用者の欄だけのトークンと、webhook
+        (f"git clone https://{V}@h.example/a.git", "https://***@h.example/a.git"),
+        (f"git clone https://{V}:@h.example/a.git", "https://***:@h.example/a.git"),
+        (f"git clone https://{V}:x-oauth-basic@h.example/a.git", "https://***:***@h.example/a"),
+        (f"curl -s -u {V}: https://a.example", "-u ***: https"),
+        (f"curl https://hooks.slack.com/services/T0/B0/{V}", "slack.com/services/***"),
+        (f"curl https://discord.com/api/webhooks/123/{V}", "discord.com/api/webhooks/123/***"),
+        (f"curl https://api.example/bot123456789:{V}{V}/send", "/bot***/send"),
+        # よく知られた鍵の頭
+        ("x " + "gh" + "p_" + "a1" * 18 + " y", "x *** y"),
+        ("x " + "github" + "_pat_" + "a1" * 18 + " y", "x *** y"),
+        ("x " + "sk" + "-proj-" + "a1" * 18 + " y", "x *** y"),
+        ("x " + "AK" + "IA" + "A1" * 8 + " y", "x *** y"),
+        ("x " + "xo" + "xb-" + "1a" * 10 + " y", "x *** y"),
+        ("x " + "hf" + "_" + "a1" * 17 + " y", "x *** y"),
+        ("x " + "AI" + "za" + "a1" * 17 + "b y", "x *** y"),
+        ("x " + "glp" + "at-" + "a1" * 10 + " y", "x *** y"),
+        ("x " + "ey" + "J" + "a1" * 6 + "." + "b2" * 6 + "." + "c3" * 6 + " y", "x *** y"),
+        # 秘密鍵。閉じる行まで、閉じていなければ鍵の字が続くところまで
+        (f"cat > k <<'E'\n{PEM}\n{V}\n{V}\n{PEM_END}\nE\nchmod 600 k", f"{PEM}***\nE\nchmod 600 k"),
+        (f"{PEM}\n{V}{V}", f"{PEM}***"),
+    ],
+)
+def test_secret_values_are_masked(text: str, expected: str) -> None:
+    masked = mask(text)
+
+    assert expected in masked
+    assert V not in masked
+    assert W not in masked
+    # 書き出しのときにもう一度通しても、変わらない
+    assert mask(masked) == masked
+    # 伏せて長くなると、上限ちょうどの値が、受け取った側で断られる
+    assert len(masked) <= len(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "run --key-file path --token-file /run/t --password-stdin r.example",
+        "KEYBOARD=us MONKEY=1 run",
+        "git log --author=someone --grep=token",
+        "python -m tokenize a.py && tokenizer=fast run --tokenizer bert",
+        "run --max-tokens 4096 && MAX_TOKENS=4096 run",
+        'body = {"max_tokens": 4096, "key": "PROJ-12"}',
+        # 値ではなく、変数やコマンドで渡しているもの
+        'curl -H "Authorization: Bearer $TOKEN" u && curl -u "$U:$P" u',
+        'headers = {"Authorization": f"Bearer {token}", "Cookie": ""}',
+        'headers = {"Authorization": "Bearer " + token}',
+        'API_KEY=$OTHER_KEY TOKEN="${TOKEN}" X_TOKEN=$(gh auth token) run --token "$T"',
+        "api_key=os.environ.get(NAME)",
+        "psql postgresql://app:$PASS@db.example/x",
+        "password: ${{ secrets.DB }}",
+        "token = os.environ[\"GITHUB_TOKEN\"] or os.environ['GH_TOKEN']",
+        "const token = process.env.GITHUB_TOKEN; password = var.db_password",
+        "self.token = config.auth.token; client = Client(api_key=api_key, token=self._token)",
+        "TOKEN=${TOKEN:-none} API_TOKEN=${API_TOKEN:-} X_TOKEN=${X_TOKEN:?missing} run",
+        "gcloud secrets versions access latest --secret=the-name-of-a-secret-2",
+        "gcloud secrets versions access latest --secret the-name-of-a-secret-2",
+        "gcloud secrets versions access latest \\\n  --secret=the-name-of-a-secret-2",
+        # 次のコマンドの値
+        "docker login r.example -u me --password-stdin && docker run -d -p 8080:80 img",
+        "ssh h 'docker login r.example' && docker run -e 'A=1' -p 8080:80 img",
+        "curl -sf http://localhost:8080/ && docker run -u 1000:1000 img",
+        "mysqldump a > a.sql && ssh -p2222 h",
+        # テストの結果
+        "PASS: tests/integration/test_search_engine.sh",
+        "--- PASS: TestSearchClaims2 (0.00s)",
+        "pass: tests/unit/test_search.py::test_it",
+        # 鍵のファイルを指すもの
+        "SSH_KEY=~/.ssh/id_ed25519 GOOGLE_APPLICATION_CREDENTIALS=/etc/app/a.json run",
+        "curl --cert a.pem --key client.pem u && aws s3api get-object --key a/2026-12-22.tar.gz",
+        "docker build --secret id=npm,src=.npmrc .",
+        # コード
+        "sorted(rows, key=lambda r: r.n)",
+        "def login(user: str, password: str, token: str = None) -> None:",
+        "def count(tokens: list[str], credentials: dict[str, str]) -> int:",
+        'h = {"Authorization": f"Bearer {self.token}"}',
+        "for key in keys: d[key] = 1",
+        'if token == "" or password != "": pass',
+        # URL と利用者の番号
+        "git clone ssh://git@h.example/a && curl http://localhost:8000/a@b",
+        "git clone https://contoso-team-2026@dev.azure.example/contoso-team-2026/_git/r",
+        "psql postgresql://myapp_production1@localhost/db",
+        "npm view https://r.example:443/@scope/pkg && curl 'https://a.example/?keyword=abc&page=2'",
+        "docker run -u 1000:1000 img && mysql -u root -P 3306 -p shop",
+        # 代入の形を探すだけのコマンド
+        'grep -rn "API_KEY=" src && echo "done"',
+        f"grep -l '{PEM}' ~/.ssh/config",
+        "kubectl get secret app-token",
+        "pass: 12, fail: 0",
+        "disk-usage-of-the-2026-reports risk-management-plan",
+    ],
+)
+def test_ordinary_commands_stay_readable(text: str) -> None:
+    assert mask(text) == text
+
+
+def test_a_value_found_once_is_masked_everywhere() -> None:
+    texts = [f"export SERVICE_KEY={V}", f"auth failed for key {V}", "SITE_KEY=postgres", "postgres"]
+    hide = masker(texts)
+
+    # 理由の文には形が無いので、コマンドで見つけた値で探す。ふつうの語は、ほかの文では伏せない
+    assert [hide(text) for text in texts] == [
+        "export SERVICE_KEY=***",
+        "auth failed for key ***",
+        "SITE_KEY=***",
+        "postgres",
+    ]
+
+
+@pytest.mark.parametrize(
+    "part",
+    [
+        "key-",
+        "a",
+        "-",
+        "://a:b",
+        "curl ",
+        "?k-",
+        "token",
+        "/-",
+        '"',
+        "\\",
+        PEM,
+        "docker login ",
+        " 'a' ",
+        ' "a',
+        "docker login '",
+        "gcloud --secret=abcd ",
+        "token=a.",
+        "://a1",
+        "a.token",
+    ],
+)
+def test_long_commands_do_not_hang(part: str) -> None:
+    # 取り込みは 1 本のスレッドで進む（ADR 0010）。上限の長さのコマンドで固まらない
+    text = part * (50000 // len(part))
+    started = time.perf_counter()
+
+    mask(text)
+
+    assert time.perf_counter() - started < 5

@@ -1,0 +1,437 @@
+import time
+
+import pytest
+
+from relkb.application.use_cases.documents import _fits, _found, _from
+from relkb.domain.services.documents import (
+    MAX_BODY_BYTES,
+    body_lines,
+    claim_numbers,
+    clean_line,
+    doc_locator,
+    doc_number,
+    doc_problems,
+    locate,
+    locator_problems,
+    mentioned_urls,
+    parse_doc_id,
+    quote_in,
+    stray_numbers,
+)
+from relkb.domain.services.rules import Problem
+
+
+@pytest.mark.parametrize(
+    ("locator", "expected"),
+    [
+        ("doc:d12", 12),
+        ("doc:d1", 1),
+        ("Doc:D12", None),
+        ("doc:12", None),
+        ("doc:d012", None),
+        ("doc:d0", None),
+        ("doc:d12 ", None),
+        ("d12", None),
+        ("https://example.com/doc:d12", None),
+    ],
+)
+def test_doc_number_reads_only_the_exact_form(locator: str, expected: int | None) -> None:
+    assert doc_number(locator) == expected
+
+
+def test_doc_locator_is_what_doc_number_reads() -> None:
+    assert doc_locator(12) == "doc:d12"
+    assert doc_number(doc_locator(7)) == 7
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("doc:d12", 12),
+        ("d12", 12),
+        ("Ｄ１２", 12),
+        (" DOC:D3 ", 3),
+        ("d0", None),
+        ("doc:12", None),
+        ("https://example.com/a", None),
+        ("notes/a.md", None),
+    ],
+)
+def test_parse_doc_id_reads_the_number_leniently(value: str, expected: int | None) -> None:
+    assert parse_doc_id(value) == expected
+
+
+def test_locator_problems_refuse_doc_heads_of_the_wrong_shape_and_bare_numbers() -> None:
+    assert locator_problems(["doc:d12", "https://example.com/a", "person:佐藤", "docs/a.md"]) == []
+    found = locator_problems(["Doc:D12", "ｄｏｃ：12", " doc :d1"])
+    # 同じ直し方は 1 つにまとめず、値ごとに出す（受け取った値が違う）
+    assert [problem.reason for problem in found] == ["bad_value"] * 3
+    assert "doc:d12 の形" in found[0].advice
+    assert "Doc:D12" in found[0].advice
+    (bare,) = locator_problems(["D12"])
+    assert bare.reason == "bad_value"
+    assert "doc:d12 の形で書く" in bare.advice
+    # 同じ値を 2 回渡しても、不備は 1 つ
+    assert len(locator_problems(["d3", "d3"])) == 1
+    # d と数字だけでないもの（ファイルの名前など）は出所として通す
+    assert locator_problems(["d12.md", "dd12", "d"]) == []
+    # 頭は最初の : の前で見る
+    assert [p.reason for p in locator_problems(["doc:a:b"])] == ["bad_value"]
+
+
+def test_clean_line_drops_what_cannot_be_shown() -> None:
+    # 改行・タブは空白にし、続く空白は 1 つにまとめる。見えない書式文字は落とす
+    assert clean_line(" 題\n名\r\t前\u2028\u200b --> ") == "題 名 前 -->"
+    assert clean_line("a\nb") == "a b"
+    assert clean_line("a\tb\x00c") == "a bc"
+    # 全角の空白は半角の空白にする
+    assert clean_line("a　b") == "a b"
+
+
+def test_doc_problems() -> None:
+    assert doc_problems("題", "本文", None) == []
+    assert doc_problems("題", "本文", "渡された資料") == []
+    assert doc_problems("", " \n", None) == [
+        Problem("bad_value", "title に文書の題を書く"),
+        Problem("bad_value", "body に本文を書く"),
+    ]
+    assert [p.reason for p in doc_problems("あ" * 120, "本文", None)] == []
+    assert [p.reason for p in doc_problems("あ" * 121, "本文", None)] == ["too_long"]
+    assert [p.reason for p in doc_problems("題", "本文", "")] == ["bad_value"]
+    assert [p.reason for p in doc_problems("題", "本文", "x" * 2000)] == []
+    assert [p.reason for p in doc_problems("題", "本文", "x" * 2001)] == ["too_long"]
+    # 本文は UTF-8 のバイト数で上限を見る（1 字 3 バイトの字で、字数では届かない大きさでも断る）
+    assert [p.reason for p in doc_problems("題", "x" * MAX_BODY_BYTES, None)] == []
+    assert [p.reason for p in doc_problems("題", "x" * (MAX_BODY_BYTES + 1), None)] == ["too_long"]
+    assert [p.reason for p in doc_problems("題", "あ" * (MAX_BODY_BYTES // 3 + 1), None)] == [
+        "too_long"
+    ]
+    (url,) = doc_problems("題", "本文", "https://example.com/a")
+    assert url.reason == "bad_value"
+    assert "fetch_doc でサーバーに取得させて置く" in url.advice
+
+
+def test_body_lines_split_only_at_line_feeds() -> None:
+    assert body_lines("a\nb\n") == ["a", "b"]
+    assert body_lines("a\n\n") == ["a", ""]
+    assert body_lines("a b\r\nc") == ["a b\r", "c"]
+    assert body_lines("") == [""]
+
+
+def test_reply_helpers_at_their_boundaries() -> None:
+    # 行をつなぐ改行も数え、ちょうど枠までは入る
+    assert _fits(["ab"], "c", 5) is True
+    assert _fits(["ab"], "c", 4) is False
+    assert _fits([], "abc", 4) is True
+    # 最後の 1 行が枠に入らなければ、その行から続きを読ませる
+    assert _from(["a", "b"], 1, 4) == (["1\ta"], ["続きは from_line=2（全 2 行）"])
+    assert _from(["a", "b"], 1, 8) == (["1\ta", "2\tb"], [])
+    # 前の範囲の終わりにちょうど接する範囲は、1 つにまとめる（… で分けない）
+    lines = ["当たり" if n in (0, 41) else "x" for n in range(70)]
+    found, footer = _found(lines, "当たり", 100_000)
+    assert "…" not in found
+    assert (found[0].split("\t")[0], found[-1].split("\t")[0], footer) == ("1", "62", [])
+    # ちょうど 5 か所なら、ほかにもあるとは書かない
+    five = ["当たり" if n % 50 == 0 else "x" for n in range(250)]
+    assert _found(five, "当たり", 100_000)[1] == []
+
+
+def test_numbers_have_at_most_nine_digits() -> None:
+    assert doc_number("doc:d999999999") == 999999999
+    assert doc_number("doc:d1000000000") is None
+    assert parse_doc_id("d1000000000") is None
+    assert [p.reason for p in locator_problems(["doc:d1000000000"])] == ["bad_value"]
+
+
+def test_no_continuation_when_not_one_line_fits() -> None:
+    assert _from(["x" * 10], 1, 3) == ([], [])
+
+
+# 見分けのつかない字（ADR 0025）。エージェントは本文の U+00A0 を普通の空白と見分けて書き写せない
+NBSP, ZWSP = "\u00a0", "\u200b"
+
+
+@pytest.mark.parametrize(
+    ("text", "needle", "start", "expected"),
+    [
+        (f"see Table{NBSP}II now", "Table II", 0, (4, 12)),  # U+00A0 は普通の空白と同じ
+        (f"a{ZWSP}b c", "ab c", 0, (0, 5)),  # 幅の無い字は本文の側で飛ばす
+        ("ab c", f"a{ZWSP}b c", 0, (0, 4)),  # 探す側でも飛ばす
+        ("a \u3000 b", "a b", 0, (0, 5)),  # 空白の仲間の続きは 1 つの空白
+        ("a b", "a  b", 0, (0, 3)),
+        ("a b", "ab", 0, None),  # 空白があるか無いかは見分ける
+        ("ab", "a b", 0, None),
+        ("a b", "a c", 0, None),  # ほかの字は 1 字ずつ同じであること
+        ("a\nb", "a b", 0, None),  # 改行は空白とみなさない
+        ("a\nb", "a\nb", 0, (0, 3)),  # 改行はそのまま比べる（edit_doc の old）
+        (f"x{ZWSP}y", ZWSP, 0, (1, 2)),  # 幅の無い字だけなら、そのままの一致で探す
+        (f"{ZWSP}x{ZWSP}", ZWSP, 0, (0, 1)),  # 先頭で当たる最初の 1 か所
+        (f"{ZWSP}x{ZWSP}", ZWSP, 1, (2, 3)),  # そのままの一致でも start から探す
+        ("xy", ZWSP, 0, None),
+        (f"a b a{NBSP}b", "a b", 1, (4, 7)),  # start から探す
+        # 英語のページの引用符とダッシュは、どの向き・長さの字でも同じとみなす
+        ("a ‘b’ “c”", "a 'b' \"c\"", 0, (0, 9)),
+        ("isnʼt", "isn’t", 0, (0, 5)),
+        ("it's", "it’s", 0, (0, 4)),
+        ("a – b — c", "a - b - c", 0, (0, 9)),
+        ("non‑stop −5", "non-stop -5", 0, (0, 11)),
+        ("a - b", "a — b", 0, (0, 5)),
+        ("a'b", 'a"b', 0, None),  # 種類の違う引用符は見分ける
+        ("データベース", "データベ-ス", 0, None),  # 長音はダッシュではない
+        ("[a]", "'a]", 0, None),
+        # 合字（PDF から取り出した本文に多い）は、ばらの字と同じ。位置は元の本文のまま
+        ("the ﬁrst workﬂow", "first workflow", 0, (4, 16)),
+        ("eﬃcient", "efficient", 0, (0, 7)),
+        ("eﬀicient eﬄuent", "efficient effluent", 0, (0, 15)),
+        ("ofﬁce", "office", 0, (0, 5)),
+        ("first office", "ﬁrst oﬃce", 0, (0, 12)),
+        (f"of{ZWSP}f{ZWSP}ice", "office", 0, (0, 8)),
+        ("ofice", "office", 0, None),
+        # 印を重ねた 2 字の書き方と、1 字の書き方。位置は元の本文のまま
+        ("un mode\u0300le", "modèle", 0, (3, 10)),
+        ("un modèle", "mode\u0300le", 0, (3, 9)),
+        ("カ\u3099イト\u3099", "ガイド", 0, (0, 5)),
+        ("fi\u0301n", "fín", 0, (0, 4)),
+        ("modele", "modèle", 0, None),  # 印があるか無いかは見分ける
+        ("カイト", "ガイド", 0, None),
+        ("a  b", " b", 0, (1, 4)),
+        ("a  b", " b", 2, None),  # 空白の続きの途中からは当てない
+    ],
+)
+def test_locate_treats_only_look_alike_characters_as_the_same(
+    text: str, needle: str, start: int, expected: tuple[int, int] | None
+) -> None:
+    assert locate(text, needle, start) == expected
+
+
+def test_quote_in_looks_within_one_line_and_allows_look_alike_spaces() -> None:
+    body = f"前置き\nTable{NBSP}II の表\n"
+
+    assert quote_in(body, "Table II の表")
+    assert not quote_in(body, "Table III の表")
+    # 改行をまたがず、改行を含む引用は当たらない
+    assert not quote_in(body, "前置き Table II")
+    assert not quote_in(body, "前置き\nTable")
+
+
+def test_quotes_taken_from_glued_or_spaced_cells_still_match_a_tabbed_row() -> None:
+    row = "Claude Opus\t$8 USD / MTok\t$40 USD / MTok\n"
+
+    # 前の取り方の原文では、表のマスが区切り無しでつながっていた（ADR 0026）
+    assert quote_in(row, "Claude Opus$8 USD / MTok$40 USD / MTok")
+    assert quote_in(row, "Claude Opus $8 USD / MTok $40 USD / MTok")
+    assert quote_in(row, "Claude Opus\t$8 USD / MTok")
+    assert not quote_in(row, "Claude Opus $8 USD / MTok$41")
+    assert not quote_in(row, "$40 USD / MTok\n")
+
+
+def test_a_new_quote_cannot_join_two_cells() -> None:
+    row = "売上は 12\t34 百万円\n"
+
+    assert quote_in(row, "売上は 1234 百万円")
+    assert not quote_in(row, "売上は 1234 百万円", new=True)
+    assert quote_in(row, "売上は 12 34 百万円", new=True)
+
+
+# 主張の本文の数値と原文（ADR 0033）
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("出所 1,499 個のうち 67.0% と 88.3%", ["1,499", "67.0", "88.3"]),
+        ("同じ数 12 と 12", ["12"]),
+        # 日付・年・月日・時刻・年の範囲・arXiv の番号は照らさない
+        ("2026-12-11 に読んだ。2026-06 時点", []),
+        ("2025 年 4 月 10 日、5 月 21 日ごろ、14:43", []),
+        ("2005-2024 の期間と 2025-2029年度", []),
+        ("arXiv 2603.00822 と 2610.21614v2", []),
+        # 1 桁の数と、名前や番号の一部は照らさない
+        ("2 つの層と 3 段階", []),
+        ("c4541・GPT-5・4B・12B・1.7M・doc:d3353・No.1463・#55", []),
+        ("C-12 の型と、型 X-12", []),
+        # 外した数値の後ろも見る。先頭の数値は、本文の末尾の字と比べない
+        ("c4541 で 12,800 円", ["12,800"]),
+        ("12 件の例は x", ["12"]),
+        ("-45.4% は A", ["45.4"]),
+        # 外した日付・時刻の場所は空白にし、前後の字をつなげない
+        ("X14:45 25 件", ["25"]),
+        ("CVE-2024-29510 と RTX 3090", []),
+        # 英語の語の後ろでも、小数は照らす。前に記号が無い負の数も照らす
+        ("SM 8.6 と MMAU 78.40%（-45.4%）", ["8.6", "78.40", "45.4"]),
+        # 版番号は 1 つの塊、万は数値に付けて返す
+        ("llama-cpp-python 0.3.37 と 版 3.0.0", ["0.3.37", "3.0.0"]),
+        ("約 7,600 万ページと 320万件", ["7,600万", "320万"]),
+        ("320 万件 ab", ["320万"]),
+        # 万の付いた 1 桁は照らす（3 万は 1 桁の数ではない）
+        ("3 万円", ["3万"]),
+        # 全角は半角にそろえる
+        ("１２，８００円", ["12,800"]),
+    ],
+)
+def test_claim_numbers_picks_the_numbers_to_check(text: str, expected: list[str]) -> None:
+    assert claim_numbers(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "body", "expected"),
+    [
+        ("12,800 円", "返金 12,800 円", []),
+        ("1,499 個", "1499 sources", []),
+        ("13,821 人", "13 821 people", []),
+        ("0.15 ドル", "the lesser of $.15 or 75%", []),
+        ("７６ 点", "76 points", []),
+        ("7,600 万ページ", "about 76 million pages", []),
+        ("320 万件", "3.2M calls", []),
+        ("170 万トークン", "170万トークン", []),
+        ("1,000 万件", "10 million", []),
+        ("50 万件", "0.5 million", []),
+        ("12.50 万件", "0.125 million", []),
+        ("1,000 万件", "1 million", ["1,000万"]),
+        # 前後に数字がつながるものは別の数値
+        ("12 件", "12,800 件", ["12"]),
+        ("2.5 倍", "2.55 倍", ["2.5"]),
+        # 桁区切りの空白は読むが、表の隣のマス（タブ）はつなげない
+        ("1,200 件", "1\t200", ["1,200"]),
+        ("25 件", "125 件", ["25"]),
+        ("0.15 ドル", "10.15 ドル", ["0.15"]),
+        ("76 万", "176 million", ["76万"]),
+        ("3.0.0", "3.0.01", ["3.0.0"]),
+        ("12,800 円と 30 万円", "12,800 円", ["30万"]),
+    ],
+)
+def test_stray_numbers_lists_the_numbers_missing_from_every_body(
+    text: str, body: str, expected: list[str]
+) -> None:
+    assert stray_numbers(text, [body]) == expected
+
+
+PAGE = (
+    "It supports 200 concurrent connections. The rate limit is 10. The run took 30 minutes and used "
+    "8 workers. The model scored 59% on MMLU. It uses 2,100 tokens. The limit is 1,000 req/min. "
+    "The card has 24 GB of memory and costs $1,599. See Section 4 of the 2019 paper."
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # ふつうの語の後ろの整数は照らす
+        ("The API supports 500 concurrent connections.", ["500"]),
+        ("The rate limit is 60.", ["60"]),
+        ("The run took 45 minutes and used 12 workers.", ["45", "12"]),
+        ("It uses 1200 tokens per call.", ["1200"]),
+        ("The API supports 200 connections and 1000 requests per minute.", []),
+        # 文の頭の語は大文字で始まるので、名前とはみなさない
+        ("Over 500 teams use it. About 300 of them pay.", ["500", "300"]),
+        # % の付いた数値は、名前の後ろでも照らす
+        ("The model scored 95% on MMLU.", ["95"]),
+        ("It reached MMLU 95% last week.", ["95"]),
+        # 名前の後ろの整数は番号とみなす
+        ("The RTX 3090 has 24 GB of memory.", []),
+        ("RTX 3090 cards run on Windows 11, as Figure 12 shows.", []),
+        ("It needs an iPhone 17 or later.", []),
+        # 日付と、添えられた年は照らさない
+        ("As of December 22, 2026, the limit is 1,000 req/min.", []),
+        ("As of Dec. 22, 2026, the limit is 1,000 req/min.", []),
+        ("The limit was 1,000 on 22 December 2026 and on the 22nd of Dec.", []),
+        ("Checked on 12/22/2026 and again on 22-Dec-2026.", []),
+        ("The limit is 1,000 req/min (2026 pricing).", []),
+        ("In Q3 2026, the limit is 1,000 req/min.", []),
+        ("The 2025/26 and 2025-2027 plans keep it, as did May 5–17, 2026.", []),
+        ("Since January 2026 it supports 200 connections.", []),
+        # 年に見えても、数量は照らす
+        ("The default is 2048 tokens, or 2000 in Sept. 2026.", ["2048", "2000"]),
+        ("It costs $2025 and serves 2,026 users.", ["2025", "2,026"]),
+        ("In March 5,000 users signed up.", ["5,000"]),
+        ("On May 5 the limit rose to 1500 requests.", ["1500"]),
+        ("On May 5 1500 requests failed.", ["1500"]),
+    ],
+)
+def test_numbers_in_english_sentences(text: str, expected: list[str]) -> None:
+    assert stray_numbers(text, [PAGE]) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("上限は port 8455 番で、In 2026 の RTX 3090 と MMLU 95%", []),
+        ("2026 件（2025 pricing）と Dec. 22, 2026", ["2026", "2025", "22"]),
+        # 日本語の字が、照らさない日付の中にしか無くても、日本語の文として読む
+        ("2026 年 4 月: port 8455, 2025 pricing", ["2025"]),
+    ],
+)
+def test_english_words_in_a_japanese_sentence_are_read_as_before(
+    text: str, expected: list[str]
+) -> None:
+    # 日本語の文では、数値の前の英語の語は名前のことが多いので、語の形で分けない
+    assert claim_numbers(text) == expected
+
+
+def test_stray_numbers_looks_at_every_body() -> None:
+    assert stray_numbers("12,800 円と 30 万円", ["12,800 円", "上限 30 万円"]) == []
+    assert stray_numbers("12,800 円", []) == ["12,800"]
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("見た https://example.com/a。次", {"https://example.com/a"}),
+        ("https://example.com/a.", {"https://example.com/a"}),
+        ("https://example.com/a?!", {"https://example.com/a"}),
+        # 尻でない句読点は URL のうち
+        ("https://example.com/a,b", {"https://example.com/a,b"}),
+        ("[天気](https://example.com/a)", {"https://example.com/a"}),
+        ("https://example.com/a)).", {"https://example.com/a"}),
+        # 対になっている閉じ括弧は外さない
+        ("https://example.com/wiki/A_(b)", {"https://example.com/wiki/A_(b)"}),
+        ("(https://example.com/wiki/A_(b))", {"https://example.com/wiki/A_(b)"}),
+        # urlsplit が読めない URL は飛ばし、ほかは拾う
+        ("壊れた https://[ と https://example.com/a", {"https://example.com/a"}),
+    ],
+)
+def test_mentioned_urls_drops_trailing_marks_and_unpaired_brackets(
+    body: str, expected: set[str]
+) -> None:
+    assert mentioned_urls(body) == expected
+
+
+def test_a_quote_that_starts_with_a_space_is_quick_to_check() -> None:
+    # 途中の空白のどこからでも比べると、長さの 2 乗の時間がかかる
+    started = time.perf_counter()
+
+    assert locate(" " * 200_000 + "x", " abcdefghijk") is None
+
+    assert time.perf_counter() - started < 1
+
+
+@pytest.mark.parametrize(
+    ("text", "body", "expected"),
+    [
+        ("The plan costs USD 90 a month.", "The plan costs USD 40 a month.", ["90"]),
+        ("料金は USD 90。", "The plan costs USD 40 a month.", ["90"]),
+        ("Usage was 12.5 million in May 13.5 million.", "12.5 million", ["13.5"]),
+        ("Churn rose in March 35% to a peak.", "Churn was 30%.", ["35"]),
+        ("Acme had in May 12 million users.", "Acme had 11 million users.", ["12"]),
+        ("Released on May 12, 2026 with 40 fixes.", "40 fixes", []),
+        # 小数の部分が 0 だけなら、有っても無くても同じ
+        ("It costs $15 per seat.", "$15.00 per seat", []),
+        ("It costs $15.00 per seat.", "$15 per seat", []),
+        ("It costs $15 per seat.", "$15.05 per seat", ["15"]),
+        ("It costs $2.5 per seat.", "$2.50 per seat", []),
+        ("It costs $2.50 per seat.", "$2.5 per seat", []),
+        # 1 桁の 5.0 は、記号が無ければ、図の番号や個数の 5 とは別
+        ("It costs $3.00 per seat.", "$3 per seat", []),
+        ("The error rate was 5.0%.", "The error rate was 7.2% (see Figure 5).", ["5.0"]),
+        ("It took 3.0 seconds.", "It took 3.00 seconds.", []),
+        # 32 以上は日ではない
+        ("In March 45 engineers joined.", "In March 54 engineers joined.", ["45"]),
+        ("It opened on March 31 with 40 seats.", "40 seats", []),
+        # 通貨の記号が無ければ、版の番号のことがあるので区別する
+        ("It needs version 3.1 of it.", "version 3.10", ["3.1"]),
+        ("It needs version 3.10 of it.", "version 3.1", ["3.10"]),
+        ("The rate was 0.0 last year.", "The rate was 5 last year.", ["0.0"]),
+    ],
+)
+def test_english_prices_and_dates_are_told_apart(text: str, body: str, expected: list[str]) -> None:
+    assert stray_numbers(text, [body]) == expected

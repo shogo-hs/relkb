@@ -1,0 +1,39 @@
+name: "Bug report / 不具合の報告"
+description: "Something does not work / 動かない・おかしい"
+labels:
+  - bug
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: "What happened, and what did you expect? / 何が起きたか、どうなるはずか"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Smallest steps to reproduce / 再現する最小の手順"
+      placeholder: |
+        1. relkb serve
+        2. relkb call search '{"query": "..."}'
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: "Output or log / 出力・ログ"
+      description: "Remove access tokens and private claims first / 合言葉と、見せたくない主張は消してから貼る"
+      render: text
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: "Environment / 環境"
+      placeholder: |
+        relkb --version:
+        OS / CPU:
+        Client (Claude Code, Codex, ...):
+    validations:
+      required: true

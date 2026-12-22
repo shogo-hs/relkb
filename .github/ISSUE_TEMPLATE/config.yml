@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: "Security problem / 脆弱性の報告"
+    url: https://github.com/shogo-hs/relkb/security/advisories/new
+    about: "Please report privately, not as an issue / Issue ではなく、非公開で知らせてください"
