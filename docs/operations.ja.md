@@ -1,6 +1,6 @@
 # relkb を動かす
 
-[English](operations.md) | [README](../README.ja.md) | [コマンドから使う](cli.ja.md)
+[English](operations.md) | [README](../README.md) | [コマンドから使う](cli.ja.md)
 
 通して読む必要はありません。まず[常駐させる](#常駐させる)を読み、ほかの節は要るときに開いてください。
 

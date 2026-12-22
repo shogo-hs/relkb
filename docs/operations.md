@@ -1,6 +1,6 @@
 # Running relkb
 
-[日本語](operations.ja.md) | [README](../README.md) | [Use relkb from the command line](cli.md)
+[日本語](operations.ja.md) | [README](../README.en.md) | [Use relkb from the command line](cli.md)
 
 You do not need to read this from top to bottom. Start with [Keep it running](#keep-it-running), and come back for the rest when you need it.
 

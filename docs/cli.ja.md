@@ -1,6 +1,6 @@
 # コマンドから使う
 
-[English](cli.md) | [README](../README.ja.md) | [relkb を動かす](operations.ja.md)
+[English](cli.md) | [README](../README.md) | [relkb を動かす](operations.ja.md)
 
 エージェントが MCP で呼べるツールは、どれもコマンドから使えます。サーバーを起動する必要が無いので、スクリプトからも、会社が管理する機械など MCP のサーバーを足せない環境でも使えます。入力の検査、断りの文、返事、呼び出しの記録は、MCP でつないだときと同じです（[ADR 0027](adr/0027-call-tools-from-the-command-line.md)）。
 
@@ -16,7 +16,7 @@
 
    relkb の言語は、既定では英語です。エージェントが実行するコマンドも日本語になるように、`export RELKB_LANG=ja` は `~/.bashrc` などのシェルの設定にも書いておきます。
 
-2. コマンドで使うことをエージェントに伝えます。Claude Code なら、[README](../README.ja.md) の 3 行と一緒に、次の行を `~/.claude/CLAUDE.md` に足します。
+2. コマンドで使うことをエージェントに伝えます。Claude Code なら、[README](../README.md) の 3 行と一緒に、次の行を `~/.claude/CLAUDE.md` に足します。
 
    ```markdown
    - relkb は MCP ではなく `relkb call` で使う。最初に `relkb tools` を実行して読む。

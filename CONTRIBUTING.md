@@ -3,7 +3,7 @@
 Issues and pull requests are welcome, in English or Japanese.
 
 - **Bug?** Open an issue with the version (`relkb --version`), your OS, and the smallest steps that reproduce it. Remove private claims from anything you paste.
-- **Idea?** Open an issue before writing code. relkb deliberately leaves things out (see "Is it for you?" in the [README](README.md#is-it-for-you)), and most decisions have a written reason in [docs/adr/](docs/adr/README.md) (in Japanese).
+- **Idea?** Open an issue before writing code. relkb deliberately leaves things out (see "Is it for you?" in the [README](README.en.md#is-it-for-you)), and most decisions have a written reason in [docs/adr/](docs/adr/README.md) (in Japanese).
 - **Security problem?** See [SECURITY.md](SECURITY.md).
 
 ## Setup

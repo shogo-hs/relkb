@@ -1,6 +1,6 @@
 # Use relkb from the command line
 
-[日本語](cli.ja.md) | [README](../README.md) | [Running relkb](operations.md)
+[日本語](cli.ja.md) | [README](../README.en.md) | [Running relkb](operations.md)
 
 Every tool that your agent can call over MCP is also a command. You do not need to run a server, so this also works in scripts, and on a computer where you cannot add MCP servers, such as one that your company manages. The checks, error messages, replies, and call log are the same as over MCP ([ADR 0027](adr/0027-call-tools-from-the-command-line.md)).
 
@@ -13,7 +13,7 @@ Every tool that your agent can call over MCP is also a command. You do not need 
    relkb skills ~/.claude/skills
    ```
 
-2. Tell your agent to use the commands. For Claude Code, add this to `~/.claude/CLAUDE.md`, together with the three lines from the [README](../README.md):
+2. Tell your agent to use the commands. For Claude Code, add this to `~/.claude/CLAUDE.md`, together with the three lines from the [README](../README.en.md):
 
    ```markdown
    - Use relkb with `relkb call`, not over MCP. Run `relkb tools` first and read its output.
