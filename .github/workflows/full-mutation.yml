@@ -3,8 +3,6 @@ name: Full mutation
 # リリースの前に手で起動し、前の版からの変更分の変異を、打ち切らずに最後まで流す（ADR 0042）。
 # PR ごとに上限の時間で打ち切って流すほうは、ci.yml の mutation ジョブ
 on:
-  push:
-    branches: [ci/full-mutation]
   workflow_dispatch:
     inputs:
       base:
@@ -21,7 +19,7 @@ jobs:
       # 1 組が失敗しても、ほかの組は最後まで流す
       fail-fast: false
       matrix:
-        # 1 ジョブは 6 時間が上限なので、src/ 全体（約 2 万個）でも収まる数に分ける。組の数を変えるときは、ここだけを直す
+        # 1 ジョブは 6 時間が上限なので、src/ 全体（約 2 万個）でも収まる数に分ける（見積もりは ADR 0042）。組の数を変えるときは、ここだけを直す
         part: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - name: Checkout
@@ -35,7 +33,7 @@ jobs:
 
       - name: Check out base
         env:
-          BASE: ${{ inputs.base || '7c5fbf7' }}
+          BASE: ${{ inputs.base }}
         run: |
           if [ -z "$BASE" ]; then
             BASE=$(git describe --tags --abbrev=0 --match 'v*') || { echo "::error::v* のタグが無い。比べる元を入力する"; exit 1; }
@@ -61,7 +59,7 @@ jobs:
 
       # ジョブの上限（6 時間）で全部が消える前に止め、そこまでの結果を次の段で残す
       - name: Run mutants
-        timeout-minutes: ${{ github.event_name == 'push' && 2 || 330 }}
+        timeout-minutes: 330
         run: |
           mapfile -t mine < mine.txt
           # mutmut は名前を渡さないと全部の変異を流すので、この組の分が無ければ呼ばない
@@ -123,7 +121,7 @@ jobs:
           {
             echo "## $verdict"
             echo
-            echo "比べた元: $(collect base.txt | sort -u)。流したコミット: ${GITHUB_SHA}"
+            echo "比べた元: $(collect base.txt | sort -u | grep . || echo 不明)。流したコミット: ${GITHUB_SHA}"
             echo
             echo "| 状態 | 変異の数 |"
             echo "| --- | --- |"
