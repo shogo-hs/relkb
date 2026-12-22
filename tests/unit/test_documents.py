@@ -149,6 +149,7 @@ def test_no_continuation_when_not_one_line_fits() -> None:
 
 # 見分けのつかない字（ADR 0025）。エージェントは本文の U+00A0 を普通の空白と見分けて書き写せない
 NBSP, ZWSP = "\u00a0", "\u200b"
+LONG = "".join(map(chr, range(0x4E00, 0x6000)))
 
 
 @pytest.mark.parametrize(
@@ -199,6 +200,37 @@ NBSP, ZWSP = "\u00a0", "\u200b"
     ],
 )
 def test_locate_treats_only_look_alike_characters_as_the_same(
+    text: str, needle: str, start: int, expected: tuple[int, int] | None
+) -> None:
+    assert locate(text, needle, start) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "needle", "start", "expected"),
+    [
+        ("a" * 50 + "b", "a" * 40 + "b", 0, (10, 51)),  # 続きの途中から当たる
+        ("a" * 40 + "ba" + "a" * 40 + "b", "a" * 40 + "b", 1, (42, 83)),  # start から探す
+        ("a" * 40 + "c" + "a" * 39 + "b", "a" * 40 + "b", 0, None),
+        ("’" * 40 + "x", "'" * 40 + "x", 0, (0, 41)),
+        (f"a{NBSP}{ZWSP}" * 40 + "b", "a " * 40 + "b", 0, (0, 121)),
+        ("か\u3099" * 40 + "x", "が" * 40 + "x", 0, (0, 81)),
+        ("e\u0301" * 41, "é" * 40 + "e", 0, (0, 81)),  # 2 字の書き方なら、印の前で終われる
+        ("é" * 41, "é" * 40 + "e", 0, None),  # 1 字の é と合字の途中では、始まりも終わりもしない
+        ("ﬁ" * 41, "fi" * 40, 0, (0, 40)),
+        ("ﬁ" * 41, "fi" * 40 + "f", 0, None),
+        ("ﬁ" * 41, "i" + "fi" * 40, 0, None),
+        ("ffﬁ" * 40, "fffi" * 40, 0, (0, 120)),  # 合字の切れ目が違えば当てない
+        ("fﬀi" * 40, "fffi" * 40, 0, None),
+        ("á\u0331" * 40, "a\u0301\u0331" * 40, 0, (0, 80)),  # 印の順が正規形と違う引用
+        (f" {ZWSP}" * 40 + "x", " x", 0, (0, 81)),  # 幅の無い字を挟んだ空白の長い続き
+        (f"  {ZWSP}" * 40 + "x", " x", 1, (3, 121)),  # 続きの途中の空白からは当てない
+        ("a   x", f"{ZWSP} x", 2, (2, 5)),
+        # 1 つの正規表現にすると遅い長さの引用
+        (f"前{LONG}後", LONG, 0, (1, 4609)),
+        (f"前{LONG[:-1]}後", LONG, 0, None),
+    ],
+)
+def test_locate_finds_the_same_range_when_the_needle_repeats_or_is_long(
     text: str, needle: str, start: int, expected: tuple[int, int] | None
 ) -> None:
     assert locate(text, needle, start) == expected
@@ -413,6 +445,27 @@ def test_a_quote_that_starts_with_a_space_is_quick_to_check() -> None:
     assert locate(" " * 200_000 + "x", " abcdefghijk") is None
 
     assert time.perf_counter() - started < 1
+
+
+@pytest.mark.parametrize(
+    ("text", "needle"),
+    [
+        ("a" * 100_000, "a" * 10_000 + "b"),
+        ("'" * 100_000, "’" * 10_000 + "b"),
+        ("ﬁ" * 100_000, "fi" * 10_000 + "f"),
+        ("é" * 100_000, "é" * 10_000 + "e"),
+        ("e\u0301" * 50_000, "é" * 10_000 + "b"),
+        (f" {ZWSP}" * 50_000, " abcdefghijk"),
+        (" " * 100_000, f"{ZWSP} abcdefghijk"),
+    ],
+    ids=["same", "quotes", "ligatures", "accents", "marks", "gaps", "hidden-first"],
+)
+def test_a_long_run_of_the_same_characters_is_quick_to_check(text: str, needle: str) -> None:
+    # 続きのどこからでも比べ直すと、本文×引用（空白では本文の 2 乗）の時間がかかる（10 万字で 30 秒を超える）
+    started = time.process_time()
+
+    assert locate(text, needle) is None
+    assert time.process_time() - started < 2
 
 
 @pytest.mark.parametrize(

@@ -41,7 +41,8 @@ _MARK = r"[\u0300-\u036f\u3099\u309a]"
 # 比べる文字列を、空白の仲間の続きと、合字になりうるつづりと、それ以外の 1 字（重ねる印を含む）に分ける
 _TOKEN = re.compile(rf"{_BLANK}+|(?:ff[il]?|f[il])(?!{_MARK})|.{_MARK}*", re.DOTALL)
 # 向きや長さだけが違う引用符とダッシュ。英語のページは曲がった引用符が普通で、エージェントは ' と " と - に直して写す
-_SAME = {char: f"[{re.escape(group)}]" for group in ("'‘’ʼ", '"“”', "-‐‑‒–—―−") for char in group}
+_ALIKE = ("'‘’ʼ", '"“”', "-‐‑‒–—―−")
+_SAME = {char: f"[{re.escape(group)}]" for group in _ALIKE for char in group}
 # 合字（PDF から取り出した本文に多い）を、ばらの字に直す表と、どちらの字でも当たる形（~ は幅の無い書式文字）
 _LIGATURES = str.maketrans({"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl"})
 _SPELLED = {
@@ -54,6 +55,16 @@ _SPELLED = {
         "ffl": "ﬄ|ﬀ~l|f~ﬂ|f~f~l",
     }.items()
 }
+# 1 つの正規表現で探すと遅い引用（_key）は、頭のこの数の区切り（_TOKEN）だけを正規表現で探し、残りは _match_from で比べる
+_HEAD = 32
+# 頭から同じ並びがこの回数を超えて続く引用は、同じ並びの続く本文で、本文×引用の時間がかかる
+_REPEATS = 32
+# これより長い引用は、正規表現を作るだけで 1 秒近くかかる（1 万字で 2 秒）
+_LONG = 4096
+# 幅の無い書式文字を挟んだ空白の長い続き。空白で始まる引用を、続きの途中の空白ごとに比べ直すことになる
+_LONG_GAP = re.compile(rf"{_HIDDEN}{_BLANK}(?:{_BLANK}|{_HIDDEN}){{64}}")
+# 見分けない字を 1 つの書き方に畳む表（_plain）
+_PLAIN = _LIGATURES | {ord(char): group[0] for group in _ALIKE for char in group}
 
 
 def doc_locator(number: int) -> str:
@@ -266,17 +277,104 @@ def _piece(part: str) -> str:
     return re.escape(part) if len(forms) == 1 else f"(?:{'|'.join(map(re.escape, forms))})"
 
 
+def _parts(needle: str) -> list[str]:
+    """探す文字列を、幅の無い書式文字を除き、合字をばらの字に直して、区切り（_TOKEN）に分ける。"""
+    return _TOKEN.findall(re.sub(_HIDDEN, "", needle).translate(_LIGATURES))
+
+
 @functools.lru_cache(maxsize=64)
-def _needle(needle: str) -> re.Pattern[str] | None:
-    """探す文字列を、見分けのつかない字の違いを許して探す形にする。幅の無い書式文字だけなら None。"""
-    pieces = [
-        _piece(part) for part in _TOKEN.findall(re.sub(_HIDDEN, "", needle).translate(_LIGATURES))
-    ]
+def _needle(needle: str, size: int | None = None) -> re.Pattern[str] | None:
+    """探す文字列（size があれば頭のその数の区切りだけ）を、見分けのつかない字の違いを許して探す形にする。
+
+    幅の無い書式文字だけなら None。
+    """
+    pieces = [_piece(part) for part in _parts(needle)[:size]]
     if not pieces:
         return None
     # 空白で始まるなら、空白の続きの頭からだけ比べる（途中からも比べると、長い空白で長さの 2 乗の時間がかかる）
     head = f"(?<!{_BLANK})" if needle[:1].isspace() and needle[0] != "\n" else ""
     return re.compile(head + f"{_HIDDEN}*".join(pieces))
+
+
+@functools.lru_cache(maxsize=4096)
+def _plain(char: str) -> str:
+    """1 字を、見分けない字どうしで同じになる形にする。空白の仲間は空白 1 つ、幅の無い書式文字は空にする。"""
+    if re.match(_HIDDEN, char):
+        return ""
+    if char.isspace() and char != "\n":
+        return " "
+    return unify(char.translate(_PLAIN), "NFD")
+
+
+def _folded(text: str, start: int = 0) -> tuple[str, list[int]]:
+    """本文の start から後ろを、見分けない字どうしで同じになる形に畳み、その 1 字ごとに元の位置を付けて返す。"""
+    folded: list[str] = []
+    at = []
+    for index, char in enumerate(text[start:], start):
+        for plain in _plain(char):
+            if plain != " " or folded[-1:] != [" "]:
+                folded.append(plain)
+                at.append(index)
+    return "".join(folded), at
+
+
+def _overlaps(text: str) -> list[int]:
+    """頭からそれぞれの字までの部分ごとに、頭と尻が重なる長さを返す（KMP 法の表）。時間は長さに比例する。"""
+    table = [0]
+    for char in text[1:]:
+        size = table[-1]
+        while size and text[size] != char:
+            size = table[size - 1]
+        table.append(size + (text[size] == char))
+    return table
+
+
+@functools.lru_cache(maxsize=64)
+def _key(needle: str) -> tuple[str, bool]:
+    """探す文字列を畳んだ形と、1 つの正規表現で探すと遅い（長いか、頭から同じ並びが続く）かを返す。
+
+    `_needle` が当てる範囲は、どれも、畳むとこの形になる。そう言えない引用（重ねる印の並べ方で畳んだ形が変わるものと、
+    印が 100 個を超えて続くもの）と、幅の無い書式文字だけの引用では、空にして、遅くても 1 つの正規表現で探させる。
+    """
+    parts = _parts(needle)
+    key, _ = _folded("".join(parts))
+    for form in ("NFC", "NFD"):
+        if _folded("".join(unify(part, form) for part in parts))[0] != key:
+            return "", False
+    repeated = any(n > _REPEATS * (n - size) for n, size in enumerate(_overlaps(key), 1))
+    return key, repeated or len(key) > _LONG
+
+
+@functools.lru_cache(maxsize=64)
+def _pieces(needle: str) -> list[re.Pattern[str]]:
+    """探す文字列の区切り（_TOKEN）ごとに、前にある幅の無い書式文字を飛ばして当てる形を返す。"""
+    parts = _parts(needle)
+    forms = {part: re.compile(f"{_HIDDEN}*{_piece(part)}") for part in dict.fromkeys(parts)}
+    return [forms[part] for part in parts]
+
+
+def _match_from(text: str, needle: str, key: str, start: int) -> tuple[int, int] | None:
+    """本文の start から後ろと探す文字列を畳んで、1 つの正規表現と同じ範囲を探す。
+
+    畳んだ形が合っても、合字の切れ目などが違えば当たらないので、合う所を区切りごとの正規表現で確かめる。時間は、確かめて
+    外れる所が何度も続かなければ、長さに比例する。1 字ごとに Python で見るので、ふつうの引用では 1 つの正規表現より遅い。
+    """
+    folded, at = _folded(text, start)
+    at.append(len(text))
+    # 幅の無い書式文字は畳んだ形に残らないので、間に挟む区切りに使える
+    for end, size in enumerate(_overlaps(f"{key}\u200b{folded}")[len(key) + 1 :], 1):
+        first = end - size
+        # 1 字の é や合字の途中から始まる・途中で終わる所は、確かめるまでもなく外れる
+        if size < len(key) or at[first] == at[first - 1] or at[end] == at[end - 1]:
+            continue
+        spot = at[first]
+        for piece in _pieces(needle):
+            if (match := piece.match(text, spot)) is None:
+                break
+            spot = match.end()
+        else:
+            return at[first], spot
+    return None
 
 
 def locate(text: str, needle: str, start: int = 0) -> tuple[int, int] | None:
@@ -296,12 +394,18 @@ def locate(text: str, needle: str, start: int = 0) -> tuple[int, int] | None:
         当たった範囲の始まりと終わり（text の中の字の位置）。無ければ None。needle が幅の無い書式文字だけなら、
         そのままの一致で探す（飛ばすと空になり、どこにでも当たるため）。
     """
-    form = _needle(needle)
+    key, slow = _key(needle)
+    size = _HEAD if slow else None
+    if key[:1] == " " and (not needle[0].isspace() or _LONG_GAP.search(text, start)):
+        size = 1
+    form = _needle(needle, size)
     if form is None:
         found = text.find(needle, start)
         return None if found < 0 else (found, found + len(needle))
     match = form.search(text, start)
-    return None if match is None else match.span()
+    if match is None or size is None:
+        return None if match is None else match.span()
+    return _match_from(text, needle, key, match.start())
 
 
 def quote_in(body: str, quote: str, *, new: bool = False) -> bool:
