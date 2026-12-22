@@ -4,7 +4,7 @@ What changes for people who use relkb, by version. How versions are numbered is 
 
 Entries before 0.5.0 are in Japanese. Numbers such as #97 in them refer to the private repository where relkb was developed until 0.5.0.
 
-## 0.5.0 - unreleased
+## 0.5.0 - 2026-12-23
 
 The first public version.
 
