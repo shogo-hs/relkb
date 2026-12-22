@@ -40,6 +40,7 @@ from relkb.domain.services.documents import locator_problems
 from relkb.domain.services.freshness import all_dependents
 from relkb.domain.services.ranking import name_likeness, squash, word_dice
 from relkb.domain.services.rules import (
+    MAX_NAME,
     Problem,
     Rejected,
     claim_problems,
@@ -538,10 +539,12 @@ def _candidates(names: Sequence[str], entities: Sequence[Entity]) -> list[str]:
         似ている度合い（名前と別名のうち最も似たもの）が ENTITY_NEAR 以上の対象の定義の行。
         似ている順（同じなら id の小さい順）に MAX_LISTED 件まで。
     """
+    # 名前の上限より長いところは、似ているかを変えない。長い値を、対象の数だけそろえ直さない
+    heads = [name[:MAX_NAME] for name in names]
     scored = []
     for entity in entities:
         score = max(
-            name_likeness(name, known) for name in names for known in (entity.name, *entity.aliases)
+            name_likeness(name, known) for name in heads for known in (entity.name, *entity.aliases)
         )
         if score >= ENTITY_NEAR:
             scored.append((-score, entity.id, entity))

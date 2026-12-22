@@ -139,3 +139,10 @@ def test_broken_or_exploding_pattern_is_rejected(pattern: str) -> None:
 )
 def test_ordinary_patterns_are_accepted(pattern: str) -> None:
     assert vocab_problems([Vocab("ふつう", "read", pattern, "")]) == []
+
+
+def test_a_pattern_that_is_too_long_is_refused_without_looking_into_it() -> None:
+    # 形を調べる時間は長さの 2 乗で延びるので、長さだけで断る
+    found = vocab_problems([Vocab("長い", "read", "(" + "a|" * 250 + "a)+", "")])
+
+    assert [p.reason for p in found] == ["too_long"]

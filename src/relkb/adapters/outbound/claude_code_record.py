@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from relkb.domain.entities.operations import RawCall
+from relkb.domain.services.ops_rules import MAX_COMMAND
 from relkb.domain.value_objects.dates import to_stamp
 from relkb.i18n import tr
 from relkb.ports.outbound.record_reader import RecordError
@@ -166,7 +167,8 @@ def _target(given: dict[str, Any], command: str) -> str:
         value = given.get(key)
         if isinstance(value, str) and value.strip():
             return value.strip()
-    first = command.strip().split("\n", 1)[0]
+    # shlex は、区切りの無い長い語で、長さの 2 乗の時間がかかる
+    first = command.strip().split("\n", 1)[0][:MAX_COMMAND]
     try:
         words = shlex.split(first)
     except ValueError:

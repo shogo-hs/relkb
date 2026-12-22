@@ -8,7 +8,6 @@ import contextlib
 import json
 import os
 import re
-import shutil
 import tempfile
 from collections.abc import Sequence, Set
 from dataclasses import asdict
@@ -40,12 +39,38 @@ def place_copy(source: Path, target: Path) -> None:
     Raises:
         OSError: 写せないとき。
     """
-    temporary = target.with_name(_TEMPORARY + target.name)
+    _place(target, source.read_bytes(), overwrite=True)
+
+
+def _place(target: Path, data: bytes, *, overwrite: bool) -> None:
+    """一時ファイルに全体を書いてディスクに同期し、名前を付ける。
+
+    途中で落ちても、半端なファイルが文書の名前で残らない。
+
+    Args:
+        target: 置く場所。
+        data: 中身。
+        overwrite: 真なら既にあるファイルを差し替える。偽なら、同じ名前があれば失敗する。
+
+    Raises:
+        FileExistsError: overwrite が偽で、同じ名前のファイルが既にあるとき。
+        OSError: 書けないとき。
+    """
+    descriptor, name = tempfile.mkstemp(dir=target.parent, prefix=_TEMPORARY)
+    temporary = Path(name)
     try:
-        shutil.copyfile(source, temporary)
-        temporary.replace(target)
+        with os.fdopen(descriptor, "wb") as file:
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+        if overwrite:
+            temporary.replace(target)
+        else:
+            # link は、同じ名前があれば上書きせずに失敗する
+            target.hardlink_to(temporary)
     finally:
-        temporary.unlink(missing_ok=True)
+        with contextlib.suppress(FileNotFoundError):
+            temporary.unlink()
 
 
 def render(meta: DocMeta, body: str) -> str:
@@ -404,7 +429,7 @@ class DocFolder:
                 )
             meta = DocMeta(number, kind, title, origin, via, at, at)
             try:
-                self._place(self.path(number), render(meta, body), overwrite=False)
+                self._place(number, render(meta, body), overwrite=False)
             except FileExistsError:
                 number += 1
                 continue
@@ -423,38 +448,22 @@ class DocFolder:
         Raises:
             OSError: 書けないとき。
         """
-        self._place(self.path(meta.id), render(meta, body), overwrite=True)
+        self._place(meta.id, render(meta, body), overwrite=True)
         self._add(meta)
 
-    def _place(self, target: Path, text: str, *, overwrite: bool) -> None:
-        """一時ファイルに全体を書いてディスクに同期し、名前を付ける。
-
-        途中で落ちても、半端なファイルが文書の名前で残らない。
+    def _place(self, number: int, text: str, *, overwrite: bool) -> None:
+        """文書のファイルを置き、フォルダも同期する。
 
         Args:
-            target: 置く場所。
+            number: 文書の番号。
             text: 中身。
-            overwrite: 真なら既にあるファイルを差し替える。偽なら、同じ名前があれば失敗する。
+            overwrite: 真なら既にあるファイルを差し替える。偽なら、同じ番号があれば失敗する。
 
         Raises:
-            FileExistsError: overwrite が偽で、同じ名前のファイルが既にあるとき。
+            FileExistsError: overwrite が偽で、同じ番号のファイルが既にあるとき。
             OSError: 書けないとき。
         """
-        descriptor, name = tempfile.mkstemp(dir=self._folder, prefix=_TEMPORARY)
-        temporary = Path(name)
-        try:
-            with os.fdopen(descriptor, "wb") as file:
-                file.write(text.encode("utf-8"))
-                file.flush()
-                os.fsync(file.fileno())
-            if overwrite:
-                temporary.replace(target)
-            else:
-                # link は、同じ名前があれば上書きせずに失敗する
-                target.hardlink_to(temporary)
-        finally:
-            with contextlib.suppress(FileNotFoundError):
-                temporary.unlink()
+        _place(self.path(number), text.encode("utf-8"), overwrite=overwrite)
         self._sync_folder()
 
     def _sync_folder(self) -> None:

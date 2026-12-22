@@ -1,4 +1,5 @@
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -114,6 +115,21 @@ def test_target_is_the_first_file_like_argument(tmp_path: Path, command: str, ta
         tmp_path / "s.jsonl", [use("t", "Bash", "2026-11-28T09:00:00Z", command=command)]
     )
     assert ClaudeCodeRecord().read(source)[0].target == target
+
+
+def test_a_long_first_line_does_not_hang(tmp_path: Path) -> None:
+    # 区切りの無い長い語を丸ごと分けると、時間が長さの 2 乗で延びる（100 万字で 20 秒を超える）
+    command = "cat a.md " + "x" * 1_000_000
+    path = write(
+        tmp_path / "s.jsonl",
+        [use("t1", "Bash", "2026-11-28T03:00:00Z", command=command), result("t1", "ok")],
+    )
+    started = time.process_time()
+
+    [call] = ClaudeCodeRecord().read(path)
+
+    assert (call.command, call.target) == (command, "a.md")
+    assert time.process_time() - started < 2
 
 
 def test_reason_keeps_text_when_exit_line_is_alone(tmp_path: Path) -> None:

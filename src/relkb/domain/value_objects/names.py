@@ -4,7 +4,7 @@ import functools
 import re
 import unicodedata
 from typing import Literal
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import SplitResult, urlsplit, urlunsplit
 
 # URL を書こうとして崩れた形（ADR 0025）。スキームの崩れ（https:/x・https:x・https//x）と、
 # ドットでつながったホスト名のあとにスラッシュが続く、スキームの無い URL（example.com/x）。HTTP/3 は規格の名前
@@ -33,12 +33,27 @@ def _long_marks() -> re.Pattern[str]:
     return re.compile(f"{marks}{{{_MAX_MARKS}}}(?={marks})")
 
 
-def unify(text: str, form: Literal["NFC", "NFD", "NFKC"] = "NFKC") -> str:
-    """Unicode の正規形にそろえる。どんな入力でも、かかる時間は字数に比例する。
+def _spaced(text: str) -> str:
+    """重ねる印が長く続くところにだけ、区切りの字（U+034F）を挟む。
 
     `unicodedata.normalize` は、重ねる印が続くと、並べ替えに、続いた数の 2 乗の時間を使う（20 万字で 20 秒を超え、
-    そのあいだサーバー全体が止まる）。長く続くところにだけ、区切りの字（U+034F）を挟む
-    （Unicode の Stream-Safe Text Format、UAX #15 と同じやり方）。ふつうの文には、印がこれほど続くところは無い。
+    そのあいだサーバー全体が止まる）。Unicode の Stream-Safe Text Format（UAX #15）と同じやり方で、続きを切る。
+    ふつうの文には、印がこれほど続くところは無い。
+
+    Args:
+        text: 受け取った文。
+
+    Returns:
+        正規形にそろえる時間が、字数に比例する文。
+    """
+    # _MAX_MARKS 個を超えて続くところは、その間隔で拾った字に必ず印が入る
+    if _marks().isdisjoint(text[::_MAX_MARKS]):
+        return text
+    return _long_marks().sub("\\g<0>\u034f", text)
+
+
+def unify(text: str, form: Literal["NFC", "NFD", "NFKC"] = "NFKC") -> str:
+    """Unicode の正規形にそろえる。どんな入力でも、かかる時間は字数に比例する。
 
     Args:
         text: 受け取った文。
@@ -47,10 +62,22 @@ def unify(text: str, form: Literal["NFC", "NFD", "NFKC"] = "NFKC") -> str:
     Returns:
         そろえた文字列。
     """
-    # _MAX_MARKS 個を超えて続くところは、その間隔で拾った字に必ず印が入る
-    if not _marks().isdisjoint(text[::_MAX_MARKS]):
-        text = _long_marks().sub("\\g<0>\u034f", text)
-    return unicodedata.normalize(form, text)
+    return unicodedata.normalize(form, _spaced(text))
+
+
+def _split(url: str) -> SplitResult:
+    """URL を分ける。urlsplit は、ホストを自分で正規形にして確かめるので、先に印の続きを切る。
+
+    Args:
+        url: 分ける値。
+
+    Returns:
+        分けた URL。
+
+    Raises:
+        ValueError: ホストに読めない字が混ざっているとき。
+    """
+    return urlsplit(_spaced(url))
 
 
 def normalize_name(name: str) -> str:
@@ -84,7 +111,7 @@ def normalize_locator(locator: str) -> str:
     if colon and head.strip().casefold() == "person":
         return f"person:{name.strip()}"
     if is_url(locator):
-        parts = urlsplit(locator)
+        parts = _split(locator)
         return urlunsplit(
             (parts.scheme, parts.netloc.lower(), parts.path.rstrip("/"), parts.query, "")
         )
@@ -146,7 +173,7 @@ def is_url(value: str) -> bool:
         scheme が http・https で、ホストがあれば真。ホストに読めない字が混ざっていれば偽。
     """
     try:
-        parts = urlsplit(value.strip())
+        parts = _split(value.strip())
     except ValueError:
         # 角括弧の中が IP アドレスでない・全角の記号が続く（`https://example.com：…`）など
         return False

@@ -107,10 +107,11 @@ def mentioned_urls(body: str) -> set[str]:
     found = set()
     for match in _URL.finditer(body):
         url = match[0]
-        while url and (
-            url[-1] in _URL_TAIL or (url[-1] == ")" and url.count(")") > url.count("("))
-        ):
-            url = url[:-1]
+        end, extra = len(url), url.count(")") - url.count("(")
+        while end and (url[end - 1] in _URL_TAIL or (url[end - 1] == ")" and extra > 0)):
+            end -= 1
+            extra -= url[end] == ")"
+        url = url[:end]
         if is_url(url):
             found.add(clean_origin(url))
     return found

@@ -570,6 +570,15 @@ def test_unknown_entity_candidates_come_most_similar_first(kb: KnowledgeBase) ->
     assert content(reply.text) == ["対象: relates（e2）= 定義1", "対象: rela（e1）= 定義0"]
 
 
+def test_unknown_entity_candidates_look_only_at_the_head_of_a_long_name(kb: KnowledgeBase) -> None:
+    # 名前は 120 字まで。長い値を丸ごと比べると、対象の数だけ時間がかかる
+    _entities(kb, "名" * 120)
+
+    reply = kb.remember(CALLER, fact("主張", about=["名" * 120 + "続き" * 1000]))
+
+    assert content(reply.text) == [f"対象: {'名' * 120}（e1）= 定義0"]
+
+
 def test_unknown_entity_without_similar_entities_shows_no_candidates(kb: KnowledgeBase) -> None:
     _entities(kb, "relate")
 

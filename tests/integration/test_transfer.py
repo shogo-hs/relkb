@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import shutil
 import stat
@@ -1283,6 +1284,8 @@ def test_the_documents_of_an_export_come_back_with_import(
     assert f"文書 1 本を {new.docs} に写した" in capsys.readouterr().err
     assert (new.docs / "d1.md").read_bytes() == (home.docs / "d1.md").read_bytes()
     assert stat.S_IMODE(new.docs.stat().st_mode) == 0o700
+    # サーバーが作る文書と同じく、ほかの利用者には読ませない
+    assert stat.S_IMODE((new.docs / "d1.md").stat().st_mode) == 0o600
 
 
 def test_a_document_cut_short_while_importing_is_not_left_behind(
@@ -1297,12 +1300,16 @@ def test_a_document_cut_short_while_importing_is_not_left_behind(
     new = Home(tmp_path / "new")
     monkeypatch.setenv("RELKB_HOME", str(new.root))
 
-    def full(source: Path, target: Path) -> None:
-        target.write_bytes(source.read_bytes()[:20])
-        raise OSError(28, "No space left on device")
+    sync = os.fsync
+
+    def full(descriptor: int) -> None:
+        # 文書の一時ファイルを書いたところで、空きが無くなる
+        if new.docs.exists() and any(new.docs.iterdir()):
+            raise OSError(28, "No space left on device")
+        sync(descriptor)
 
     with monkeypatch.context() as patch:
-        patch.setattr(shutil, "copyfile", full)
+        patch.setattr(os, "fsync", full)
         assert main(["import", str(tmp_path / "some")]) == 1
 
     # 切れた文書が残ると、やり直しても「既にある」とみなして写し直さない

@@ -262,7 +262,8 @@ def vocab_problems(entries: Sequence[Vocab]) -> list[Problem]:
                     "bad_value", tr(t"語彙の kind は {tr('・').join(VOCAB_KINDS)} のどれかにする")
                 )
             )
-        if not _compiles(entry.raw):
+        # 長すぎる raw は、下の too_long だけで断る（形を調べる時間が、長さの 2 乗で延びる）
+        if len(entry.raw) <= MAX_PATTERN and not _compiles(entry.raw):
             found.append(
                 Problem(
                     "bad_value",

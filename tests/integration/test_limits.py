@@ -277,11 +277,13 @@ def test_long_query_is_refused_without_reporting_it_as_empty(kb: KnowledgeBase) 
     ],
     ids=["search", "history", "retire", "recheck", "doc", "claim", "op", "locator"],
 )
+# URL の形の値は、urlsplit がホストを自分でそろえる
+@pytest.mark.parametrize("head", ["a", "https://a"])
 def test_a_long_run_of_marks_does_not_stop_the_server(
-    kb: KnowledgeBase, call: Callable[[KnowledgeBase, str], Reply]
+    kb: KnowledgeBase, call: Callable[[KnowledgeBase, str], Reply], head: str
 ) -> None:
     # 重ねる印が続く値は、そのままそろえると時間が字数の 2 乗で延び、そのあいだサーバー全体が止まる
-    text = "a" + "\u0301\u0316" * 100_000
+    text = head + "\u0301\u0316" * 100_000 + "/x"
 
     # CPU の時間で見る（ほかの処理やディスクを待つ時間を数えない）
     started = time.process_time()

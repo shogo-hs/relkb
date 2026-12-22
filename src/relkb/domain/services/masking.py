@@ -85,12 +85,12 @@ _FORMS = tuple(
 # curl は、1 つのコマンドに「利用者:値」を 2 つ書ける（-u と --proxy-user）ので、コマンドを切り出してから中を全部見る
 _CURL = re.compile(rf"\bcurl\b {_IN_COMMAND}*", _FLAGS)
 _CURL_LOGIN = re.compile(
-    r"""\s(?:-[a-z]{0,8}u|--user|--proxy-user)[ \t=]*(?P<quote>["'])?[^\s:"']+:
+    r"""\s(?:-[a-z]{0,8}u|--user|--proxy-user)[ \t=]*+(?P<quote>["'])?[^\s:"']*:
     (?P<value> (?(quote) (?: (?!(?P=quote))[^\n] )+ | (?: \\. | [^\s"'\\] )+ ) )""",
     _FLAGS,
 )
 _CURL_TOKEN = re.compile(
-    rf"""\s(?:-[a-z]{{0,8}}u|--user|--proxy-user)[ \t=]*["']?{_LONE}:(?=["'\s]|$)""", _FLAGS
+    rf"""\s(?:-[a-z]{{0,8}}u|--user|--proxy-user)[ \t=]*+["']?{_LONE}:(?=["'\s]|$)""", _FLAGS
 )
 # 秘密の値ではないもの。伏せると手順が読めなくなる: 変数（`${X:-none}` のように代わりの値がふつうの語のものも）・
 # 書式の置き場所・型や真偽の名前・伏せたあとの値
@@ -123,9 +123,11 @@ _NUMBER_OR_PATH = re.compile(
 _RANDOM = re.compile(r"(?=\S*\d)(?=\S*[a-z])[a-z0-9+=]{16,}", _FLAGS)
 # ほかの文でも探して伏せる値。`postgres` のようなふつうの語まで探すと、手順が読めなくなる
 _DISTINCT = re.compile(r"(?=\S*\d)(?=\S*[a-z])\S{8,} | \S{16,}", _FLAGS)
-# 伏せるところに一緒に入った、値の端の記号（`{key: 値}`・`値, 次の欄`・文の終わりの `値.`）と、`名前=値` の名前
-_AROUND = "\"'\\,;.{}[]"
-_PAIR = re.compile(r"[\w.-]+=(?=[^=])", re.ASCII)
+# 伏せるところに一緒に入った、値の端の記号（`{key: 値}`・`値, 次の欄`・文の終わりの `値.`）
+_AROUND = "\"'\\,;:.!?{}[]()<>"
+# 伏せるところの中の 1 語（変数は `$` ごと拾う）と、その中の英数字の並び
+_WORD = re.compile(r"(?:\$\{?)?[\w.~+/%=-]+", re.ASCII)
+_RUN = re.compile(r"[a-z0-9]{8,}", _FLAGS)
 
 
 def masker(texts: Iterable[str]) -> Callable[[str], str]:
@@ -138,17 +140,20 @@ def masker(texts: Iterable[str]) -> Callable[[str], str]:
         texts: 一緒に置く文の全部（取り込む範囲か、書き出す手順の、コマンド・対象・失敗の理由など）。
 
     Returns:
-        文を受け取り、秘密の値を `***` に替えて返す関数。2 回通しても同じになり、文は長くならない。
+        文を受け取り、秘密の値を `***` に替えて返す関数。文は長くならない。2 回通しても同じになる
+        （残したファイルの場所の一部が、ほかの文で見つけた値と重なるときだけ、2 回目に場所ごと伏せることがある）。
     """
     found: set[str] = set()
     for text in texts:
         _cover(text, found)
-    known = sorted(filter(_DISTINCT.fullmatch, found), key=len, reverse=True)
-    elsewhere = re.compile("|".join(map(re.escape, known))) if known else None
+    # 長いほうから替える。短いほうが先だと、それで始まる長い値の残りが伏せられずに残る
+    known = sorted(filter(_DISTINCT.fullmatch, found), key=lambda value: (-len(value), value))
 
     def mask(text: str) -> str:
-        covered = _cover(text, set())
-        return elsewhere.sub(MASK, covered) if elsewhere else covered
+        text = _cover(text, set())
+        for value in known:
+            text = text.replace(value, MASK)
+        return text
 
     return mask
 
@@ -182,17 +187,28 @@ def _alone(value: str) -> set[str]:
     """伏せるところから、ほかの文に値だけで書かれたときの形を取り出す。
 
     伏せるところには、値のあとの記号や、続きの欄（`sid=値; b=2`・`値 (expired)`）も入る。そのままの形だけで探すと、
-    失敗の理由などに値だけが書かれたときに伏せられない。
+    失敗の理由などに値だけが書かれたときに伏せられない。続きの欄には、変数・ファイルの場所・ヘッダーの名前なども
+    並ぶので、中の語は、英字と数字の混ざった 8 字以上の並びを持つものだけにする（ほかの語まで伏せると、手順が読めない）。
 
     Args:
         value: 伏せるところ。
 
     Returns:
-        全体と、`,`・`;` で区切ったそれぞれの頭の語と、その `名前=値` の値。端の記号は外す。
+        囲む引用符を外した全体、端の記号も外した全体、中の語のうちでたらめに見えるもの（`名前=値` は値だけ）。
     """
-    words = {value} | {word for part in re.split("[,;]", value) for word in part.split()[:1]}
-    words |= {_PAIR.sub("", word.strip(_AROUND), count=1) for word in words}
-    return {word.strip(_AROUND) for word in words}
+    whole = value.strip("\"'\\")
+    bare = whole.strip(_AROUND)
+    words = {whole}
+    # 端の記号を外すと変数やファイルの場所になるもの（`{a: process.env.X, b: 1}` の続き）は、値ではない
+    if not any(form.fullmatch(bare) for form in (_LITERAL, _VARIABLE, _NUMBER_OR_PATH)):
+        words.add(bare)
+    for word in _WORD.findall(value):
+        last = word.rstrip("=").rpartition("=")[2].strip(".")
+        if not last.startswith("$") and any(
+            not run.isalpha() and not run.isdigit() for run in _RUN.findall(last)
+        ):
+            words.add(last)
+    return words
 
 
 def _harmless(match: re.Match[str]) -> bool:

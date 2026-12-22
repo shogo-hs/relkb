@@ -398,6 +398,14 @@ def test_mentioned_urls_drops_trailing_marks_and_unpaired_brackets(
     assert mentioned_urls(body) == expected
 
 
+def test_mentioned_urls_does_not_hang_on_many_brackets() -> None:
+    # 1 字外すたびに括弧を数え直すと、時間が字数の 2 乗で延びる（20 万字で 20 秒を超える）
+    started = time.process_time()
+
+    assert mentioned_urls("https://example.com/a" + ")" * 200_000) == {"https://example.com/a"}
+    assert time.process_time() - started < 2
+
+
 def test_a_quote_that_starts_with_a_space_is_quick_to_check() -> None:
     # 途中の空白のどこからでも比べると、長さの 2 乗の時間がかかる
     started = time.perf_counter()
