@@ -343,7 +343,7 @@ ORIGIN = (
     "origin は、そろえた形（URL は scheme とホストを小文字にし、# 以降と末尾の / を落とす）で "
     f"{MAX_LOCATOR:,} 字までにする"
 )
-VIA = "まとめ（origin が空）の via は空、原文の via は direct・reader・given のどれかにする"
+VIA = "まとめ（origin が空）の via は空、原文の via は direct・reader・given・failed のどれかにする"
 
 
 def test_tombstones_that_keep_to_the_rules_have_no_problems() -> None:
@@ -392,6 +392,7 @@ def test_tombstones_that_keep_to_the_rules_have_no_problems() -> None:
         (replace(GONE_DOC, origin="HTTP://["), f"痕跡 doc 4: {ORIGIN}"),
         (replace(GONE_DOC, via="Direct"), f"痕跡 doc 4: {VIA}"),
         (replace(GONE_DOC, origin="", via="reader"), f"痕跡 doc 4: {VIA}"),
+        (replace(GONE_DOC, origin="", via="failed"), f"痕跡 doc 4: {VIA}"),
         (replace(GONE_DOC, via=""), f"痕跡 doc 4: {VIA}"),
     ],
 )
@@ -407,6 +408,7 @@ def test_a_tombstone_out_of_the_rules_is_refused(tombstone: Tombstone, found: st
         replace(GONE_DOC, id=MAX_DOC_ID),
         replace(GONE_DOC, via="reader"),
         replace(GONE_DOC, via="given"),
+        replace(GONE_DOC, via="failed"),
         replace(GONE_DOC, origin="書籍 X"),
         # ちょうど上限の長さの取得元
         replace(GONE_DOC, origin="https://example.com/" + "a" * (MAX_LOCATOR - 20)),

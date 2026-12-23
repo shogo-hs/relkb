@@ -15,6 +15,12 @@ from relkb.application.use_cases.remember import RememberRequest
 
 CALLER = Caller(client="test")
 SOURCE = {"locator": "docs/handbook.md", "quote": "原文のままの引用"}
+# 変換サービスが返したエラーページ。0.5.3 までは、これをサーバーが取れた原文として置いていた（ADR 0026）
+ERROR_PAGE = (
+    "Title: Forbidden\n\nURL Source: https://example.com/page\n\n"
+    "Warning: Target URL returned error 403: Forbidden\n\n"
+    "Markdown Content:\n" + "このページを見る権限がありません。\n" * 10
+)
 
 
 class FakeClock:
@@ -33,9 +39,15 @@ def fact(text: str, **overrides: object) -> RememberRequest:
     return RememberRequest(text=text, **{**values, **overrides})  # type: ignore[arg-type]
 
 
-def original(kb: KnowledgeBase, url: str, body: str, checked: str = "2026-11-25T12:00:00Z") -> None:
+def original(
+    kb: KnowledgeBase,
+    url: str,
+    body: str,
+    checked: str = "2026-11-25T12:00:00Z",
+    via: str = "direct",
+) -> None:
     """URL の原文を置き場に置く（URL を出所にした引用は、その URL の原文が無いと断られる）。"""
-    kb.docs.create(kind="source", title="ページ", origin=url, via="direct", at=checked, body=body)
+    kb.docs.create(kind="source", title="ページ", origin=url, via=via, at=checked, body=body)
 
 
 @contextmanager

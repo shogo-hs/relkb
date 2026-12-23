@@ -378,7 +378,7 @@ MESSAGES: dict[str, str] = {
     "。スキルにするかを人に聞く（決まったら書き出し、以後のステップは skill で指す）": ". Ask a person whether to make it a skill (if so, write the skill, and point to it with skill in later steps)",
     "。別名: {0}": ". Aliases: {0}",
     "。名前に含む対象: {0}": ". Entities whose names contain it: {0}",
-    "。変換サービス（RELKB_READER_URL）を設定すると取れることがある": ". Setting up a reader service (RELKB_READER_URL) may make the page readable",
+    "。変換サービス（RELKB_READER_URL）を設定していなければ、設定すると取れることがある": ". If no reader service (RELKB_READER_URL) is set up, setting one up may make the page readable",
     "。旧版（{0}）で、最新の {1}{2}": ". This is an older original ({0}); the newest, {1},{2}",
     "「{0}」を含む行は無い": 'No line contains "{0}"',
     "「残す」から「消す」に戻すには、パスキーの署名が要る。画面のチェックボックスかボタンから操作する": "Changing an item from Keep back to Delete requires a passkey signature. Use the checkboxes or buttons on the page",

@@ -436,7 +436,7 @@ When an agent calls `fetch_doc`, the relkb server fetches the page itself and ke
 
 When a page cannot be fetched, the agent can get the text some other way and pass it as `given`. relkb marks claims that cite such a page.
 
-**Reader service.** To read more pages, you can set `RELKB_READER_URL` to a service that takes a URL and returns the page as Markdown. relkb appends the page's URL to it. If the service fails or returns too little text, relkb fetches the page directly. Before you turn it on:
+**Reader service.** To read more pages, you can set `RELKB_READER_URL` to a service that takes a URL and returns the page as Markdown. relkb appends the page's URL to it. If the service fails, or returns an error page, a bot check, or too little text, relkb fetches the page directly. If the service reports a bot check, relkb also refuses a direct page with fewer than 2,000 characters, because it may be the same bot check. Before you turn it on:
 
 - The service sees every URL you fetch, including anything in the query string.
 - relkb's check for private addresses does not cover what the service does. Do not run the service where it can reach your private network ([ADR 0026](adr/0026-fetch-web-originals-on-the-server.md)).

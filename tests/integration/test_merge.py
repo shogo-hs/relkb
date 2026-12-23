@@ -22,7 +22,7 @@ from relkb.application.use_cases.transfer import (
 from relkb.domain.entities.documents import DocMeta
 from relkb.domain.entities.records import Claim
 
-from .conftest import CALLER, FakeClock, claim_count, fact, original
+from .conftest import CALLER, ERROR_PAGE, FakeClock, claim_count, fact, original
 from .test_embeddings import FakeEmbedder, read
 
 TOWN = {"name": "自治体", "definition": "市区町村と都道府県"}
@@ -620,6 +620,24 @@ def test_given_original_does_not_cover_a_fetched_one(
 
     assert counts(merge(kb, pack(theirs, tmp_path / "p"))) == (1, 0, 0, 0)
     assert [kb.docs.body(n) for n in kb.docs.by_origin(URL)] == ["足す先でサーバーが取った本文"]
+
+
+def test_error_pages_from_a_reader_are_neither_placed_nor_counted(
+    kb: KnowledgeBase, theirs: KnowledgeBase, tmp_path: Path
+) -> None:
+    """変換サービスが返したエラーページは、足す先でも足す元でも、取れた原文に数えない（ADR 0026）。"""
+    original(kb, URL, ERROR_PAGE, "2026-11-10T00:00:00Z", via="reader")
+    original(theirs, URL, QUOTE, "2026-11-20T00:00:00Z", via="given")
+    original(theirs, URL, ERROR_PAGE, "2026-11-21T00:00:00Z", via="reader")
+    put(
+        theirs,
+        "窓口は朝から",
+        about=[TOWN],
+        sources=[{"locator": URL, "quote": QUOTE, "at": "2026-11-20"}],
+    )
+
+    assert counts(merge(kb, pack(theirs, tmp_path / "p"))) == (1, 0, 0, 0)
+    assert [kb.docs.body(n) for n in kb.docs.by_origin(URL)] == [QUOTE, ERROR_PAGE]
 
 
 def test_given_original_is_not_placed_where_a_fetched_one_was_purged(

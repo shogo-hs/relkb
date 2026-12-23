@@ -29,7 +29,7 @@ from relkb.domain.entities.records import (
 )
 from relkb.ports.outbound.page_fetcher import Page
 
-from .conftest import CALLER, FakeClock, content, fact, git, original, reason
+from .conftest import CALLER, ERROR_PAGE, FakeClock, content, fact, git, original, reason
 
 WEATHER = "https://example.com/weather"
 NOTE = "今日の東京の天気は晴れで、最高気温は 15 度だった。\n"
@@ -623,6 +623,32 @@ def test_a_sweep_fixes_the_candidates_into_one_proposal(
         ("doc", 1, "direct"),
         ("doc", 2, "direct"),
     ]
+
+
+def test_an_error_page_is_deleted_as_one_that_was_never_fetched(
+    home: Home, clock: FakeClock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """変換サービスが返したエラーページの痕跡は、あとで渡された本文を断る理由にしない（ADR 0038）。"""
+    kb = open_knowledge_base(home, clock)
+    original(kb, "https://example.com/a", ERROR_PAGE, via="reader")
+    original(kb, "https://example.com/b", "本文の行です。\n" * 40, via="reader")
+    clock.now += 7 * DAY
+    assert kb.sweep(ADMIN).ok
+    left = (home.docs / "d1.md").read_bytes()
+    assert kb.execute(ADMIN, 1, proposal(kb).digest, "passkey:abc").ok
+    assert [(t.id, t.origin, t.via) for t in kb.store.tombstones()] == [
+        (1, "https://example.com/a", "failed"),
+        (2, "https://example.com/b", "reader"),
+    ]
+    kb.close()
+
+    # ファイルを消す前に落ちていても、次の起動で消す（ファイルの 1 行目の入り方は reader のまま）
+    (home.docs / "d1.md").write_bytes(left)
+    capsys.readouterr()
+    open_knowledge_base(home, clock).close()
+
+    assert "消した文書のファイルが 1 本・写しが 0 本残っていたので消した" in capsys.readouterr().err
+    assert sorted(path.name for path in home.docs.iterdir()) == []
 
 
 def test_startup_cleans_up_files_left_by_an_interrupted_execution(
