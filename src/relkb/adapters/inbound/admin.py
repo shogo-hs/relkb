@@ -79,6 +79,8 @@ CHALLENGE_SECONDS = 120
 ENROLL_SECONDS = 600
 # 提案の中身で、1 ページに並べる文書の数（掃除の提案は数千本になる）。続きは ?page=N で送る
 SHOWN = 200
+# 「残す」になっている原文を知らせるときに、番号を並べる数の上限。残りは本数だけを書く
+LINKED = 50
 # 提案の番号の上限（保存先の整数の幅）。超える番号の提案は無い
 MAX_NUMBER = 2**63 - 1
 # 要求のパスの長さの上限（字）。この画面のパスはどれも 40 字までで、4,300 桁を超える番号は Python が整数に直せない
@@ -108,11 +110,10 @@ LATE = (
 )
 # 実行・却下を断った理由を、画面を見る人向けに言い換えた文（理由の名前 → 文）
 WHY = {
-    "changed": "提案したあとで中身が変わったか、画面を開いたあとで残すものを選び直したので、"
-    "実行しなかった。画面を開き直して確かめる（中身が変わっていれば、却下して提案を出し直してもらう）",
+    "changed": "提案したあとで中身が変わったか、画面を開いたあとで消すものが変わった（残すものを選び直したか、"
+    "原文が使われた）ので、実行しなかった。画面を開き直して確かめる（中身が変わっていれば、却下して"
+    "提案を出し直してもらう）",
     "expired": "期限を過ぎたので、実行しなかった",
-    "not_candidate": "対象の原文の一部が、今は掃除の候補でない（最近読まれたか、新しい版が取られた）ので、"
-    "実行しなかった。却下して、掃除の提案を作り直す",
     "still_cited": "対象の文書が、ほかの主張かまとめから引かれているので、実行しなかった。"
     "却下して、提案を出し直してもらう",
     "not_purgeable": "保存先が消すのを断ったので、実行しなかった。却下して、提案を出し直してもらう",
@@ -1457,7 +1458,7 @@ def _contents(view: ProposalView, page: int) -> str:
     tools = _tools(keep, drop if p.kept_claims or p.kept_docs else "", p.id, pages)
     return tr(
         t'<p class="total">{total}</p>',
-        t"{'' if view.changed else tools}",
+        t"{_stuck(view) + ('' if view.changed else _left(view) + tools)}",
         t'<h2>主張 {len(view.claims)} 件</h2><ul class="cards">{claims}</ul>{notes}',
         t'<h2>文書 {len(view.docs)} 本</h2><ul class="cards">{docs}</ul>',
         t"{_pager(p.id, page, pages, first, len(view.docs))}",
@@ -1466,6 +1467,44 @@ def _contents(view: ProposalView, page: int) -> str:
         t"{_actions(view)}",
         '<p id="status" role="status"></p>',
     )
+
+
+def _left(view: ProposalView) -> str:
+    """掃除で、提案のあとで使われたので残す原文を知らせる欄。
+
+    Args:
+        view: 提案の中身。
+
+    Returns:
+        HTML。無いか、束なら空（束で自動で残すものの理由は、1 件ずつの欄にだけ書く）。
+    """
+    p = view.proposal
+    used = {n for n in p.docs if f"d{n}" in view.chosen.held}
+    if p.kind != "sweep" or not used:
+        return ""
+    return tr(
+        t"<p>提案のあとで使われた（読まれた・取り直された・引かれた）原文 {len(used)} 本は、今回は消さずに残す: ",
+        t"{_links(view, used)}</p>",
+    )
+
+
+def _links(view: ProposalView, numbers: Set[int]) -> str:
+    """文書の番号を、その文書の欄へのリンクにして並べる（数千本の中から、ページを送って探さなくて済む）。
+
+    Args:
+        view: 提案の中身。
+        numbers: 文書の番号。
+
+    Returns:
+        HTML。初めの LINKED 本と、残りの本数。
+    """
+    found = [(m.id, i // SHOWN + 1) for i, (m, _) in enumerate(view.docs) if m.id in numbers]
+    links = [
+        f'<a href="/p/{view.proposal.id}?page={page}#pick-d{n}">d{n}</a>'
+        for n, page in found[:LINKED]
+    ]
+    rest = len(found) - LINKED
+    return tr("、").join([*links, tr(t"ほか {rest} 本")] if rest > 0 else links)
 
 
 def _count(claims: int, docs: int) -> str:
@@ -1522,12 +1561,12 @@ def _card(name: str, text: str, dropped: Set[str], held: Mapping[str, str], fiel
         name: `c12` か `d5`。
         text: 中身の HTML（エスケープ済み）。
         dropped: 消すものの名前。
-        held: 人は消すにしたが、残すものが頼っているので残すもの（名前 → 理由の文）。選び直せない。
+        held: 人は消すにしたが、自動で残すもの（名前 → 理由の文）。選び直せない。
         fields: 選び直しを送る先の欄（消すものは署名なしで残すにする先、残すものは消すに戻す署名の
             challenge を取る先と画面の指紋）。空なら選び直させない。
 
     Returns:
-        HTML の li。残すものには、そう書く（依存で残すものには理由も）。
+        HTML の li。残すものには、そう書く（自動で残すものには理由も）。
     """
     on, why = name in dropped, held.get(name)
     note = (
@@ -1565,6 +1604,29 @@ def _pager(number: int, page: int, pages: int, first: int, total: int) -> str:
     return tr(t"<p>{first + 1}〜{last} 本目（ページ {page} / {pages}）{links}</p>")
 
 
+def _stuck(view: ProposalView) -> str:
+    """承認できない理由と、次にすることの欄。ボタンの上のほか、文書の並びより前にも出す。
+
+    Args:
+        view: 提案の中身。
+
+    Returns:
+        HTML。承認できるなら空。
+    """
+    p, chosen = view.proposal, view.chosen
+    if view.changed:
+        why = tr("中身が変わったので実行できない。却下して出し直す")
+    elif chosen.claims or chosen.docs:
+        return ""
+    elif p.kind == "sweep" and chosen.held:
+        why = tr(
+            "消すものが無い（どれも、「残す」にしたか、提案のあとで使われた）。却下して、必要なら掃除の提案を作り直す"
+        )
+    else:
+        why = tr("消すものが選ばれていない。承認するには、1 つ以上を「消す」にする")
+    return f'<p class="reply">{why}</p>'
+
+
 def _actions(view: ProposalView) -> str:
     """承認と却下のボタンの欄。
 
@@ -1581,14 +1643,9 @@ def _actions(view: ProposalView) -> str:
         t'<button {fields} data-action="reject" data-wait="x{number} を却下する署名を待っている">',
         "却下する（何も消さない）</button>",
     )
+    if stuck := _stuck(view):
+        return f'{stuck}<p class="actions">{reject}</p>'
     chosen = view.chosen
-    if view.changed or not (chosen.claims or chosen.docs):
-        why = (
-            tr("中身が変わったので実行できない。却下して出し直す")
-            if view.changed
-            else tr("消すものが選ばれていない。承認するには、1 つ以上を「消す」にする")
-        )
-        return f'<p class="reply">{why}</p><p class="actions">{reject}</p>'
     kept = chosen.kept(view.proposal)
     left = tr(t"（残す {_count(len(kept[0]), len(kept[1]))}）") if any(kept) else ""
     label = tr(t"承認して、{_count(len(chosen.claims), len(chosen.docs))}を消す{left}")

@@ -116,6 +116,17 @@ class DocStore(DocReader, Protocol):
         """
         ...
 
+    def read(self, number: int) -> tuple[DocMeta, str] | None:
+        """番号の文書のファイルを読み直して、今の欄と本文を返す（meta は、起動時か最後に書いたときの欄）。
+
+        Args:
+            number: 文書の番号。
+
+        Returns:
+            欄と本文。文書が無いか、ファイルを開けない・1 行目が読めないときは None。
+        """
+        ...
+
     def create(
         self, *, kind: str, title: str, origin: str, via: str, at: str, body: str
     ) -> DocMeta:

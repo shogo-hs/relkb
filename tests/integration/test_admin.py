@@ -484,7 +484,8 @@ def test_a_digest_other_than_the_current_one_is_not_executed(admin: Admin, home:
     assert answer.status == 409
     # 断りの理由は、画面を見る人向けの文に言い換える（エージェント向けの直し方の文は出さない）
     assert (
-        "提案したあとで中身が変わったか、画面を開いたあとで残すものを選び直したので、実行しなかった。"
+        "提案したあとで中身が変わったか、画面を開いたあとで消すものが変わった（残すものを選び直したか、"
+        "原文が使われた）ので、実行しなかった。"
         "画面を開き直して確かめる（中身が変わっていれば、却下して提案を出し直してもらう）。"
         "何も消していない（理由: changed）"
     ) in answer.text
@@ -1612,7 +1613,7 @@ def test_a_choice_made_after_the_challenge_deletes_nothing(admin: Admin, home: H
     answer = decide(admin, 1, credential)
 
     assert answer.status == 409
-    assert "画面を開いたあとで残すものを選び直したので、実行しなかった" in answer.text
+    assert "画面を開いたあとで消すものが変わった（残すものを選び直したか、" in answer.text
     assert "何も消していない（理由: changed）" in answer.text
     assert states(home) == ["pending", "pending"] and claim_ids(home) == [1, 2, 3]
     assert sorted(path.name for path in home.docs.iterdir()) == ["d1.md", "d2.md"]
@@ -1700,6 +1701,61 @@ def test_a_choice_in_a_sweep_survives_paging(home: Home, clock: FakeClock) -> No
         assert "残した: 主張 0 件・文書 200 本" in done.text
         assert len(list(home.docs.iterdir())) == 200
         assert not any((home.docs / f"d{n}.md").exists() for n in (201, 202, 203))
+
+
+def test_originals_used_after_a_sweep_are_named_and_the_rest_can_be_approved(
+    home: Home, clock: FakeClock
+) -> None:
+    with running(home, clock, old_pages(203)) as handle:
+        key = Authenticator()
+        assert enroll(handle, key).status == 200
+        assert send(handle, "/sweep", {}).status == 200
+        assert "使われた" not in send(handle, "/p/1").text
+        before = signed(handle, key, 1, "approve")
+        for name in ("d2", "d202"):
+            assert private_call(handle.private, "read_doc", {"doc": name})[0] is False
+
+        # 使われる前の画面での署名では、何も消さない
+        assert "理由: changed" in decide(handle, 1, before).text
+        assert len(list(home.docs.iterdir())) == 203
+        # どのページにも、どの原文が残るのかを、カードへのリンクで出す
+        first, second = (send(handle, f"/p/1?page={n}").text for n in (1, 2))
+        for page in (first, second):
+            assert (
+                "<p>提案のあとで使われた（読まれた・取り直された・引かれた）原文 2 本は、今回は消さずに残す: "
+                '<a href="/p/1?page=1#pick-d2">d2</a>、<a href="/p/1?page=2#pick-d202">d202</a></p>'
+            ) in page
+            assert ">承認して、文書 201 本を消す（残す 文書 2 本）</button>" in page
+        assert [name for name, on in picks(first).items() if not on] == ["d2"]
+        assert picks(second) == {"d201": True, "d202": False, "d203": True}
+        assert '<p class="state">これも残す: d202 は提案のあとで使われた' in second
+
+        done = decide(handle, 1, signed(handle, key, 1, "approve"))
+
+        assert "提案 x1 を実行した（主張 0 件・文書 201 本を消し、痕跡を残した）" in done.text
+        assert sorted(path.name for path in home.docs.iterdir()) == ["d2.md", "d202.md"]
+
+
+def test_a_sweep_with_only_kept_and_used_originals_does_not_ask_to_delete_the_kept_ones(
+    home: Home, clock: FakeClock
+) -> None:
+    with running(home, clock, old_pages(3)) as handle:
+        assert enroll(handle, Authenticator()).status == 200
+        assert send(handle, "/sweep", {}).status == 200
+        for name in ("d1", "d2"):
+            assert private_call(handle.private, "read_doc", {"doc": name})[0] is False
+
+        page = keep(handle, 1, "d3").text
+
+        # 「消す」にできるのは、人が残すと決めた d3 だけ。それを「消す」にするようには言わない
+        why = (
+            '<p class="reply">消すものが無い（どれも、「残す」にしたか、提案のあとで使われた）。'
+            "却下して、必要なら掃除の提案を作り直す</p>"
+        )
+        # 理由は、合計のすぐ下と、ボタンの上に出す（あいだに 200 件までの文書が並ぶ）
+        assert page.count(why) == 2 and page.index(why) < page.index("<h2>")
+        assert "1 つ以上を「消す」にする" not in page
+        assert 'data-action="approve"' not in page and 'data-action="reject"' in page
 
 
 @pytest.mark.parametrize(
