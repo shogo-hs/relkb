@@ -118,7 +118,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         断った文と知らせは標準エラーに出す（`relkb read > kb.md` に断った文が混ざらないように）。
     """
     try:
-        set_language(setting("RELKB_LANG") or "en")
+        set_language(setting("RELKB_LANG") or "ja")
     except ValueError as error:
         print(error, file=sys.stderr)
         return 1

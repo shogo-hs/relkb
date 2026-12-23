@@ -4,6 +4,15 @@ What changes for people who use relkb, by version. How versions are numbered is 
 
 Entries before 0.5.0 are in Japanese. Numbers such as #97 in them refer to the private repository where relkb was developed until 0.5.0.
 
+## 0.5.2 - 2026-12-23
+
+**If you use relkb in English:** messages are now in Japanese by default. Before you update, set `RELKB_LANG=en` for both the server and your shell. If you copied the skills with `relkb skills`, copy them again with it set.<br>
+**英語の設定をしていなかった人へ:** 返事・画面・コマンドの文は、既定で日本語になった。0.5.0 で足した `RELKB_LANG=ja` は、残しても外しても変わらない。
+
+### Changed
+
+- Replies, pages, tool descriptions, skills, and command output are in Japanese unless you set `RELKB_LANG=en` (ADR 0041).
+
 ## 0.5.1 - 2026-12-23
 
 ### Fixed
@@ -16,8 +25,8 @@ Entries before 0.5.0 are in Japanese. Numbers such as #97 in them refer to the p
 
 The first public version.
 
-**Before you update from 0.4:** replies, pages, and command output are now in English by default. To keep Japanese, set `RELKB_LANG=ja` for both the server and your shell.<br>
-**0.4 から上げる人へ:** 返事・画面・コマンドの文は、既定で英語になった。日本語のまま使うには、サーバーとシェルの両方に `RELKB_LANG=ja` を設定する。
+**Before you update from 0.4:** replies, pages, and command output are now in English by default. To keep Japanese, set `RELKB_LANG=ja` for both the server and your shell. (0.5.2 made Japanese the default again.)<br>
+**0.4 から上げる人へ:** 返事・画面・コマンドの文は、既定で英語になった。日本語のまま使うには、サーバーとシェルの両方に `RELKB_LANG=ja` を設定する（0.5.2 で、既定は日本語に戻った）。
 
 ### New
 

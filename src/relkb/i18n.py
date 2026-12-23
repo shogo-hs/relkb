@@ -13,7 +13,7 @@ from relkb.messages_en import MESSAGES
 LANGUAGES = ("en", "ja")
 _SLOT = re.compile(r"\{(\d+)\}")
 # 1 つのプロセスは 1 つの言語で動く。relkb の入口（cli）が環境変数 RELKB_LANG を読んで決める
-_current = "en"
+_current = "ja"
 
 
 def set_language(value: str) -> None:

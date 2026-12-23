@@ -34,7 +34,6 @@ Description=relkb
 
 [Service]
 ExecStart=$(uv tool dir --bin)/relkb serve
-Environment=RELKB_LANG=ja
 Restart=on-failure
 RestartPreventExitStatus=1
 MemoryMax=768M
@@ -46,7 +45,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now relkb
 ```
 
-サービスは端末の `PATH` を使わないので、`$(uv tool dir --bin)` で `relkb` の絶対パスをファイルに書き込んでいます。`RELKB_LANG=ja` は、返事や画面を日本語にする設定です。省くと英語になります。
+サービスは端末の `PATH` を使わないので、`$(uv tool dir --bin)` で `relkb` の絶対パスをファイルに書き込んでいます。
 
 - ログは `journalctl --user -u relkb -e` で見ます。
 - 利用者のサービスは、ログアウトすると止まります。止めずに動かし、機械の起動時にも始めるには、`loginctl enable-linger` を 1 回実行します。
@@ -631,7 +630,7 @@ relkb の出来事を Claude Code で受け取れるかは、まだ試してい�
 |---|---|---|
 | `RELKB_HOME` | `~/.local/share/relkb` | データの置き場 |
 | `RELKB_PORT` | `8765` | ふだんの口のポート |
-| `RELKB_LANG` | `en` | 返事、ツールの説明、スキルの言語。`en` か `ja` |
+| `RELKB_LANG` | `ja` | 返事、ツールの説明、スキルの言語。`ja` か `en` |
 | `RELKB_ALLOWED_HOSTS` | なし | ふだんの口で受け付けるホスト名を足す（[ほかの機械からつなぐ](#ほかの機械からつなぐ)） |
 | `RELKB_ADMIN_PORT` | なし | [承認画面](#消す提案を承認する承認画面)のポート。ほかの 2 つのポートとは別にする |
 | `RELKB_ADMIN_ORIGIN` | なし | 承認画面をブラウザで開くアドレス。`https://` と名前か、`http://localhost` に、必要ならポートを付ける。パス、末尾の `/`、IP アドレスは使えない |

@@ -10,11 +10,8 @@
 
    ```bash
    uv tool install git+https://github.com/shogo-hs/relkb
-   export RELKB_LANG=ja
    relkb skills ~/.claude/skills
    ```
-
-   relkb の言語は、既定では英語です。エージェントが実行するコマンドも日本語になるように、`export RELKB_LANG=ja` は `~/.bashrc` などのシェルの設定にも書いておきます。
 
 2. コマンドで使うことをエージェントに伝えます。Claude Code なら、[README](../README.md) の 3 行と一緒に、次の行を `~/.claude/CLAUDE.md` に足します。
 
