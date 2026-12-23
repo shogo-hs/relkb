@@ -181,13 +181,15 @@ class ProposeSweep:
     def __call__(self, caller: Caller) -> Reply:
         """今の掃除の候補を固定して、提案を 1 件作る。作ったか断ったら、呼び出しの記録にも残す。
 
+        前の提案で人が「残す」にした原文は、初めから「残す」で入れる（_kept）。
+
         Args:
             caller: 提案を出した相手（承認画面）。
 
         Returns:
-            提案の番号と件数。承認待ちの掃除の提案があるか、候補が無ければ、提案を作らずにそう返す
-            （同じ原文を指す提案を重ねて作らせない）。本文の読めないまとめがあれば、提案を作らずに断る
-            （unreadable_note）。
+            提案の番号と件数と、初めから「残す」にした本数。承認待ちの掃除の提案があるか、候補が無ければ、
+            提案を作らずにそう返す（同じ原文を指す提案を重ねて作らせない）。本文の読めないまとめがあれば、
+            提案を作らずに断る（unreadable_note）。
         """
         now = self._clock()
         waiting = self.waiting()
@@ -210,8 +212,15 @@ class ProposeSweep:
         if not numbers:
             return Reply(ok=True, text=tr("引かれていない原文は無い（提案は作らなかった）"))
         proposal = _new(caller.client, "sweep", sweep_reason(), (), numbers, {}, self._docs, now)
-        number = self._store.add_proposal(proposal, call("ok"))
-        return Reply(ok=True, text=tr(t"提案 x{number} を作った（原文 {len(numbers)} 本）"))
+        kept = _kept(self._store.proposals())
+        carried = tuple(n for n in numbers if n in kept)
+        number = self._store.add_proposal(replace(proposal, carried_docs=carried), call("ok"))
+        text = tr(t"提案 x{number} を作った（原文 {len(numbers)} 本）")
+        if carried:
+            text += tr(
+                t"\nうち {len(carried)} 本は、前の提案で「残す」にしたので、初めから「残す」にした"
+            )
+        return Reply(ok=True, text=text)
 
 
 class ExecuteProposal:
@@ -246,9 +255,9 @@ class ExecuteProposal:
         消すのは、提案から、人が残すにしたものと、自動で残すもの（select）を除いた残り。確かめるのは、未決で
         期限内か・提案の全部の中身の指紋を作り直して保存した指紋に一致するか・消すものの指紋が人が見た指紋に
         一致するか・消すものが 1 つはあるか・断る条件に今も当たらないか。外れたら何も変えない。通れば、保存先の
-        1 トランザクション（主張を消し、痕跡を作り、提案を実行済みにして残したものを書き、呼び出しを記録する）→
-        文書のファイルを消す → 書き出しとまとめの写しの削除、の順。保存先が確定したあとのファイルと書き出しの
-        失敗は、返事に添えて先へ進む（残ったファイルと写しは次の起動で消す）。断ったときも、呼び出しの記録に残す。
+        1 トランザクション（主張を消し、痕跡を作り、提案を実行済みにし、呼び出しを記録する）→ 文書のファイルを
+        消す → 書き出しとまとめの写しの削除、の順。保存先が確定したあとのファイルと書き出しの失敗は、返事に
+        添えて先へ進む（残ったファイルと写しは次の起動で消す）。断ったときも、呼び出しの記録に残す。
 
         Args:
             caller: 呼んだ相手（承認画面）。
@@ -283,7 +292,6 @@ class ExecuteProposal:
                 reason=proposal.reason,
                 by=by,
                 call=call("ok"),
-                kept=kept,
             )
         except NotPurgeableError as error:
             problem = refuse("not_purgeable", tr(t"{error}。何も消していない。提案を出し直す"))
@@ -585,6 +593,24 @@ class ShowProposals:
             chosen=chosen,
             whole=_digest(rows),
         )
+
+
+def _kept(proposals: Sequence[Proposal]) -> set[int]:
+    """前の提案で、人が「残す」にしたままの文書を返す。いちばん新しい人の判断に従う。
+
+    初めから「残す」で入れたのに残っていないものは、人が署名して外した。それ以外の「残す」になっていないものは、
+    判断と数えない（束と、前の版の掃除は、前の「残す」を引き継いでいない）。
+
+    Args:
+        proposals: 提案の全部（状態は問わない）。番号の小さい順。
+
+    Returns:
+        文書の番号。
+    """
+    kept: set[int] = set()
+    for proposal in proposals:
+        kept = kept.difference(proposal.carried_docs).union(proposal.kept_docs)
+    return kept
 
 
 def select(

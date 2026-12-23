@@ -1158,9 +1158,9 @@ def test_kept_items_and_what_they_cite_are_not_deleted(kb: KnowledgeBase, home: 
     assert sorted(path.name for path in home.docs.iterdir()) == ["d1.md"]
     assert kb.docs.meta(1) is not None and kb.docs.meta(2) is None
     assert (home.kb / "docs" / "d1.md").exists()
-    # 残したものは、依存で残したものも含めて、提案と呼び出しの記録に残す
+    # 提案には人が残すにしたものだけを、呼び出しの記録には依存で残したものも含めて残す
     done = proposal(kb)
-    assert (done.state, done.kept_claims, done.kept_docs) == ("executed", (3,), (1,))
+    assert (done.state, done.kept_claims, done.kept_docs) == ("executed", (3,), ())
     (call,) = [c for c in calls(kb) if c.client == "admin"]
     assert (call.tool, call.query, call.outcome) == (
         "execute_proposal",
@@ -1389,6 +1389,11 @@ def test_originals_used_after_a_sweep_was_proposed_are_kept_and_the_rest_is_dele
     assert [(t.kind, t.id) for t in kb.store.tombstones()] == [("doc", 1), ("doc", 5)]
     done = [c.query for c in calls(kb) if c.tool == "execute_proposal" and c.outcome == "ok"]
     assert done == ["x1 残した: 主張 0 件・文書 3 本（d2、d3、d4）"]
+    # 自動で残ったものは、人が残すにしたのではないので、次の掃除では「消す」で入る（引かれた d4 は候補でない）
+    assert proposal(kb).kept_docs == ()
+    clock.now += 10 * DAY
+    assert kb.sweep(ADMIN) == Reply(True, "提案 x2 を作った（原文 2 本）")
+    assert shown(kb, 2).chosen.docs == (2, 3)
 
 
 @pytest.mark.parametrize(
@@ -1481,3 +1486,101 @@ def test_a_sweep_opens_but_is_not_executed_while_a_note_is_unreadable(
     reply = kb.execute(ADMIN, 1, view.digest, "passkey:abc")
     assert reason(reply) == "rejected: unreadable_note"
     assert kb.store.tombstones() == []
+
+
+def resweep(kb: KnowledgeBase, clock: FakeClock) -> Proposal:
+    """前の提案の期限が切れてから、掃除の提案を作り直す。"""
+    clock.now += 8 * DAY
+    assert kb.sweep(ADMIN).ok
+    return kb.store.proposals()[-1]
+
+
+def test_what_a_person_kept_starts_as_kept_in_the_next_sweeps(
+    kb: KnowledgeBase, home: Home, clock: FakeClock
+) -> None:
+    swept(kb, clock)
+    assert proposal(kb).carried_docs == ()
+    assert kb.keep(1, [], [1, 3], keep=True).ok
+    clock.now += 8 * DAY
+
+    # 承認しないまま期限が切れたあとに作り直しても、残すにしたものは初めから残す
+    assert kb.sweep(ADMIN) == Reply(
+        True,
+        "提案 x2 を作った（原文 3 本）\nうち 2 本は、前の提案で「残す」にしたので、初めから「残す」にした",
+    )
+    second = proposal(kb, 2)
+    assert (second.docs, second.carried_docs, second.kept_docs) == ((1, 2, 3), (1, 3), (1, 3))
+    view = shown(kb, 2)
+    assert (view.chosen.docs, dict(view.chosen.held)) == ((2,), {})
+    # 人が署名して「残す」から外した d3 は、次の掃除で「残す」に戻さない。却下しても、外したことは残る
+    assert kb.keep(2, [], [3], keep=False).ok
+    assert kb.reject(ADMIN, 2, "passkey:abc").ok
+    third = resweep(kb, clock)
+    assert (third.docs, third.carried_docs, third.kept_docs) == ((1, 2, 3), (1,), (1,))
+    # 実行したあとの掃除にも引き継ぐ
+    view = shown(kb, 3)
+    assert kb.execute(ADMIN, 3, view.digest, "passkey:abc").ok
+    assert sorted(path.name for path in home.docs.iterdir()) == ["d1.md"]
+    fourth = resweep(kb, clock)
+    assert (fourth.docs, fourth.kept_docs) == ((1,), (1,))
+
+
+def test_what_a_person_kept_is_remembered_while_it_is_not_in_a_sweep(
+    kb: KnowledgeBase, clock: FakeClock
+) -> None:
+    swept(kb, clock)
+    assert kb.keep(1, [], [1], keep=True).ok
+    # 作り直すときに d1 が候補でない（読まれたばかり）と、x2 には入らない
+    clock.now += 8 * DAY
+    assert kb.read_doc(CALLER, "d1").ok
+    assert kb.sweep(ADMIN) == Reply(True, "提案 x2 を作った（原文 2 本）")
+
+    third = resweep(kb, clock)
+
+    assert (third.docs, third.kept_docs) == ((1, 2, 3), (1,))
+
+
+def test_a_sweep_made_before_keeps_were_carried_does_not_undo_them(
+    kb: KnowledgeBase, clock: FakeClock
+) -> None:
+    swept(kb, clock)
+    first = proposal(kb)
+    assert kb.keep(1, [], [1], keep=True).ok
+    # 前の版が作り直した提案は、何も引き継いでいない。d1 が入っていないのは、人が外したからではない
+    again = NewProposal(
+        first.created_at, first.expires_at, "admin", "sweep", "掃除", (), (1, 2, 3), first.digest
+    )
+    assert kb.store.add_proposal(again, None) == 2
+    assert kb.keep(2, [], [2], keep=True).ok
+
+    assert resweep(kb, clock).kept_docs == (1, 2)
+
+
+def test_an_original_kept_in_a_bundle_starts_as_kept_in_a_sweep(
+    kb: KnowledgeBase, home: Home, clock: FakeClock
+) -> None:
+    bundle_proposed(kb)
+    # c2 を残すと、c2 が引く d2 も残る（人が選んだのは c2 だけ）
+    assert kb.keep(1, [2], [], keep=True).ok
+    assert kb.execute(ADMIN, 1, shown(kb).digest, "passkey:abc").ok
+    assert sorted(path.name for path in home.docs.iterdir()) == ["d2.md"]
+    assert number(propose(kb, ("c2",), ("d2",))) == 2
+    # 今度は、c2 だけを消して d2 は残すと、人が選んだ
+    assert kb.keep(2, [], [2], keep=True).ok
+    assert kb.execute(ADMIN, 2, shown(kb, 2).digest, "passkey:abc").ok
+
+    assert resweep(kb, clock).kept_docs == (2,)
+
+
+def test_what_a_kept_claim_held_is_not_taken_as_kept_by_a_person(
+    kb: KnowledgeBase, home: Home, clock: FakeClock
+) -> None:
+    bundle_proposed(kb)
+    assert kb.keep(1, [2], [], keep=True).ok
+    assert kb.execute(ADMIN, 1, shown(kb).digest, "passkey:abc").ok
+    assert number(propose(kb, ("c2",), ())) == 2
+    assert kb.execute(ADMIN, 2, shown(kb, 2).digest, "passkey:abc").ok
+
+    made = resweep(kb, clock)
+
+    assert (made.docs, made.kept_docs) == ((2,), ())

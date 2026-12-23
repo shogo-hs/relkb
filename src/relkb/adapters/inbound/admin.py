@@ -1429,10 +1429,11 @@ def _contents(view: ProposalView, page: int) -> str:
     keep = f'data-url="/p/{p.id}/keep?page={page}"'
     drop = f'data-url="/p/{p.id}/options?page={page}" data-digest="{_e(view.digest)}"'
     dropped = {f"c{i}" for i in chosen.claims} | {f"d{n}" for n in chosen.docs}
+    carried = {f"d{n}" for n in p.carried_docs}
 
     def card(name: str, text: str) -> str:
         fields = "" if view.changed else keep if name in dropped else drop
-        return _card(name, text, dropped, chosen.held, fields)
+        return _card(name, text, dropped, chosen.held, carried, fields)
 
     claims = "".join(
         card(f"c{c.id}", tr(t"c{c.id} {_e(c.text)}<br>閉じた理由: {_e(c.close_reason)}"))
@@ -1470,22 +1471,31 @@ def _contents(view: ProposalView, page: int) -> str:
 
 
 def _left(view: ProposalView) -> str:
-    """掃除で、提案のあとで使われたので残す原文を知らせる欄。
+    """掃除で、初めから「残す」にしてある原文と、提案のあとで使われたので残す原文を知らせる欄。
 
     Args:
         view: 提案の中身。
 
     Returns:
-        HTML。無いか、束なら空（束で自動で残すものの理由は、1 件ずつの欄にだけ書く）。
+        HTML。どちらも無いか、束なら空（束で自動で残すものの理由は、1 件ずつの欄にだけ書く）。
     """
     p = view.proposal
-    used = {n for n in p.docs if f"d{n}" in view.chosen.held}
-    if p.kind != "sweep" or not used:
+    if p.kind != "sweep":
         return ""
-    return tr(
-        t"<p>提案のあとで使われた（読まれた・取り直された・引かれた）原文 {len(used)} 本は、今回は消さずに残す: ",
-        t"{_links(view, used)}</p>",
-    )
+    carried = set(p.carried_docs) & set(p.kept_docs)
+    used = {n for n in p.docs if f"d{n}" in view.chosen.held}
+    text = ""
+    if carried:
+        text += tr(
+            t"<p>前の提案で「残す」にした原文 {len(carried)} 本は、初めから「残す」にしてある: ",
+            t"{_links(view, carried)}</p>",
+        )
+    if used:
+        text += tr(
+            t"<p>提案のあとで使われた（読まれた・取り直された・引かれた）原文 {len(used)} 本は、今回は消さずに残す: ",
+            t"{_links(view, used)}</p>",
+        )
+    return text
 
 
 def _links(view: ProposalView, numbers: Set[int]) -> str:
@@ -1549,12 +1559,20 @@ def _tools(keep: str, drop: str, number: int, pages: int) -> str:
     )
     return tr(
         "<p>消すものにチェックを付ける。チェックを外したものは残す（選んだ状態は、ページを送っても",
-        "開き直しても残る）。「残す」から「消す」に戻すときは、パスキーの署名が要る。</p>",
+        "開き直しても残り、掃除では次の提案にも引き継ぐ）。「残す」から「消す」に戻すときは、パスキーの署名が",
+        "要る。</p>",
         t'<p class="tools"><span>{keeps}</span><span>{drops}</span></p>',
     )
 
 
-def _card(name: str, text: str, dropped: Set[str], held: Mapping[str, str], fields: str) -> str:
+def _card(
+    name: str,
+    text: str,
+    dropped: Set[str],
+    held: Mapping[str, str],
+    carried: Set[str],
+    fields: str,
+) -> str:
     """主張か文書 1 件の欄。消すならチェックの入ったチェックボックス、残すなら外したものを付ける。
 
     Args:
@@ -1562,6 +1580,7 @@ def _card(name: str, text: str, dropped: Set[str], held: Mapping[str, str], fiel
         text: 中身の HTML（エスケープ済み）。
         dropped: 消すものの名前。
         held: 人は消すにしたが、自動で残すもの（名前 → 理由の文）。選び直せない。
+        carried: 前の提案で人が残すにしていたので、初めから残すにしたもの。
         fields: 選び直しを送る先の欄（消すものは署名なしで残すにする先、残すものは消すに戻す署名の
             challenge を取る先と画面の指紋）。空なら選び直させない。
 
@@ -1569,9 +1588,8 @@ def _card(name: str, text: str, dropped: Set[str], held: Mapping[str, str], fiel
         HTML の li。残すものには、そう書く（自動で残すものには理由も）。
     """
     on, why = name in dropped, held.get(name)
-    note = (
-        "" if on else f'<p class="state">{_e(tr(t"これも残す: {why}") if why else tr("残す"))}</p>'
-    )
+    kept = tr("残す（前の提案から引き継いだ）") if name in carried else tr("残す")
+    note = "" if on else f'<p class="state">{_e(tr(t"これも残す: {why}") if why else kept)}</p>'
     box = tr(
         t'<label class="pick"><input type="checkbox" id="pick-{name}" value="{name}" ',
         t'aria-label="{name} を消す"{f" {fields}" if fields else ""}',
@@ -1616,6 +1634,8 @@ def _stuck(view: ProposalView) -> str:
     p, chosen = view.proposal, view.chosen
     if view.changed:
         why = tr("中身が変わったので実行できない。却下して出し直す")
+        if p.kind == "sweep" and p.kept_docs:
+            why += tr("（「残す」にした原文は、次の掃除でも「残す」から始まる）")
     elif chosen.claims or chosen.docs:
         return ""
     elif p.kind == "sweep" and chosen.held:

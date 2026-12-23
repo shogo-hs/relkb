@@ -1595,7 +1595,8 @@ def test_unchecked_items_are_kept_and_only_the_rest_is_deleted(admin: Admin, hom
     assert claim_ids(home) == [1, 3]
     assert sorted(path.name for path in home.docs.iterdir()) == ["d1.md"]
     first = proposals(home)[0]
-    assert (first.state, first.kept_claims, first.kept_docs) == ("executed", (3,), (1,))
+    # 提案に残るのは、人が残すにしたものだけ（c3 が引く d1 は入らない）
+    assert (first.state, first.kept_claims, first.kept_docs) == ("executed", (3,), ())
     # 残したものは、選び直しのたびではなく、承認のときに記録に残す
     assert [(c.tool, c.query) for c in calls(home) if c.client == "admin"] == [
         ("add_passkey", key.id[:12]),
@@ -1756,6 +1757,44 @@ def test_a_sweep_with_only_kept_and_used_originals_does_not_ask_to_delete_the_ke
         assert page.count(why) == 2 and page.index(why) < page.index("<h2>")
         assert "1 つ以上を「消す」にする" not in page
         assert 'data-action="approve"' not in page and 'data-action="reject"' in page
+
+
+def test_originals_kept_before_start_as_kept_and_are_named(home: Home, clock: FakeClock) -> None:
+    with running(home, clock, old_pages(53)) as handle:
+        key = Authenticator()
+        assert enroll(handle, key).status == 200
+        assert send(handle, "/sweep", {}).status == 200
+        page = keep(handle, 1, "all").text
+        assert page.count('<p class="state">残す</p>') == 53 and "前の提案" not in page
+        assert decide(handle, 1, signed(handle, key, 1, "reject")).status == 200
+
+        made = send(handle, "/sweep", {}).text
+
+        assert (
+            "提案 x2 を作った（原文 53 本）\n"
+            "うち 53 本は、前の提案で「残す」にしたので、初めから「残す」にした</p>"
+        ) in made
+        page = send(handle, "/p/2").text
+        assert not any(picks(page).values())
+        links = "、".join(f'<a href="/p/2?page=1#pick-d{n}">d{n}</a>' for n in range(1, 51))
+        assert (
+            "<p>前の提案で「残す」にした原文 53 本は、初めから「残す」にしてある: "
+            f"{links}、ほか 3 本</p>"
+        ) in page
+        assert page.count('<p class="state">残す（前の提案から引き継いだ）</p>') == 53
+        # 署名して「消す」に戻したものは、知らせからも外れる
+        back = drop(handle, key, 2, "d3").text
+        assert "<p>前の提案で「残す」にした原文 52 本は、" in back and '#pick-d3"' not in back
+        assert [name for name, on in picks(back).items() if on] == ["d3"]
+        # 中身が変わって出し直すときも、「残す」が引き継がれると、画面の上と下の両方に書く
+        with (home.docs / "d1.md").open("a", encoding="utf-8") as file:
+            file.write("あとから書き足した\n")
+        page = send(handle, "/p/2").text
+        why = (
+            '<p class="reply">中身が変わったので実行できない。却下して出し直す'
+            "（「残す」にした原文は、次の掃除でも「残す」から始まる）</p>"
+        )
+        assert page.count(why) == 2 and page.index(why) < page.index("<h2>")
 
 
 @pytest.mark.parametrize(
@@ -1935,7 +1974,7 @@ def test_what_a_signature_does_is_fixed_when_its_challenge_is_issued(
 
     assert done.status == 200 and "提案 x1 を実行した（主張 1 件・文書 1 本を消し" in done.text
     first = proposals(home)[0]
-    # c3 が出所にしている d1 も、残したものとして残る
-    assert (first.state, first.kept_claims, first.kept_docs) == ("executed", (3,), (1,))
+    # c3 が出所にしている d1 も残る
+    assert (first.state, first.kept_claims, first.kept_docs) == ("executed", (3,), ())
     assert claim_ids(home) == [1, 3]
     assert sorted(path.name for path in home.docs.iterdir()) == ["d1.md"]

@@ -1,6 +1,7 @@
 """英訳の表。鍵はコードの中の日本語の文、値は英語の文（ADR 0041）。"""
 
 MESSAGES: dict[str, str] = {
+    "\nうち {0} 本は、前の提案で「残す」にしたので、初めから「残す」にした": "\nSet to Keep from the start: {0} original(s) marked Keep in an earlier proposal",
     "\nサーバーが中身を取れたので、given は使わなかった（原文はサーバーが取った中身）": "\nThe server fetched the page itself, so given was not used (the original holds what the server fetched)",
     "\n残した: 主張 {0} 件・文書 {1} 本": "\nKept: {0} claim(s), {1} document(s)",
     "      注: {0}": "      note: {0}",
@@ -68,8 +69,9 @@ MESSAGES: dict[str, str] = {
     "<p>パスキーのファイルが読めない</p>": "<p>Cannot read the passkey file</p>",
     "<p>パスキーはまだ 1 本も無い。{0}</p>": "<p>No passkeys are registered yet. {0}</p>",
     '<p>パスキーはまだ 1 本も無い。使う認証器（端末の生体認証・PIN・セキュリティキー・パスワード管理ソフトなど）で 1 本登録する（署名なしで登録できるのは、サーバーが起動してから 10 分の間だけ）。登録したら、下の一覧が自分の 1 本だけかを確かめる。</p><p><button data-url="/passkeys/options" data-action="add">パスキーを登録する</button></p>': '<p>No passkeys are registered yet. Register one with your authenticator (device biometrics, a PIN, a security key, a password manager, etc.). The first passkey can be registered without a signature only within 10 minutes after the server starts. After registering, check that the list below shows only your own passkey.</p><p><button data-url="/passkeys/options" data-action="add">Register a passkey</button></p>',
+    "<p>前の提案で「残す」にした原文 {0} 本は、初めから「残す」にしてある: {1}</p>": "<p>{0} original(s) marked Keep in an earlier proposal are already set to Keep: {1}</p>",
     "<p>提案のあとで使われた（読まれた・取り直された・引かれた）原文 {0} 本は、今回は消さずに残す: {1}</p>": "<p>{0} original(s) used after this proposal was created (read, fetched again, or cited) will be kept this time: {1}</p>",
-    '<p>消すものにチェックを付ける。チェックを外したものは残す（選んだ状態は、ページを送っても開き直しても残る）。「残す」から「消す」に戻すときは、パスキーの署名が要る。</p><p class="tools"><span>{0}</span><span>{1}</span></p>': '<p>Check the box of each item to delete. Unchecked items are kept (your selection stays when you change pages or reload). Changing an item from Keep back to Delete requires a passkey signature.</p><p class="tools"><span>{0}</span><span>{1}</span></p>',
+    '<p>消すものにチェックを付ける。チェックを外したものは残す（選んだ状態は、ページを送っても開き直しても残り、掃除では次の提案にも引き継ぐ）。「残す」から「消す」に戻すときは、パスキーの署名が要る。</p><p class="tools"><span>{0}</span><span>{1}</span></p>': '<p>Check the box of each item to delete. Unchecked items are kept (your selection stays when you change pages or reload, and in a cleanup it also carries over to the next proposal). Changing an item from Keep back to Delete requires a passkey signature.</p><p class="tools"><span>{0}</span><span>{1}</span></p>',
     "<p>登録済みのパスキー: {0} 本</p><ul>{1}</ul>": "<p>Registered passkeys: {0}</p><ul>{1}</ul>",
     '<ul class="cards">{0}</ul><p><button data-url="/passkeys/options" data-action="add">パスキーを足す</button>（登録済みのパスキーで署名してから足す）</p>': '<ul class="cards">{0}</ul><p><button data-url="/passkeys/options" data-action="add">Add a passkey</button> (you will first sign with a registered passkey)</p>',
     '<ul class="cards">{0}</ul><p><button data-url="/sweep">引かれていない原文の掃除の提案を作る</button></p><p id="status" role="status"></p><p><a href="/passkeys">パスキー</a></p>': '<ul class="cards">{0}</ul><p><button data-url="/sweep">Propose a cleanup of uncited originals</button></p><p id="status" role="status"></p><p><a href="/passkeys">Passkeys</a></p>',
@@ -750,6 +752,7 @@ MESSAGES: dict[str, str] = {
     "正しい期間 {0}": "valid {0}",
     "正しくなくなった日（YYYY-MM-DD。その日は、もう正しくない）。省くと今日": "The date the claim stopped being true (YYYY-MM-DD; it is no longer true on that date). Defaults to today",
     "残す": "Keep",
+    "残す（前の提案から引き継いだ）": "Keep (carried over from an earlier proposal)",
     "決定": "decision",
     "流す Cypher の文": "Cypher query to run",
     "消した文書のファイルが {0} 本・写しが {1} 本残っていたので消した": "removed leftovers of deleted documents (files: {0}, copies: {1})",
@@ -890,6 +893,7 @@ MESSAGES: dict[str, str] = {
     "（history で経緯を見て見直す）": " (use history to see what happened, then review this claim)",
     "（{0}）": " ({0})",
     "（{0}）がある": "the server has already fetched an original for this URL ({0})",
+    "（「残す」にした原文は、次の掃除でも「残す」から始まる）": " (originals marked Keep will start as Keep in the next cleanup)",
     "（サーバーが取得できていない。中身はエージェントが渡したもの）": " (the server could not fetch it; an agent supplied the contents)",
     "（スキル {0} を指している）": " (points to skill {0})",
     "（ダメだった）": " (failed)",
