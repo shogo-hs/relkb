@@ -51,7 +51,7 @@ LONG_LINE = 2_000  # これより長い 1 行は切り出して返す
 EDIT_AROUND = 3  # edit_doc の返事に出す、直した箇所の前後の行数
 PREVIEW_LINES = 10  # fetch_doc の返事に出す、中身の先頭の行数
 PREVIEW_CHARS = 1_000  # その字数の上限
-# 囲みの後ろに付ける続きの案内の分。案内は 1〜2 行で、find の言葉は 100 字に切って入れる
+# 囲みの後ろに付ける続きの案内の分。案内は 3 行までで、find の言葉は 100 字に切って入れる
 _FOOTER_ROOM = 300
 
 
@@ -231,10 +231,11 @@ class ReadDoc:
         if len(places) > MAX_HITS:
             footer.append(
                 tr(
-                    t"引用は {len(places)} か所あり、新しい {MAX_HITS} か所だけを返した",
+                    t"引用は {len(places)} か所あり、新しい {MAX_HITS} か所までを返した",
                     t"（ほかは history c{claim.id} で読む）",
                 )
             )
+        footer += _narrowed(rows, around)
         for line in (line for distance, line in rows if distance <= around):
             if not _fits(inside, line, budget):
                 footer.append(
@@ -244,7 +245,7 @@ class ReadDoc:
                 )
                 return inside, footer
             inside.append(line)
-        return inside, footer + _narrowed(around)
+        return inside, footer
 
 
 class EditDoc:
@@ -1208,16 +1209,17 @@ def _widest(rows: Sequence[tuple[int, str]], budget: int) -> int:
     return 0
 
 
-def _narrowed(around: int) -> list[str]:
+def _narrowed(rows: Sequence[tuple[int, str]], around: int) -> list[str]:
     """前後の行を減らしたときの案内を返す。
 
     Args:
+        rows: 当たった行からの距離と、行の組。
         around: 当たった行の前後に付けた行数。
 
     Returns:
-        案内の 1 行。減らしていなければ空。
+        案内の 1 行。省いた行が無ければ空。
     """
-    if around == AROUND:
+    if all(distance <= around for distance, _ in rows):
         return []
     return [
         tr(
@@ -1288,9 +1290,10 @@ def _found(lines: Sequence[str], find: str, budget: int) -> tuple[list[str], lis
     if len(hits) > MAX_HITS:
         footer.append(
             tr(
-                t"当たる行は {len(hits)} 行あり、先の {MAX_HITS} か所だけを返した。find を長くして絞る"
+                t"当たる行は {len(hits)} 行あり、先の {MAX_HITS} か所までを返した。find を長くして絞る"
             )
         )
+    footer += _narrowed(rows, around)
     for index, (distance, line) in zip(near, rows, strict=True):
         if distance > around:
             continue
@@ -1303,4 +1306,4 @@ def _found(lines: Sequence[str], find: str, budget: int) -> tuple[list[str], lis
             shown_lines.append("…")
         shown_lines.append(line)
         last = index
-    return shown_lines, footer + _narrowed(around)
+    return shown_lines, footer

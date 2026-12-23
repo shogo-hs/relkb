@@ -906,7 +906,7 @@ def test_read_doc_with_a_claim_returns_five_quotes_at_most(
     assert [head.split("「")[1].split(" ")[0] for head in heads] == [
         str(n) for n in reversed(range(count))
     ][:5]
-    assert ("か所だけを返した" in reply.text) is footer
+    assert ("か所までを返した" in reply.text) is footer
 
 
 def test_read_doc_with_a_claim_narrows_the_lines_to_keep_the_quote(kb: KnowledgeBase) -> None:
@@ -930,8 +930,8 @@ def test_read_doc_with_a_claim_narrows_the_lines_to_keep_the_quote(kb: Knowledge
 def test_read_doc_with_a_claim_is_cut_when_the_quotes_alone_do_not_fit(
     kb: KnowledgeBase, clock: FakeClock
 ) -> None:
-    rows = [f"{n} 番目の担当は営業部の佐藤さん" + "あ" * 3_000 for n in range(5)]
-    locator = note(kb, "\n".join(rows))
+    rows = [f"{n} 番目の担当は営業部の佐藤さん" + "あ" * 3_000 for n in range(6)]
+    locator = note(kb, "\n短い行\n".join(rows))
     assert kb.remember(CALLER, fact("担当の主張", sources=[cite(locator, rows[0][:17])])).ok
     for row in rows[1:]:
         clock.now += timedelta(days=1)
@@ -941,10 +941,13 @@ def test_read_doc_with_a_claim_is_cut_when_the_quotes_alone_do_not_fit(
 
     assert len(reply.text) <= 10_000
     numbers = [line.split("\t")[0] for line in content(reply.text) if "\t" in line]
-    assert numbers == ["5", "4", "3", "2"]
-    assert reply.text.splitlines()[-1] == (
-        "返事の上限で、ここから先を省いた。read_doc に文書の番号と find を渡して読む"
-    )
+    assert numbers == ["11", "9", "7", "5"]
+    assert reply.text.splitlines()[-3:] == [
+        "引用は 6 か所あり、新しい 5 か所までを返した（ほかは history c1 で読む）",
+        "返事の上限に収めるため、当たった行の前後を 0 行までに減らした。"
+        "ほかの行は doc と from_line を渡して読む",
+        "返事の上限で、ここから先を省いた。read_doc に文書の番号と find を渡して読む",
+    ]
 
 
 def test_edit_doc_reports_the_lines_of_a_new_text_ending_with_a_newline(
