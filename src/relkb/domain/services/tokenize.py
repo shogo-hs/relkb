@@ -10,7 +10,7 @@ from relkb.domain.entities.records import Entity, NewEntity
 from relkb.domain.value_objects.names import normalize_name, unify
 
 # 英数字をつなぐ記号は、決まった英数字の並びに置き換えて 1 語にする（`1.2.0` で `1.0.1` に当たらないように）
-_JOINERS = {".": "qdq", "-": "qhq", "_": "quq", "+": "qpq", "#": "qsq", "/": "qlq", ":": "qcq"}
+_JOINERS = {".": "qdq", "-": "qhq", "_": "quq", "+": "qpq", "#": "qsq", "/": "qlq"}
 # 空白で語を分ける文字（英数字と、ラテン・ギリシャ・キリル・ヘブライ・アラビアなどの字）の 1 字。
 # 1 字ごとに先読みで記号を外すと 2 倍以上遅いので、記号を除いた字を並べておく
 _LETTER = f"[0-9a-z{''.join(char for char in map(chr, range(0xDF, 0x800)) if char.isalnum())}]"
@@ -138,27 +138,27 @@ def index_tokens(text: str) -> list[str]:
     Returns:
         日本語などは 1 文字ずつと 2 文字ずつ、英数字の語はそのまま、
         記号でつながった英数字は部品と、つないだ 1 語（中の名前と版も 1 語ずつ）。
-        URL と文書の番号は、頭（`https`・`doc`）と、頭から続けた 1 語も。
     """
     tokens: list[str] = []
     for match in _HEADED.finditer(_folded(text)):
         run, word, head = match["run"], match["word"], match["head"]
         if head:
-            tokens += [*_PART.findall(head), _joined(head + _LONG_VERSION.sub("", word))]
+            tokens += _PART.findall(head)
         if run:
             tokens += [*run, *_pairs(run)]
         elif _PART.fullmatch(word):
             tokens.append(word)
         else:
-            tokens += [*_PART.findall(word), *_names(word)]
+            tokens += [*_PART.findall(word), *_names(word, url=bool(head))]
     return tokens
 
 
-def _names(word: str) -> list[str]:
+def _names(word: str, *, url: bool) -> list[str]:
     """記号でつながった語の中の、それだけでも探される名前と版を、つないだ 1 語にして返す。
 
     Args:
         word: 記号でつながった英数字。
+        url: 真なら、`https://` を除いた URL。ホスト名は、同じサイトのどのページにもあるので、名前に数えない。
 
     Returns:
         全体と、後ろの `.git` や `#12` を外したもの、`/` で区切った一部（`acme/notes-app` の `notes-app`）、
@@ -167,7 +167,8 @@ def _names(word: str) -> list[str]:
     """
     word = _LONG_VERSION.sub("", word)
     base = _TAIL.sub("", word)
-    pieces = [match["word"] for match in _SEGMENT.finditer(base.replace("/", " "))]
+    path = base.partition("/")[2] if url else base
+    pieces = [match["word"] for match in _SEGMENT.finditer(path.replace("/", " "))]
     names = [word, base, *pieces, *map("/".join, pairwise(pieces)), *_VERSIONS.findall(word)]
     return [_joined(name) for name in dict.fromkeys(names) if not _PART.fullmatch(name)]
 
@@ -198,7 +199,9 @@ def search_terms(text: str, *, parts: bool = False) -> list[str]:
 
     Returns:
         語形をそろえた語。同じ語は 1 つにまとめる。よくある語しか無い問いでは、外さずに使う。
+        URL と文書の番号の頭（`https`・`doc`）は、ほかの語が 1 つしか無ければ外す。
     """
+    heads: list[str] = []
     tokens: list[str] = []
     for match in _HEADED.finditer(_folded(text)):
         run, word, head = match["run"], match["word"], match["head"]
@@ -207,11 +210,12 @@ def search_terms(text: str, *, parts: bool = False) -> list[str]:
         elif parts:
             tokens += _url_parts(word) if head else _PART.findall(word)
         else:
-            word = _LONG_VERSION.sub("", word)
-            # 頭だけの語（`https`）は、どの URL にもあり、それだけで半分に届くので、頭から続けた 1 語にする
-            tokens += [_joined(head + word), _joined(word)] if head else [_joined(word)]
+            tokens.append(_joined(_LONG_VERSION.sub("", word)))
+            heads += _PART.findall(head or "")
     kept = [token for token in tokens if token not in _STOP] or tokens
-    return list(dict.fromkeys(map(stem, kept)))
+    terms = list(dict.fromkeys(map(stem, kept)))
+    # 頭は、どの URL・どの番号にもある。ほかの語が 1 つだけだと、頭だけで半分に届いて当たりになる
+    return list(dict.fromkeys([*heads, *terms])) if len(terms) > 1 else terms
 
 
 def stem(word: str) -> str:

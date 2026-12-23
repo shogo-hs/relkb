@@ -74,12 +74,14 @@ def test_names_inside_a_joined_word_are_indexed_as_one_word_each() -> None:
     assert index_tokens("24/7") == ["24", "7", "24qlq7"]
 
 
-def test_a_url_and_a_document_number_are_indexed_with_their_head_too() -> None:
-    assert index_tokens("https://example.com と doc:d12") == [
-        *["https", "httpsqcqqlqqlqexampleqdqcom", "example", "com", "exampleqdqcom"],
-        "と",
-        *["doc", "docqcqd12", "d12"],
+def test_the_host_of_a_url_is_not_indexed_as_a_name() -> None:
+    # ホスト名は同じサイトのどのページにもあるので、それだけでは、その名前を書いたことにしない
+    names = query_tokens("github.com/acme/notes acme/notes")
+    assert index_tokens("https://github.com/acme/notes") == [
+        *["https", "github", "com", "acme", "notes"],
+        *names,
     ]
+    assert index_tokens("doc:d12") == ["doc", "d12"]
 
 
 def test_a_version_is_indexed_without_the_leading_v() -> None:
@@ -444,13 +446,12 @@ def test_words_that_only_look_inflected_are_left_alone(word: str) -> None:
         ("what is it", ["what", "is", "it"]),
         ("顧客の型は何か", ["顧客", "客の", "の型", "型は", "は何", "何か"]),
         ("1.2.0", ["1qdq2qdq0"]),
-        # URL の頭と、文書の番号の頭は、どの URL・どの番号にも付くので、頭から続けた 1 語にして数える
-        ("https://example.com/faq", ["httpsqcqqlqqlqexampleqdqcomqlqfaq", "exampleqdqcomqlqfaq"]),
-        (
-            "ＨＴＴＰ：//example.com の料金",
-            ["httpqcqqlqqlqexampleqdqcom", "exampleqdqcom", "の料", "料金"],
-        ),
-        ("doc:d12 の続き", ["docqcqd12", "d12", "の続", "続き"]),
+        # URL の頭と、文書の番号の頭は、ほかの語が 1 つだけなら数えない
+        ("https://example.com/faq", ["exampleqdqcomqlqfaq"]),
+        ("the ＨＴＴＰ：//example.com/", ["exampleqdqcom"]),
+        ("https://example.com の料金", ["https", "exampleqdqcom", "の料", "料金"]),
+        ("doc:d12", ["d12"]),
+        ("doc:d12 doc:d15", ["doc", "d12", "d15"]),
         # URL や番号の形でなければ、ふつうの語
         ("http:// と https:// の違い", ["http", "と", "https", "の違", "違い"]),
         ("Streamable HTTP", ["streamabl", "http"]),
