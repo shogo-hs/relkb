@@ -3,6 +3,7 @@
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
+from functools import cache
 
 from relkb.application.services.op_inputs import OpReader
 from relkb.application.services.quotes import Texts
@@ -35,6 +36,7 @@ from relkb.domain.services.procedures import (
     is_live,
     is_overdue,
     recheck_due,
+    retired_since,
     step_overlap,
 )
 from relkb.domain.services.rules import MAX_QUERY, Problem, Rejected, refuse
@@ -238,7 +240,8 @@ class ReadOps:
         """採否を決めていない手順を、新しい順に返す。
 
         採用済みがある業務の下書きは、採用済みのどれともステップの列が大きく違う（一致の割合が
-        DIFFERENT_BELOW 未満）ものだけを、印つきで出す（やり方が変わったかもしれない）。
+        DIFFERENT_BELOW 未満）ものだけを、印つきで出す（やり方が変わったかもしれない）。下書きのあとで退いた
+        採用済みと近い下書きも出さない（変わったのは採用済みの側で、下書きは前のやり方のまま）。
 
         Args:
             request: 入力。q は手順の全文検索で絞る。
@@ -247,9 +250,11 @@ class ReadOps:
         Returns:
             手順ごとの行（ステップの列つき）。
         """
+        names_of = cache(lambda number: [s.name for s in self._store.steps(number)])
+        versions = self._store.procedures(task=request.task)
         adopted: dict[str, list[tuple[Procedure, list[str]]]] = {}
         for p in self._live(request, "adopted"):
-            adopted.setdefault(p.task, []).append((p, [s.name for s in self._store.steps(p.id)]))
+            adopted.setdefault(p.task, []).append((p, names_of(p.id)))
         shown: list[tuple[Procedure, list[Step], list[str]]] = []
         for p in self._live(request, "pending"):
             steps = self._store.steps(p.id)
@@ -261,7 +266,11 @@ class ReadOps:
                 ((a, step_overlap(names, a_names)) for a, a_names in adopted[p.task]),
                 key=lambda pair: (pair[1], -pair[0].id),
             )
-            if overlap < DIFFERENT_BELOW:
+            if overlap < DIFFERENT_BELOW and not any(
+                step_overlap(names, names_of(v.id)) >= DIFFERENT_BELOW
+                for v in versions
+                if v.task == p.task and retired_since(v, p)
+            ):
                 shown.append((p, steps, [_differs(best, overlap)]))
         if not shown:
             return [tr("採否を決めていない手順は無い")]

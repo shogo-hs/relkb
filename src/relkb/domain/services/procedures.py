@@ -51,6 +51,29 @@ def is_live(procedure: Procedure) -> bool:
     return procedure.replaced_by is None
 
 
+def retired_since(version: Procedure, draft: Procedure) -> bool:
+    """同じ業務の手順が、下書きを作ったあとで退いた版かを返す。
+
+    退くのは、直して置き換えられたときと、採ってから捨てたとき。採らずに捨てた下書きは入れない（同じ新しいやり方の
+    下書き 2 本の片方を捨てたとき、残りまで「前からあるやり方」と見てしまう）。
+
+    Args:
+        version: 同じ業務の手順。
+        draft: 採否を決めていない手順。
+
+    Returns:
+        下書きを作ったあとで退いていれば真。
+    """
+    if version.replaced_by is not None:
+        # 番号は作った順で、置き換え先は直したときに作る
+        return version.replaced_by > draft.id
+    # 再確認の間隔は、採るときに必ず入り、捨てても消えない
+    adopted_once = version.recheck_days is not None
+    return (
+        version.state == "dropped" and adopted_once and (version.decided_at or "") >= draft.made_at
+    )
+
+
 def confirmed_on(procedure: Procedure) -> str:
     """手順の期限の起点の日を返す。
 

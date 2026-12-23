@@ -310,6 +310,94 @@ def test_steps_hides_drafts_like_the_adopted_and_marks_different_ones(
     )
 
 
+def named(letters: str) -> list[NewStep]:
+    """1 字を 1 つのステップの名前にした列を作る。"""
+    return [step(letter) for letter in letters]
+
+
+def drafts(read: Any) -> list[str]:
+    """view=steps に出る手順の id を返す。"""
+    return [line.split()[0] for line in read(view="steps") if line.startswith("p")]
+
+
+def test_steps_hides_a_draft_that_only_lags_behind_the_fixes(
+    store: RelateOpsStore, read: Any
+) -> None:
+    first = adopt(store, named("abcd"))
+    procedure(store, named("abcd"))
+    # 採用済みを 2 回直すと、下書きとの一致は 4/6、4/8 と下がる。変わったのは採用済みの側
+    second = adopt(store, named("abcdef"), replaces=first)
+    adopt(store, named("abcdefgh"), replaces=second)
+
+    assert read(view="steps") == ["採否を決めていない手順は無い"]
+
+
+def test_steps_still_marks_a_draft_that_differed_from_the_start(
+    store: RelateOpsStore, read: Any
+) -> None:
+    first = adopt(store, named("abcd"))
+    procedure(store, named("abxy"))
+    adopt(store, named("abcdef"), replaces=first)
+
+    lines = content("\n".join(read(view="steps")))
+
+    assert lines[0].startswith("p2 [未] ")
+    # 印に出すのは、今の採用済みの番号と、今の一致の割合
+    assert lines[1] == (
+        "   ⚠ 採用済みと大きく違う下書き: いちばん近い p3 とも一致は 33%"
+        "（やり方が変わったなら、この下書きを採って p3 を捨てるか、p3 を直して採るかを人に聞く）"
+    )
+
+
+def test_steps_compares_a_draft_with_every_version_since_it_was_made(
+    store: RelateOpsStore, read: Any
+) -> None:
+    first = adopt(store, named("abcd"))
+    # 直した先が下書きのやり方に追いついて、さらに直された
+    procedure(store, named("wxyz"))
+    second = adopt(store, named("wxyz"), replaces=first)
+    third = adopt(store, named("wxyzpqrs"), replaces=second)
+    assert drafts(read) == []
+
+    # 直したあとで前のやり方に戻った下書きは、本当の変化なので出す
+    procedure(store, named("abcd"))
+    # ほかの業務の版とは比べない
+    other = adopt(store, named("abcd"), task="請求")
+    adopt(store, named("mnop"), task="請求", replaces=other)
+    assert drafts(read) == ["p5"]
+
+    adopt(store, named("wxyzpqrstu"), replaces=third)
+    assert drafts(read) == ["p5"]
+
+
+def test_steps_hides_a_draft_like_the_way_that_was_dropped_later(
+    store: RelateOpsStore, read: Any
+) -> None:
+    old = adopt(store, named("abcd"), recheck_days=180)
+    procedure(store, named("abcd"))
+    # 新しいやり方の下書きを採って、前の採用済みを捨てる（印の案内のとおり）
+    new = procedure(store, named("wxyz"))
+    store.decide(new, state="adopted", at="2026-11-22T00:00:00Z", recheck_days=180)
+    store.decide(old, state="dropped", at="2026-11-22T00:00:00Z")
+    assert drafts(read) == []
+
+    # 捨てたあとで前のやり方に戻った下書きは出す
+    back = procedure(store, named("abcd"), made_at="2026-11-23T00:00:00Z")
+    assert drafts(read) == [f"p{back}"]
+
+
+def test_steps_still_marks_a_draft_whose_twin_was_dropped_undecided(
+    store: RelateOpsStore, read: Any
+) -> None:
+    adopt(store, named("abcd"))
+    twin = procedure(store, named("wxyz"))
+    procedure(store, named("wxyz"))
+    # 一度も採っていない下書きを捨てても、同じやり方のもう 1 本は出したままにする
+    store.decide(twin, state="dropped", at="2026-11-22T00:00:00Z")
+
+    assert drafts(read) == ["p3"]
+
+
 def test_steps_says_when_nothing_is_pending(store: RelateOpsStore, read: Any) -> None:
     adopt(store, [step("a")])
     procedure(store, [step("a")])
