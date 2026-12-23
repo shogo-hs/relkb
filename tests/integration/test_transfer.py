@@ -1368,7 +1368,7 @@ def test_import_keeps_the_documents_at_hand_and_does_not_bring_back_purged_ones(
 
 
 def moved(home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Home]:
-    """書き出しのフォルダ（kb/）を別の機械に写し、そこに空の置き場を用意した形にする。"""
+    """書き出しのフォルダ（kb/）を別のマシンに写し、そこに空の置き場を用意した形にする。"""
     folder = tmp_path / "moved"
     shutil.copytree(home.kb, folder)
     new = Home(tmp_path / "new")

@@ -4,6 +4,32 @@ What changes for people who use relkb, by version. How versions are numbered is 
 
 Entries before 0.5.0 are in Japanese. Numbers such as #97 in them refer to the private repository where relkb was developed until 0.5.0.
 
+## 0.5.4 - 2026-12-24
+
+**If a deletion proposal is waiting for approval:** after you update, a waiting proposal that includes documents shows "The contents have changed" and can only be rejected (nothing is deleted). Reject it, then create the cleanup again or ask your agent to propose it again. Originals you marked Keep in a cleanup stay kept.<br>
+**承認待ちの消す提案がある人へ:** 上げたあと、文書を含む承認待ちの提案は「中身が変わったので実行できない」になり、却下だけができる（何も消えない）。却下して、掃除なら作り直し、それ以外はエージェントに出し直させる。掃除で「残す」にした原文は、作り直しても「残す」のまま。
+
+### Changed
+
+- The first start after the update rebuilds the search index once. With about 6,000 claims, this takes about 8 seconds, and the server does not answer until it is done.
+- When a `search` with a `scope` finds no match, the reply now says why: the scope has no active claims, or how many claims match without it.
+- Opening a cleanup proposal takes longer, because relkb now checks each time whether the originals are still unused. With about 2,400 originals and 6,000 claims, it takes 1.5 to 2 seconds instead of 0.5 to 1.
+- The skills `keeping-documents` and `recording-operations` changed. If you copied the skills with `relkb skills`, copy them again.
+
+### Fixed
+
+- `fetch_doc` no longer stores error pages, bot checks, or empty pages from the reader service (`RELKB_READER_URL`) as originals. It fetches the page directly instead, and accepts `given` if that fails too. Error pages stored by earlier versions no longer count as originals, so the next `fetch_doc` fetches the page again. Pages that a site returns as normal, such as a login screen, still cannot be told apart (ADR 0026). After you delete an error page like this, 0.5.3 and earlier cannot import the exported folder (ADR 0038).
+- `read_doc` can now read every part of a very long line. Lines over 2,000 characters used to be cut with no way to read the rest. The reply now gives the `from_line` and the new `from_char` to pass next, and reading from the top returns as much of a long line as fits in one reply.
+- `read_doc` with `find` now returns every match in a long line, not only the first. It says how many more places match and where to continue, and `find` can be combined with `from_line` and `from_char` to search from that point on.
+- Searching for a URL no longer returns unrelated claims just because they contain `https`. You get the claims that cite or mention that URL or, if there are none, the ones that share a distinctive part of it, such as a paper number or a repository name. `doc:d12` works the same way. A URL in the `q` of `read_ops` no longer matches every procedure that contains `https` either.
+- A name or a version is now found on its own when a claim writes it with an owner, a path, an issue number, or a `v`: `notes-app` finds a claim that says `acme/notes-app` or `acme/notes-app#12`, and `1.2.3` finds `v1.2.3` and `tool-v1.2.3`.
+- A cleanup proposal is no longer blocked as a whole when some of its originals are read, fetched again, or cited before you approve it. relkb keeps those originals, lists them at the top of the page, and you can approve the rest. Fetching a page again no longer counts as a change when its contents are the same; this also applies to proposals made with `propose_disposal`.
+- Originals that you marked Keep on the approval page start as Keep in later cleanups. They used to go back to Delete without notice. To delete one, sign to select it again.
+- When a proposal cannot be approved, the reason is also shown at the top of the page, above the list of documents.
+- `relkb import` copies every document in the folder. Before, it silently left out the ones that no claim cites. It now lists the documents it did not copy, with the reason.
+- `read_ops` with `view=steps` no longer says that the way you do a task may have changed, or suggests dropping the adopted procedure, when the only difference comes from fixes made to that procedure after the draft.
+- `decide_procedure` names the claims it removed from the bases of a procedure, and `read_ops` with `view=adopted` shows the current ones. The `claims` you pass replace all the current bases; the tool description and the skill now say so.
+
 ## 0.5.3 - 2026-12-23
 
 ### Changed
