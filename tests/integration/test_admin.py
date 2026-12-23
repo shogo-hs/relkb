@@ -1766,30 +1766,32 @@ def test_a_sweep_with_only_kept_and_used_originals_does_not_ask_to_delete_the_ke
 
 
 def test_originals_kept_before_start_as_kept_and_are_named(home: Home, clock: FakeClock) -> None:
-    with running(home, clock, old_pages(51)) as handle:
+    with running(home, clock, old_pages(52)) as handle:
         key = Authenticator()
         assert enroll(handle, key).status == 200
         assert send(handle, "/sweep", {}).status == 200
         page = keep(handle, 1, "all").text
-        assert page.count('<p class="state">残す</p>') == 51 and "前の提案" not in page
+        assert page.count('<p class="state">残す</p>') == 52 and "前の提案" not in page
         assert "消すものが選ばれていない。承認するには、1 つ以上を「消す」にする" in page
+        # d52 だけは、残すのをやめる
+        assert "前の提案" not in drop(handle, key, 1, "d52").text
         assert decide(handle, 1, signed(handle, key, 1, "reject")).status == 200
 
         made = send(handle, "/sweep", {}).text
 
         assert (
-            "提案 x2 を作った（原文 51 本）\n"
+            "提案 x2 を作った（原文 52 本）\n"
             "うち 51 本は、前の提案で「残す」にしたので、初めから「残す」にした</p>"
         ) in made
         page = send(handle, "/p/2").text
-        assert not any(picks(page).values())
+        assert [name for name, on in picks(page).items() if on] == ["d52"]
         links = [f'<a href="/p/2?page=1#pick-d{n}">d{n}</a>' for n in range(1, 52)]
         assert (
             "<p>前の提案で「残す」にした原文 51 本は、初めから「残す」にしてある: "
             f"{'、'.join(links[:50])}、ほか 1 本</p>"
         ) in page
         assert page.count('<p class="state">残す（前の提案から引き継いだ）</p>') == 51
-        assert "「消す」に戻してある" not in page
+        assert "「消す」に戻してある" not in page and "「残す」にしていた" not in page
         # 署名して「消す」に戻したものは、戻したものとして出す
         back = drop(handle, key, 2, "d3").text
         assert (
@@ -1797,22 +1799,24 @@ def test_originals_kept_before_start_as_kept_and_are_named(home: Home, clock: Fa
             f"{'、'.join(links[:2] + links[3:])}</p>"
             f"<p>前の提案で「残す」にした原文 1 本は、「消す」に戻してある: {links[2]}</p>"
         ) in back
-        assert [name for name, on in picks(back).items() if on] == ["d3"]
-        # まとめて「消す」に戻しても、どれを残していたかは分かる
+        assert [name for name, on in picks(back).items() if on] == ["d3", "d52"]
+        assert back.count('<p class="state">前の提案では「残す」にしていた</p></div></li>') == 1
+        # まとめて「消す」に戻しても、どれを残していたかは分かる（使われたので今回は消えない d4 も）
+        assert private_call(handle.private, "read_doc", {"doc": "d4"})[0] is False
         assert keep(handle, 2, "all").status == 200
+        back = drop(handle, key, 2, "all").text
         assert (
             "<p>前の提案で「残す」にした原文 51 本は、「消す」に戻してある: "
             f"{'、'.join(links[:50])}、ほか 1 本</p>"
-        ) in drop(handle, key, 2, "all").text
-        assert keep(handle, 2, "d1").status == 200
+        ) in back
+        assert back.count('<p class="state">前の提案では「残す」にしていた</p></div></li>') == 50
         # 中身が変わって出し直すときも、「残す」が引き継がれると、画面の上と下の両方に書く
         with (home.docs / "d1.md").open("a", encoding="utf-8") as file:
             file.write("あとから書き足した\n")
-        page = send(handle, "/p/2").text
-        why = (
-            '<p class="reply">中身が変わったので実行できない。却下して出し直す'
-            "（「残す」にした原文は、次の掃除でも「残す」から始まる）</p>"
-        )
+        why = '<p class="reply">中身が変わったので実行できない。却下して出し直す'
+        assert send(handle, "/p/2").text.count(f"{why}</p>") == 2
+        page = keep(handle, 2, "d2").text
+        why += "（「残す」にした原文は、次の掃除でも「残す」から始まる）</p>"
         assert page.count(why) == 2 and page.index(why) < page.index("<h2>")
 
 

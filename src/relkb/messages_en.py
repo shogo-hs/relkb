@@ -558,6 +558,7 @@ MESSAGES: dict[str, str] = {
     "出所の番号": "source id",
     "前に --calls で書いた calls.jsonl が残っていて、今の主張と合わない。空のフォルダを指定する": "has a calls.jsonl from an earlier export with --calls that does not match the current claims; use an empty folder",
     "前のページ": "Previous page",
+    "前の提案では「残す」にしていた": "Marked Keep in an earlier proposal",
     "原文": "original",
     "原文として置くときの取得元（何の資料か。例: 渡された PDF の名前）。省くと、あとで書き換えられるまとめになる。URL は受けない": "Where the text came from, when storing it as an original (what the material is, e.g. the name of a PDF you were given). If omitted, the document is a note, which can be edited later. URLs are not accepted",
     "原文の中身は変わっていない。確かめた日時を進めた": "The original has not changed, so only its checked time was updated",

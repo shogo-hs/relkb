@@ -79,7 +79,7 @@ CHALLENGE_SECONDS = 120
 ENROLL_SECONDS = 600
 # 提案の中身で、1 ページに並べる文書の数（掃除の提案は数千本になる）。続きは ?page=N で送る
 SHOWN = 200
-# 「残す」になっている原文を知らせるときに、番号を並べる数の上限。残りは本数だけを書く
+# 掃除の画面の上の知らせに、原文の番号を並べる数の上限。残りは本数だけを書く（1 件ずつの欄には印が付く）
 LINKED = 50
 # 提案の番号の上限（保存先の整数の幅）。超える番号の提案は無い
 MAX_NUMBER = 2**63 - 1
@@ -1492,7 +1492,7 @@ def _left(view: ProposalView) -> str:
             t"<p>前の提案で「残す」にした原文 {len(kept)} 本は、初めから「残す」にしてある: ",
             t"{_links(view, kept)}</p>",
         )
-    if back := carried & set(view.chosen.docs):
+    if back := carried - set(p.kept_docs):
         text += tr(
             t"<p>前の提案で「残す」にした原文 {len(back)} 本は、「消す」に戻してある: ",
             t"{_links(view, back)}</p>",
@@ -1587,16 +1587,22 @@ def _card(
         text: 中身の HTML（エスケープ済み）。
         dropped: 消すものの名前。
         held: 人は消すにしたが、自動で残すもの（名前 → 理由の文）。選び直せない。
-        carried: 前の提案で人が残すにしていたので、初めから残すにしたもの。
+        carried: 前の提案で人が残すにしていたので、初めから残すにしたもの（今は消すに戻したものも含む）。
         fields: 選び直しを送る先の欄（消すものは署名なしで残すにする先、残すものは消すに戻す署名の
             challenge を取る先と画面の指紋）。空なら選び直させない。
 
     Returns:
-        HTML の li。残すものには、そう書く（自動で残すものには理由も）。
+        HTML の li。残すものには、そう書く（自動で残すものには理由も）。消すものには、前の提案で残すにして
+        いたときだけ、そう書く。
     """
     on, why = name in dropped, held.get(name)
-    kept = tr("残す（前の提案から引き継いだ）") if name in carried else tr("残す")
-    note = "" if on else f'<p class="state">{_e(tr(t"これも残す: {why}") if why else kept)}</p>'
+    if on:
+        state = tr("前の提案では「残す」にしていた") if name in carried else ""
+    elif why:
+        state = tr(t"これも残す: {why}")
+    else:
+        state = tr("残す（前の提案から引き継いだ）") if name in carried else tr("残す")
+    note = f'<p class="state">{_e(state)}</p>' if state else ""
     box = tr(
         t'<label class="pick"><input type="checkbox" id="pick-{name}" value="{name}" ',
         t'aria-label="{name} を消す"{f" {fields}" if fields else ""}',
