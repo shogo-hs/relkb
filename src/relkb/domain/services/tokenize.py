@@ -24,9 +24,10 @@ _PART = re.compile(rf"{_LETTER}+")
 # 探すときの区切り。URL の頭（`https://`）と文書の番号の頭（`doc:d12` の `doc:`）は、どの URL・どの番号にもあり、
 # 数えるとそれだけで半分に届くので、語にしない（後ろに字が続かなければ、ふつうの語として扱う）
 _ASKED = re.compile(r"(?P<head>https?://|doc:(?=d\d))?" + _SEGMENT.pattern)
-# 版の頭の v。数が 2 つだけの版（v0.5）は小数（0.5 秒）と見分けがつかないので、問いからは 3 つ以上の版だけで落とす
-_VERSION = re.compile(rf"(?<!{_LETTER})v(?=\d+\.\d)")
+# 索引でも問いでも落とす、版の頭の v。数が 2 つだけの版（v0.5）は、小数（0.5 秒）と見分けがつかないので落とさない
 _LONG_VERSION = re.compile(rf"(?<!{_LETTER})v(?=\d+\.\d+\.\d)")
+# 索引に足す、語の中の版（`tool-1.2.3` の `1.2.3`・`v0.5` の `0.5`）。数が 2 つだけなら、v の付いたものだけを版とみなす
+_VERSIONS = re.compile(rf"(?<!{_LETTER})(?:v|(?=\d+\.\d+\.))(\d+(?:\.\d+)+)(?!{_LETTER})")
 # 字に付くアクセント（é・ü・й の印）。日本語の濁点はこの範囲に無い
 _ACCENTS = re.compile(r"[\u0300-\u036f]")
 # 問いから外す、英語のよくある語（冠詞・前置詞・代名詞・助動詞・疑問詞）。どの主張にも出てくるので、当たりの割合を乱す
@@ -156,13 +157,13 @@ def _names(word: str) -> list[str]:
 
     Returns:
         全体と、`/` で区切った一部（`acme/notes-app` の `notes-app`）、隣り合う 2 つの続き
-        （`github.com/acme/notes` の `acme/notes`）。版は、頭の v を落とした形（`v1.2.3` の `1.2.3`）も。
+        （`github.com/acme/notes` の `acme/notes`）、版（`tool-v1.2.3` の `1.2.3`）。
         記号の無いものは、部品と同じなので入れない。
     """
+    word = _LONG_VERSION.sub("", word)
     pieces = [match["word"] for match in _SEGMENT.finditer(word.replace("/", " "))]
-    names = [word, *pieces, *map("/".join, pairwise(pieces))]
-    forms = dict.fromkeys(form for name in names for form in (name, _VERSION.sub("", name)))
-    return [_joined(form) for form in forms if not _PART.fullmatch(form)]
+    names = [word, *pieces, *map("/".join, pairwise(pieces)), *_VERSIONS.findall(word)]
+    return [_joined(name) for name in dict.fromkeys(names) if not _PART.fullmatch(name)]
 
 
 def query_tokens(text: str) -> list[str]:

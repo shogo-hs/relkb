@@ -74,12 +74,10 @@ def test_names_inside_a_joined_word_are_indexed_as_one_word_each() -> None:
     assert index_tokens("24/7") == ["24", "7", "24qlq7"]
 
 
-def test_a_version_is_indexed_with_and_without_the_leading_v() -> None:
+def test_a_version_is_indexed_without_the_leading_v() -> None:
+    assert index_tokens("tool-v1.2.3") == ["tool", "v1", "2", "3", "toolqhq1qdq2qdq3", "1qdq2qdq3"]
+    # 数が 2 つだけの版は、問いの v を落とさないので、v の付いた形も入れる
     assert index_tokens("v1.2") == ["v1", "2", "v1qdq2", "1qdq2"]
-    assert index_tokens("tool/v1.2") == [
-        *["tool", "v1", "2"],
-        *["toolqlqv1qdq2", "toolqlq1qdq2", "v1qdq2", "1qdq2"],
-    ]
     # 版の頭ではない v は落とさない
     assert index_tokens("v2 dev1.2") == ["v2", "dev1", "2", "dev1qdq2"]
 
@@ -95,10 +93,18 @@ def test_a_version_is_indexed_with_and_without_the_leading_v() -> None:
         ("v1.2.3 で直った", "1.2.3", True),
         ("1.2.3 で直った", "v1.2.3", True),
         ("tool-1.2.3 を入れる", "tool-v1.2.3", True),
+        # 語の中の版も、版だけで当たる
+        ("tool-v1.2.3 を入れる", "1.2.3", True),
+        ("tool_1.2.3+build5.tar.gz を入れる", "v1.2.3", True),
+        ("tool-v0.5 を入れる", "0.5", True),
+        # 短い版と長い版が混ざっていても、書いたとおりの問いで当たる
+        ("notes/compare/v0.5...v0.5.3 を見る", "notes/compare/v0.5...v0.5.3", True),
         ("v0.5 で直った", "0.5", True),
         ("v0.5 で直った", "v0.5", True),
         # 数が 2 つだけの版は、小数と見分けがつかないので、v の無い数には当てない
         ("0.5 秒で返る", "v0.5", False),
+        ("ubuntu-24.04 で動く", "24.04", False),
+        ("rev1.2.3 を使う", "1.2.3", False),
         ("v1.2.3 で直った", "1.2.30", False),
         ("v1.2.3 で直った", "2.3", False),
         ("acme/notes-app は、ノートの整理に使う", "app", True),
@@ -430,6 +436,8 @@ def test_words_that_only_look_inflected_are_left_alone(word: str) -> None:
         ("http:// と https:// の違い", ["http", "と", "https", "の違", "違い"]),
         ("Streamable HTTP", ["streamabl", "http"]),
         ("doc:deploy", ["doc", "deploy"]),
+        # 版の頭ではない v は落とさない
+        ("rev1.2.3", ["rev1qdq2qdq3"]),
     ],
 )
 def test_search_terms_drop_common_words_and_align_forms(query: str, terms: list[str]) -> None:
