@@ -971,7 +971,8 @@ def _digest(rows: Mapping[str, list[list[object]]], only: Selection | None = Non
     if only is not None:
         chosen = {"claims": set(only.claims), "docs": set(only.docs)}
         rows = {kind: [row for row in rows[kind] if row[0] in chosen[kind]] for kind in rows}
-    return _sha256(json.dumps(rows, ensure_ascii=False, separators=(",", ":")))
+    # ASCII に逃がす。手で直した 1 行目に、文字として書けない符号（片割れのサロゲート）があっても落ちない
+    return _sha256(json.dumps(rows, separators=(",", ":")))
 
 
 def _content(docs: DocStore, number: int) -> list[object]:

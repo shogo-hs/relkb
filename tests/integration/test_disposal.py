@@ -1412,6 +1412,8 @@ def test_originals_used_after_a_sweep_was_proposed_are_kept_and_the_rest_is_dele
     [
         ("本文\n", "本分\n"),
         ('"title": "ページ"', '"title": "ページ 2"'),
+        # 文字として書けない符号（片割れのサロゲート）でも、落ちずに気づく
+        ('"title": "ページ"', '"title": "\\ud83d"'),
         ("https://example.com/a", "https://example.com/z"),
         ('"via": "direct"', '"via": "reader"'),
         ('"created_at": "2026-11-25', '"created_at": "2026-11-24'),
