@@ -5,7 +5,14 @@ from itertools import islice
 
 import pytest
 
-from relkb.application.use_cases.documents import AROUND, _fits, _found, _from, _widest
+from relkb.application.use_cases.documents import (
+    _CUT_ROOM,
+    AROUND,
+    _fits,
+    _found,
+    _from,
+    _widest,
+)
 from relkb.domain.services.documents import (
     MAX_BODY_BYTES,
     body_lines,
@@ -136,6 +143,9 @@ def test_reply_helpers_at_their_boundaries() -> None:
     found, footer = _found(lines, "当たり", 100_000)
     assert "…" not in found
     assert (found[0].split("\t")[0], found[-1].split("\t")[0], footer) == ("1", "62", [])
+    # 間が 1 行でも空けば、… で分ける
+    lines = ["当たり" if n in (0, 42) else "x" for n in range(70)]
+    assert _found(lines, "当たり", 100_000)[0][20:23] == ["21\tx", "…", "23\tx"]
     # ちょうど 5 か所なら、ほかにもあるとは書かない
     five = ["当たり" if n % 50 == 0 else "x" for n in range(250)]
     assert _found(five, "当たり", 100_000)[1] == []
@@ -164,6 +174,14 @@ def test_a_long_line_is_cut_only_when_the_rest_does_not_fit(start: int) -> None:
             assert len(rows) == 1
             assert footer[0].startswith("続きは from_line=1, from_char=")
     assert 0 < whole < 300
+
+
+def test_a_long_line_fills_the_room_left_by_the_lines_before_it() -> None:
+    rows, footer = _from([*["x"] * 100, "y" * 20_000], (0, 0), 9_500)
+
+    assert len(rows) == 101
+    assert 9_500 - _CUT_ROOM < sum(len(row) + 1 for row in rows) <= 9_500
+    assert footer[0].startswith("続きは from_line=101, from_char=")
 
 
 def test_no_continuation_when_not_one_line_fits() -> None:
@@ -273,6 +291,7 @@ def test_locate_treats_only_look_alike_characters_as_the_same(
         ("  a  a", " a", [(0, 3), (3, 6)]),
         (f"{ZWSP}ab{ZWSP}ab", f"{ZWSP}ab", [(0, 3), (3, 6)]),  # 写した端の見えない字も含む
         (f"{ZWSP}a{ZWSP}a{ZWSP}", f"{ZWSP}a{ZWSP}", [(0, 3), (3, 5)]),  # その字も 1 回だけ
+        ("ab c", f"ab{ZWSP}", [(0, 2)]),  # 本文に無ければ、範囲は広げない
         (f"a{ZWSP}b{ZWSP}", ZWSP, [(1, 2), (3, 4)]),
     ],
 )

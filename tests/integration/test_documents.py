@@ -362,6 +362,9 @@ def test_read_doc_starts_in_the_middle_of_a_line(kb: KnowledgeBase) -> None:
     ]
     # 頭からなら、空の行でも渡せる
     assert body_of(kb.read_doc(CALLER, "d1", from_line=2, from_char=1).text) == ["2\t", "3\txyz"]
+    refused = kb.read_doc(CALLER, "d1", from_line=2, from_char=2)
+    assert reason(refused) == "rejected: bad_value"
+    assert "from_char は 1〜1 にする（2 行目は全 0 字）" in refused.text
 
 
 def test_read_doc_reaches_every_character_of_long_lines_by_following_the_reply(
@@ -490,6 +493,17 @@ def test_read_doc_find_from_a_place_returns_only_what_follows_it(kb: KnowledgeBa
     rest = pieces(kb.read_doc(CALLER, "d1", find="当たり", from_line=4, from_char=start).text)
     assert [number for number, _ in rest] == [4, 5]
     assert rest[0][1] == lines[3][start - 1 :]
+
+
+def test_read_doc_find_from_the_middle_of_a_line_returns_the_next_line_whole(
+    kb: KnowledgeBase,
+) -> None:
+    line = "x" * 3_000 + "当たり"
+    written(kb, "長い行", f"{line}\n次の行")
+
+    rest = kb.read_doc(CALLER, "d1", find="当たり", from_char=2_001)
+
+    assert pieces(rest.text) == [(1, line[2_000:]), (2, "次の行")]
 
 
 def test_read_doc_find_goes_on_from_the_line_after_what_was_shown(kb: KnowledgeBase) -> None:
@@ -793,6 +807,8 @@ def test_a_docs_folder_that_cannot_be_opened_closes_the_stores(
 @pytest.mark.parametrize(
     ("line", "find", "expected"),
     [
+        # 上限ちょうどの長さの行は、終わりのほうで当たっても切らない
+        ("x" * 1998 + "目印", "目印", ["1\t" + "x" * 1998 + "目印"]),
         # 同じ言葉が離れて 2 回あれば、2 か所を別々に切り出す
         (
             "目印" + "a" * 3000 + "目印",
