@@ -1347,14 +1347,17 @@ def test_import_keeps_the_documents_at_hand_and_does_not_bring_back_purged_ones(
     assert (folder / "docs" / "d2.md").is_file()
     new = Home(tmp_path / "new")
     new.docs.mkdir(parents=True)
-    (new.docs / "d1.md").write_text("手元で直した d1", encoding="utf-8")
+    # 手元で直した d1。大きさも更新日時も書き出しと同じで、中身だけが違う
+    mine = (home.docs / "d1.md").read_text(encoding="utf-8").replace("100 円", "200 円")
+    (new.docs / "d1.md").write_text(mine, encoding="utf-8")
+    shutil.copystat(folder / "docs" / "d1.md", new.docs / "d1.md")
     monkeypatch.setenv("RELKB_HOME", str(new.root))
     capsys.readouterr()
 
     assert main(["import", str(folder)]) == 0
 
     assert {path.name: path.read_text(encoding="utf-8") for path in new.docs.iterdir()} == {
-        "d1.md": "手元で直した d1",
+        "d1.md": mine,
         "d3.md": (home.docs / "d3.md").read_text(encoding="utf-8"),
     }
     assert capsys.readouterr().err.splitlines()[1:] == [

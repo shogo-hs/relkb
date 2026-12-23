@@ -332,6 +332,17 @@ def test_steps_hides_a_draft_that_only_lags_behind_the_fixes(
     assert read(view="steps") == ["採否を決めていない手順は無い"]
 
 
+def test_steps_hides_a_draft_seventy_percent_like_a_replaced_one(
+    store: RelateOpsStore, read: Any
+) -> None:
+    first = adopt(store, named("abcdefghij"))
+    procedure(store, named("abcdefgxyz"))
+    adopt(store, named("klmnopqrst"), replaces=first)
+
+    # ちょうど 7 割は、今の採用済みと比べるときと同じく「ほぼ同じ」
+    assert drafts(read) == []
+
+
 def test_steps_still_marks_a_draft_that_differed_from_the_start(
     store: RelateOpsStore, read: Any
 ) -> None:
