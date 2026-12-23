@@ -207,6 +207,11 @@ NBSP, ZWSP = "\u00a0", "\u200b"
         (f"bɔ{ZWSP}\u0303 と", "bɔ", (0, 4)),
         ("字\u20dd", "字", (0, 2)),  # 並べ替えの順が 0 の印
         ("ｶﾞス", "ｶ", (0, 2)),
+        ("👍🏽です", "👍", (0, 2)),
+        ("\u0e17\u0e33\u0e07", "\u0e17", (0, 2)),  # タイ文字の「ทำ」
+        ("النسبة ٪\u061c12", "٪12", (7, 11)),
+        ("記号\u00a0\u3099の例", "記号 ", (0, 4)),
+        ("記号 \u2066ABC\u2069", "記号 ", (0, 3)),  # 空白の後ろの、向きの指定は含まない
         ("❤\ufe0f", "❤", (0, 1)),  # 見た目を選ぶだけの字は、字の一部と数えない
         ("a\u0315\u0301", "\u0315", (0, 3)),
         ("\u1100\u1161\u11a8", "각", (0, 3)),
@@ -521,11 +526,12 @@ def test_every_letter_that_unicode_joins_keeps_the_place_after_it() -> None:
     ] == []
 
 
-def test_a_long_run_of_blanks_is_not_kept_in_memory() -> None:
+def test_long_texts_are_not_kept_in_memory() -> None:
     tracemalloc.start()
     try:
         for n in range(5):
             assert locate(" " * (1_000_000 + n) + "x", "x") is not None
+            assert locate("x", "é" * (1_000_000 + n)) is None
         assert tracemalloc.get_traced_memory()[0] < 1_000_000
     finally:
         tracemalloc.stop()
@@ -544,8 +550,8 @@ def test_many_quotes_from_one_long_line_are_quick_to_check() -> None:
     line = "a" * 800_000
     started = time.process_time()
 
-    assert all(quote_in(line, "a" * n) for n in range(10, 110))
-    assert time.process_time() - started < 1
+    assert all(quote_in(line, "a" * n) for n in range(10, 1_010))
+    assert time.process_time() - started < 0.2
 
 
 @pytest.mark.parametrize(

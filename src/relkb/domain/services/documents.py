@@ -34,11 +34,14 @@ MAX_BODY_BYTES = 1024 * 1024
 # 本文と照合する引用の下限の字数（ADR 0025）。短い引用は、どの文書のどこにでも当たる。仮の値で、使って決める
 MIN_QUOTE = 10
 # 本文と比べるときに見分けない字（ADR 0025）。空白の仲間のうち改行でないもの（U+00A0・U+2009・U+3000 など）と、
-# 幅の無い書式文字（U+00AD・U+200B〜U+200F・向きの指定・U+2060〜U+2064・U+FEFF）
+# 幅の無い書式文字（U+00AD・U+061C・U+200B〜U+200F・向きの指定・U+2060〜U+2064・U+FEFF）
 _BLANK = r"[^\S\n]"
-_HIDDEN = "[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]"
-# 前の字とまとまって 1 字になる字のうち、分類が印（M）でないもの。ハングルの字母・キラト・ライ文字の母音・半角の濁点
-_JOINING = re.compile(r"[\u1161-\u1175\u11a8-\u11c2\U00016d67\U00016d68\uff9e\uff9f]")
+_HIDDEN = "[\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]"
+# 前の字とまとまって 1 字になる字のうち、分類が印（M）でないもの。ハングルの字母、タイ・ラオ・キラト・ライの各文字の
+# 母音、半角の濁点、絵文字の肌の色
+_JOINING = re.compile(
+    r"[\u0e33\u0eb3\u1161-\u1175\u11a8-\u11c2\U00016d67\U00016d68\uff9e\uff9f\U0001f3fb-\U0001f3ff]"
+)
 # 絵文字や漢字の見た目を選ぶだけの、見えない字（異体字セレクタ）。分類は印だが、字の一部とは数えない
 _SELECTOR = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef]")
 # 合字（PDF から取り出した本文に多い）をばらの字に、向きや長さだけが違う引用符とダッシュを ' と " と - に直す表。英語の
@@ -259,13 +262,13 @@ def _joins(char: str) -> bool:
 def _letters() -> re.Pattern[str]:
     """本文を字のまとまりに分ける形を作る。
 
-    1 つ目の組は、そろえても 1 字のままの字の続き（まとめて数えるため）、2 つ目の組は空白の仲間の続き。ほかは、幅の無い
-    書式文字の続きか、1 字とそれに付く印。まとまりごとにそろえてつなぐと、全体をそろえたものと同じになる。
+    組に入るのは、そろえても 1 字のままの字の続き（まとめて数えるため）。ほかは、幅の無い書式文字の続きか、空白の仲間の
+    続きか 1 字と、それに付く印。まとまりごとにそろえてつなぐと、全体をそろえたものと同じになる。
     """
     joining = "".join(filter(_joins, map(chr, range(0x300, 0x10000))))
     # U+10000 以上の字を 1 つの表に混ぜると、re は表を引かずに順に比べるので、分けて置く（1 字あたり 10 倍遅くなる）
     far = "\U00010000-\U0010ffff"
-    far_joining = "".join(filter(_joins, map(chr, range(0x10000, 0x1F000))))
+    far_joining = "".join(filter(_joins, map(chr, range(0x10000, 0x20000))))
     mark = f"(?:[{joining}]|(?=[{far}])[{far_joining}])"
     longer = "".join(
         char
@@ -274,7 +277,7 @@ def _letters() -> re.Pattern[str]:
     )
     return re.compile(
         rf"([^\s{_HIDDEN[1:-1]}{joining}{longer}{far}]+)(?!{_HIDDEN}|{mark})"
-        rf"|({_BLANK}(?:{_BLANK}|{_HIDDEN})*+)|{_HIDDEN}++|.(?:{_HIDDEN}*+{mark})*+",
+        rf"|{_HIDDEN}++|(?:{_BLANK}(?:{_HIDDEN}*+{_BLANK})*+|.)(?:{_HIDDEN}*+{mark})*+",
         re.DOTALL,
     )
 
@@ -288,7 +291,7 @@ def _fold(text: str) -> str:
     return re.sub(rf"[^\S\n ]{_BLANK}*| {_BLANK}+", " ", text)
 
 
-# 探す文字列は、同じものを 1 行ずつに当てることがあるので、直前の 1 つだけ覚えておく
+# 引用は、同じものを 1 行ずつに当てることがあるので、直前の 1 つだけ覚えておく
 _key = functools.lru_cache(maxsize=1)(_fold)
 
 
@@ -314,7 +317,7 @@ def locate(text: str, needle: str) -> tuple[int, int] | None:
         終わるときは、その字を丸ごと含む（範囲が needle と同じかは alike で確かめる）。needle が幅の無い書式文字だけ
         なら、そのままの一致で探す（飛ばすと空になり、どこにでも当たるため）。
     """
-    key = _key(needle)
+    key = _fold(needle)
     if not key:
         found = text.find(needle)
         return None if found < 0 else (found, found + len(needle))
@@ -325,7 +328,7 @@ def locate(text: str, needle: str) -> tuple[int, int] | None:
     first = end = seen = 0
     for letter in _letters().finditer(text):
         start, end = letter.span()
-        width = end - start if letter[1] else 1 if letter[2] else len(_fold(letter[0]))
+        width = end - start if letter[1] else 1 if letter[0] in " \n" else len(_fold(letter[0]))
         if seen <= found:
             first = start + found - seen if letter[1] else start
         seen += width
@@ -336,7 +339,7 @@ def locate(text: str, needle: str) -> tuple[int, int] | None:
 
 def is_repeated(text: str, needle: str) -> bool:
     """探す文字列が本文の 2 か所以上にあるかを返す（比べ方は locate）。重なる所も、合字の途中に当たる所も数える。"""
-    key = _key(needle)
+    key = _fold(needle)
     text, key = (_fold(text), key) if key else (text, needle)
     found = text.find(key)
     return found >= 0 and text.find(key, found + 1) >= 0
@@ -362,7 +365,8 @@ def quote_in(body: str, quote: str, *, new: bool = False) -> bool:
         return quote in body
     # そのままで当たり、両端が字の切れ目なら、本文をそろえずに済む（本文の全体をそろえるのは遅い）
     at = body.find(quote)
-    edges = quote[0] + body[at + len(quote) :][:1]
+    end = at + len(quote)
+    edges = quote[0] + body[end : end + 1]
     whole = at >= 0 and not any(_joins(char) or re.match(_HIDDEN, char) for char in edges)
     found = (
         whole

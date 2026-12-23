@@ -29,8 +29,10 @@ def _marks() -> frozenset[str]:
 @functools.cache
 def _long_marks() -> re.Pattern[str]:
     """重ねる印が _MAX_MARKS 個を超えて続くところに当たる形を作る。"""
-    marks = f"[{''.join(sorted(_marks()))}]"
-    return re.compile(f"{marks}{{{_MAX_MARKS}}}(?={marks})")
+    marks = "".join(sorted(_marks()))
+    near = "".join(char for char in marks if char <= "\uffff")
+    # U+10000 以上の字が混ざった表では、re は表を引かずに順に比べる。ふつうの字（ほとんどの字）は、先に小さい表で外す
+    return re.compile(f"(?=[{near}\U00010000-\U0010ffff])[{marks}]{{{_MAX_MARKS}}}(?=[{marks}])")
 
 
 def _spaced(text: str) -> str:
