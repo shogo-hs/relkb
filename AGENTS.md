@@ -53,6 +53,7 @@ Codex と Claude Code が共通で読むエージェント向けの規約（Clau
 - `mutation` ジョブは、下書き（draft）の PR では走らない。作業中は下書きで push し、見てもらう段で下書きを外す。テストを足したら push し、次の CI のコメントで確かめる。fork からの PR では `mutation` ジョブが走らないので、変異テストの結果は出ない。
 - `mutation` ジョブを self-hosted runner で回すリポジトリ（GitHub のリポジトリの変数 `USE_HOME_RUNNER` が `true` か `mutation`）では、runner が止まっているあいだ `mutation` ジョブは待ち、PR のマージも待つ。待っているあいだも手元では流さない。`mutation` ジョブが待ったまま進まないときは、利用者に知らせて止まる。
 - CI は変異を流すのを上限（既定は GitHub の runner で 15 分、self-hosted runner で 60 分。GitHub のリポジトリの変数 `MUTATION_TIMEOUT_MINUTES` で変えられる）で打ち切る。打ち切った回も確かめた分を残し、次の回で戻せたら（テストのファイルだけを変えて push し直すか、ジョブを流し直したとき）残りから流す。コメントに「確かめていない変異」が出たときだけ、その名前を手元で `uv run mutmut run` に渡して流してよい（流す前に `mutants/` を消す。mutmut は呼び出し先の関数だけが変わったことに気づかず、前の結果を残す。生き残りは `uv run mutmut results`・`uv run mutmut show <名前>` で見る）。
+- リリースの前に、前の版からの変更分の変異を最後まで流す（ADR 0042）。`gh workflow run full-mutation.yml` で起動する（比べる元は最新の `v*` タグ。変えるときは `-f base=<タグかコミット>`）。結果は、その run の Summary と artifact の `mutation-report` で見る。流し切れなかったら run が失敗になるので、`gh run rerun <run の ID> --failed` で失敗した組を流し直す。生き残りの扱いは PR のコメントと同じ。
 
 ## 環境変数と秘密情報
 

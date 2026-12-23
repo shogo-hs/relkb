@@ -1,0 +1,145 @@
+name: Full mutation
+
+# リリースの前に手で起動し、前の版からの変更分の変異を、打ち切らずに最後まで流す（ADR 0042）。
+# PR ごとに上限の時間で打ち切って流すほうは、ci.yml の mutation ジョブ
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: 比べる元のタグかコミット。空なら最新の v* タグ / Tag or commit to compare with (empty = latest v* tag)
+
+permissions:
+  contents: read
+
+jobs:
+  # 流す変異を組に分け、1 組を 1 ジョブで流す
+  mutate:
+    runs-on: ubuntu-latest
+    strategy:
+      # 1 組が失敗しても、ほかの組は最後まで流す
+      fail-fast: false
+      matrix:
+        # 1 ジョブは 6 時間が上限なので、src/ 全体（約 2 万個）でも収まる数に分ける（見積もりは ADR 0042）。組の数を変えるときは、ここだけを直す
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # 比べる元のコミットとタグが要る
+          fetch-depth: 0
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.0
+
+      - name: Check out base
+        env:
+          BASE: ${{ inputs.base }}
+        run: |
+          if [ -z "$BASE" ]; then
+            BASE=$(git describe --tags --abbrev=0 --match 'v*') || { echo "::error::v* のタグが無い。比べる元を入力する"; exit 1; }
+          fi
+          sha=$(git rev-parse --verify --end-of-options "$BASE^{commit}") || { echo "::error::比べる元が見つからない: $BASE"; exit 1; }
+          git worktree add --detach "$RUNNER_TEMP/base" "$sha"
+          mkdir result
+          echo "$BASE（$sha）" > result/base.txt
+
+      - name: Prepare mutants
+        id: prepare
+        env:
+          PART: ${{ matrix.part }}
+          PARTS: ${{ strategy.job-total }}
+        run: |
+          uv sync --locked --dev
+          # どの変異にも合わない名前を渡し、変異の生成と、どのテストがどの関数を通るかの記録だけをさせる
+          uv run mutmut run __prepare_only__ > mutmut.log 2>&1 || true
+          grep -q "nothing matches" mutmut.log || { cat mutmut.log; exit 1; }
+          uv run python tools/changed_functions.py --base "$RUNNER_TEMP/base/src" --head src --mutants mutants > result/targets.txt
+          # 1 行ずつ順に配り、この組の分を取る（同じ関数の変異は時間が似るので、固まりで分けると組の時間が偏る）
+          split -n "r/$PART/$PARTS" result/targets.txt > mine.txt
+
+      # ジョブの上限（6 時間）で全部が消える前に止め、そこまでの結果を次の段で残す
+      - name: Run mutants
+        timeout-minutes: 330
+        run: |
+          mapfile -t mine < mine.txt
+          # mutmut は名前を渡さないと全部の変異を流すので、この組の分が無ければ呼ばない
+          if [ ${#mine[@]} -gt 0 ]; then
+            uv run mutmut run "${mine[@]}" > mutmut.log 2>&1 || { cat mutmut.log; exit 1; }
+          fi
+
+      - name: Collect results
+        if: always() && steps.prepare.outcome == 'success'
+        run: |
+          # mutmut results は全部の変異を「名前: 状態」で出すので、この組の分だけを「状態<TAB>名前」で取り出す
+          uv run mutmut results --all true > all.txt
+          awk -F': ' -v OFS='\t' 'NR == FNR { want[$0]; next } { gsub(/ /, "", $1) } $1 in want { print $2, $1 }' mine.txt all.txt > result/results.tsv
+          awk -F'\t' '$1 == "survived" { print $2 }' result/results.tsv | xargs -r -n 1 uv run mutmut show > result/survived.diff
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: part-${{ matrix.part }}
+          path: result/
+          # 失敗した組だけを流し直したとき、前の回の結果と置き換える
+          overwrite: true
+
+  # 全部の組の結果を 1 つにまとめる。流し切れなかった変異があれば失敗にする（生き残りがあるだけでは失敗にしない）
+  report:
+    needs: mutate
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download results
+        uses: actions/download-artifact@v8
+        with:
+          pattern: part-*
+          path: parts
+
+      - name: Report
+        run: |
+          mkdir -p parts
+          collect() { find parts -name "$1" -exec cat {} +; }
+          collect targets.txt | sort -u > targets.txt
+          collect results.tsv | sort > results.tsv
+          collect survived.diff > survived.diff
+          # 流す変異のうち、最後まで流した結果の無いもの（途中で止まった組と、結果を残せなかった組の分）
+          awk -F'\t' '$1 != "not checked" && $1 != "check was interrupted by user" { print $2 }' results.tsv | sort | comm -13 - targets.txt > unfinished.txt
+          awk -F'\t' '$1 !~ /^(killed|survived|not checked)$/' results.tsv > others.txt
+          total=$(wc -l < targets.txt)
+          unfinished=$(wc -l < unfinished.txt)
+          if [ "$total" -eq 0 ]; then
+            verdict="❌ 流す変異が無い（比べる元が違うか、準備で失敗した。mutate ジョブのログを見る）"
+          elif [ "$unfinished" -gt 0 ]; then
+            verdict="❌ 流し切れなかった（${total} 個のうち ${unfinished} 個が残った）"
+          else
+            verdict="✅ 流し切れた（${total} 個）"
+          fi
+          section() {
+            if [ -s "$3" ]; then printf '\n### %s\n\n~~~~~~%s\n' "$1" "$2"; cat "$3"; echo '~~~~~~'; fi
+          }
+          {
+            echo "## $verdict"
+            echo
+            echo "比べた元: $(collect base.txt | sort -u | grep . || echo 不明)。流したコミット: ${GITHUB_SHA}"
+            echo
+            echo "| 状態 | 変異の数 |"
+            echo "| --- | --- |"
+            cut -f1 results.tsv | sort | uniq -c | awk '{ n = $1; $1 = ""; print "|" $0 " | " n " |" }'
+            section "流し切れなかった変異" "" unfinished.txt
+            section "呼ぶテストが無い・時間切れ・異常終了の変異" "" others.txt
+            section "生き残り（テストが落とせなかった変異）" diff survived.diff
+          } > report.md
+          # Summary の上限は 1 MiB。超える分は行の切れ目で落とす（全部は artifact の report.md にある）
+          LC_ALL=C awk '{ n += length($0) + 1 } n > 1000000 { exit } { print }' report.md >> "$GITHUB_STEP_SUMMARY"
+          [ "$total" -gt 0 ] && [ "$unfinished" -eq 0 ]
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mutation-report
+          path: |
+            report.md
+            results.tsv
+          overwrite: true
