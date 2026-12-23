@@ -390,6 +390,11 @@ def test_an_url_whose_originals_were_all_given_is_marked(kb: KnowledgeBase) -> N
 
     assert marks(kb, "佐藤") == []
 
+    # その上に、渡された本文が重なっても付かない
+    original(kb, f"{LINE}\n", checked="2026-11-25T02:00:00Z", via="given")
+
+    assert marks(kb, "佐藤") == []
+
 
 def test_reading_shows_the_document_marks_beside_the_running_server(
     kb: KnowledgeBase, home: Home, capsys: pytest.CaptureFixture[str]
@@ -896,6 +901,22 @@ def test_read_doc_with_a_claim_looks_past_newer_originals_and_missing_bodies(
         f"{locator} の引用「{OTHER}」: {locator} の今の本文に無い"
         "（書き換わったか、ページが変わったか、本文が無い）",
     ]
+
+
+@pytest.mark.parametrize(("newer", "found"), [(4, True), (5, False)])
+def test_read_doc_with_a_claim_looks_at_five_originals_at_most(
+    kb: KnowledgeBase, newer: int, found: bool
+) -> None:
+    oldest = original(kb, f"{LINE}\n", checked="2026-11-25T00:00:00Z")
+    assert kb.remember(CALLER, fact("担当の主張", sources=[cite(URL, LINE)])).ok
+    for n in range(newer):
+        original(kb, f"{OTHER}{n}\n", checked=f"2026-11-25T0{n + 1}:00:00Z")
+
+    lines = content(kb.read_doc(CALLER, claim="c1").text)
+
+    (line,) = [line for line in lines if "の引用「" in line]
+    assert (f"→ {oldest} " in line) is found
+    assert ("の今の本文に無い" in line) is not found
 
 
 @pytest.mark.parametrize(("count", "footer"), [(5, False), (6, True)])
