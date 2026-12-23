@@ -295,6 +295,11 @@ def _fold(text: str) -> str:
 _key = functools.lru_cache(maxsize=1)(_fold)
 
 
+def _hidden_head(text: str) -> int:
+    """頭に続く、幅の無い書式文字の数を返す。"""
+    return len(text) - len(re.sub(rf"\A{_HIDDEN}+", "", text))
+
+
 def alike(text: str, other: str) -> bool:
     """2 つの文字列が、見分けのつかない字の違いを除いて同じかを返す（比べ方は locate）。"""
     return _fold(text) == _fold(other)
@@ -333,7 +338,14 @@ def locate(text: str, needle: str) -> tuple[int, int] | None:
             first = start + found - seen if letter[1] else start
         seen += width
         if seen >= found + len(key):
-            return first, end - (seen - found - len(key)) if letter[1] else end
+            end -= seen - found - len(key) if letter[1] else 0
+            break
+    # needle の端にある幅の無い字が、本文にもそのままあれば範囲に入れる（本文から写した old の一部だけを替えないように）
+    head, tail = needle[: _hidden_head(needle)], needle[len(needle) - _hidden_head(needle[::-1]) :]
+    if text.endswith(head, 0, first):
+        first -= len(head)
+    if text.startswith(tail, end):
+        end += len(tail)
     return first, end
 
 
