@@ -1031,16 +1031,33 @@ def _doc_tools(kb: KnowledgeBase, fetches: Fetches) -> list[tuple[_Tool, dict[st
         ] = None,
         find: Annotated[
             str | None,
-            Field(description="探す文字列。含む行の前後 20 行までを 5 か所まで返す"),
+            Field(
+                description="探す文字列。含む行の前後 20 行までを 5 か所まで返す。"
+                "from_line も渡すと、そこから先を探す"
+            ),
         ] = None,
         from_line: Annotated[
             int | None,
             Field(description="読み始める行（整数。1 から）。省くと 1。200 行ずつ返す"),
         ] = None,
+        from_char: Annotated[
+            int | None,
+            Field(
+                description="from_line の行の何字目から読むか（整数。1 から）。省くと 1。"
+                "長い行の続きを読むときに渡す"
+            ),
+        ] = None,
     ) -> ToolResult:
-        """文書の一部を行番号つきで読む。主張の詳細は claim に主張の番号を渡すと、引用の前後が読める。返事は 10,000 字まで。続きがあれば次の from_line を書く。"""
+        """文書の一部を行番号つきで読む。主張の詳細は claim に主張の番号を渡すと、引用の前後が読める。返事は 10,000 字まで。続きがあれば、次に渡す from_line と from_char を書く。"""
         return _result(
-            kb.read_doc(Caller(client_name(ctx)), doc, find=find, from_line=from_line, claim=claim)
+            kb.read_doc(
+                Caller(client_name(ctx)),
+                doc,
+                find=find,
+                from_line=from_line,
+                claim=claim,
+                from_char=from_char,
+            )
         )
 
     def edit_doc(

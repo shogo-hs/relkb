@@ -160,7 +160,7 @@ def test_read_doc_stays_within_the_limit_with_every_note_in_english(
 
     lengths = [len(reply) for reply in replies]
     assert 9_800 < max(lengths) <= 10_000
-    assert all("at most the first 5 were returned" in reply for reply in replies)
+    assert all("some matches are not shown yet" in reply for reply in replies)
     assert all("lines are shown before and after each match" in reply for reply in replies)
 
 

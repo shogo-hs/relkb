@@ -3,7 +3,7 @@
 import functools
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from decimal import Decimal
 
 from relkb.domain.services.rules import MAX_LOCATOR, MAX_NAME, Problem, shown
@@ -322,31 +322,49 @@ def locate(text: str, needle: str) -> tuple[int, int] | None:
         終わるときは、その字を丸ごと含む（範囲が needle と同じかは alike で確かめる）。needle が幅の無い書式文字だけ
         なら、そのままの一致で探す（飛ばすと空になり、どこにでも当たるため）。
     """
+    return next(locate_all(text, needle), None)
+
+
+def locate_all(text: str, needle: str) -> Iterator[tuple[int, int]]:
+    """探す文字列が本文の中にある範囲を、頭から順に、重ならないように全部返す（比べ方と範囲の端は locate）。
+
+    本文の走査は 1 回で済ませる。当たりごとに残りへ当て直すと、本文の長さ×当たりの数の時間がかかる。
+
+    Args:
+        text: 探す先（本文か、本文の 1 行）。
+        needle: 探す文字列。
+
+    Yields:
+        当たった範囲の始まりと終わり。
+    """
     key = _fold(needle)
     if not key:
-        found = text.find(needle)
-        return None if found < 0 else (found, found + len(needle))
-    found = _fold(text).find(key)
-    if found < 0:
-        return None
+        yield from (hit.span() for hit in re.finditer(re.escape(needle), text))
+        return
+    folded = _fold(text)
+    found = folded.find(key)
+    # needle の端にある幅の無い字が、本文にもそのままあれば範囲に入れる（本文から写した old の一部だけを替えないように）
+    head, tail = needle[: _hidden_head(needle)], needle[len(needle) - _hidden_head(needle[::-1]) :]
     # そろえた字数を頭から足していき、当たった所を元の位置に戻す
-    first = end = seen = 0
+    first = last = seen = 0
     for letter in _letters().finditer(text):
         start, end = letter.span()
         width = end - start if letter[1] else 1 if letter[0] in " \n" else len(_fold(letter[0]))
-        if seen <= found:
-            first = start + found - seen if letter[1] else start
+        while found >= 0:
+            if seen <= found:
+                first = start + found - seen if letter[1] else start
+            beyond = seen + width - found - len(key)
+            if beyond < 0:
+                break
+            # 前の当たりに入れた字までは広げない
+            begin = first - len(head) if text.endswith(head, last, first) else first
+            last = end - beyond if letter[1] else end
+            last += len(tail) if text.startswith(tail, last) else 0
+            yield begin, last
+            found = folded.find(key, found + len(key) if letter[1] else seen + width)
+        if found < 0:
+            return
         seen += width
-        if seen >= found + len(key):
-            end -= seen - found - len(key) if letter[1] else 0
-            break
-    # needle の端にある幅の無い字が、本文にもそのままあれば範囲に入れる（本文から写した old の一部だけを替えないように）
-    head, tail = needle[: _hidden_head(needle)], needle[len(needle) - _hidden_head(needle[::-1]) :]
-    if text.endswith(head, 0, first):
-        first -= len(head)
-    if text.startswith(tail, end):
-        end += len(tail)
-    return first, end
 
 
 def is_repeated(text: str, needle: str) -> bool:
