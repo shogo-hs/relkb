@@ -10,7 +10,7 @@ from relkb.domain.entities.records import Entity, NewEntity
 from relkb.domain.value_objects.names import normalize_name, unify
 
 # 英数字をつなぐ記号は、決まった英数字の並びに置き換えて 1 語にする（`1.2.0` で `1.0.1` に当たらないように）
-_JOINERS = {".": "qdq", "-": "qhq", "_": "quq", "+": "qpq", "#": "qsq", "/": "qlq"}
+_JOINERS = {".": "qdq", "-": "qhq", "_": "quq", "+": "qpq", "#": "qsq", "/": "qlq", ":": "qcq"}
 # 空白で語を分ける文字（英数字と、ラテン・ギリシャ・キリル・ヘブライ・アラビアなどの字）の 1 字。
 # 1 字ごとに先読みで記号を外すと 2 倍以上遅いので、記号を除いた字を並べておく
 _LETTER = f"[0-9a-z{''.join(char for char in map(chr, range(0xDF, 0x800)) if char.isalnum())}]"
@@ -21,9 +21,8 @@ _SEGMENT = re.compile(
     rf"(?P<word>{_LETTER}+(?:[.\-_+#/]+{_LETTER}+)*[+#]*)|(?P<run>[^\W_0-9a-z\u00df-\u07ff]+)"
 )
 _PART = re.compile(rf"{_LETTER}+")
-# 探すときの区切り。URL の頭（`https://`）と文書の番号の頭（`doc:d12` の `doc:`）は、どの URL・どの番号にもあり、
-# 数えるとそれだけで半分に届くので、語にしない（後ろに字が続かなければ、ふつうの語として扱う）
-_ASKED = re.compile(r"(?P<head>https?://|doc:(?=d\d))?" + _SEGMENT.pattern)
+# head: URL の頭（`https://`）と、文書の番号の頭（`doc:d12` の `doc:`）。後ろに字が続かなければ、ふつうの語として扱う
+_HEADED = re.compile(r"(?P<head>https?://|doc:(?=d\d))?" + _SEGMENT.pattern)
 # 索引でも問いでも落とす、版の頭の v。数が 2 つだけの版（v0.5）は、小数（0.5 秒）と見分けがつかないので落とさない
 _LONG_VERSION = re.compile(rf"(?<!{_LETTER})v(?=\d+\.\d+\.\d)")
 # 索引に足す、語の中の版（`tool-1.2.3` の `1.2.3`・`v0.5` の `0.5`）。数が 2 つだけなら、v の付いたものだけを版とみなす
@@ -136,10 +135,13 @@ def index_tokens(text: str) -> list[str]:
     Returns:
         日本語などは 1 文字ずつと 2 文字ずつ、英数字の語はそのまま、
         記号でつながった英数字は部品と、つないだ 1 語（中の名前と版も 1 語ずつ）。
+        URL と文書の番号は、頭（`https`・`doc`）と、頭から続けた 1 語も。
     """
     tokens: list[str] = []
-    for match in _SEGMENT.finditer(_folded(text)):
-        run, word = match["run"], match["word"]
+    for match in _HEADED.finditer(_folded(text)):
+        run, word, head = match["run"], match["word"], match["head"]
+        if head:
+            tokens += [*_PART.findall(head), _joined(head + _LONG_VERSION.sub("", word))]
         if run:
             tokens += [*run, *_pairs(run)]
         elif _PART.fullmatch(word):
@@ -192,23 +194,20 @@ def search_terms(text: str, *, parts: bool = False) -> list[str]:
 
     Returns:
         語形をそろえた語。同じ語は 1 つにまとめる。よくある語しか無い問いでは、外さずに使う。
-        部品に分けないときの URL と文書の番号は、頭（`https://`・`doc:`）を落とす代わりに、2 回入れる。
     """
     tokens: list[str] = []
-    named: list[str] = []
-    for match in _ASKED.finditer(_folded(text)):
-        run, word = match["run"], match["word"]
+    for match in _HEADED.finditer(_folded(text)):
+        run, word, head = match["run"], match["word"], match["head"]
         if run:
             tokens += _pairs(run) or [run]
         elif parts:
-            tokens += _url_parts(word) if match["head"] else _PART.findall(word)
+            tokens += _url_parts(word) if head else _PART.findall(word)
         else:
-            tokens.append(_joined(_LONG_VERSION.sub("", word)))
-            if match["head"]:
-                named.append(tokens[-1])
+            word = _LONG_VERSION.sub("", word)
+            # 頭だけの語（`https`）は、どの URL にもあり、それだけで半分に届くので、頭から続けた 1 語にする
+            tokens += [_joined(head + word), _joined(word)] if head else [_joined(word)]
     kept = [token for token in tokens if token not in _STOP] or tokens
-    # 落とした頭の分も数えないと、言葉を添えた問い（`https://… の料金`）で、その URL を書いた主張が半分に届かない
-    return [*dict.fromkeys(map(stem, kept)), *dict.fromkeys(map(stem, named))]
+    return list(dict.fromkeys(map(stem, kept)))
 
 
 def stem(word: str) -> str:

@@ -1,8 +1,16 @@
+import re
+
 import pytest
 
 from relkb.adapters.home import KnowledgeBase
 
 from .conftest import CALLER, content, fact, ids, original, reason
+
+
+def hits(text: str) -> list[str]:
+    """返事のうち、当たり（一致 50% 以上）の主張の番号を返す。"""
+    rates = re.findall(r"^   一致 (\d+)%", text, re.MULTILINE)
+    return [claim for claim, rate in zip(ids(text), rates, strict=True) if int(rate) >= 50]
 
 
 def test_search_returns_claim_with_dates_entity_and_source_but_no_quote(kb: KnowledgeBase) -> None:
@@ -399,14 +407,17 @@ def test_words_added_to_a_url_or_a_document_number_keep_its_claim_a_hit(kb: Know
     kb.remember(CALLER, fact("経緯は doc:d12 に書いた"))
     kb.remember(CALLER, fact("料金は月 100 円"))
 
-    for query, claim in (
-        ("https://example.com/faq の料金", "c1"),
-        ("https://example.com/faq?hl=ja", "c1"),
-        ("doc:d12 の続き", "c2"),
+    for query, found in (
+        ("https://example.com/faq の料金", ["c1"]),
+        ("https://example.com/faq?hl=ja", ["c1"]),
+        ("doc:d12 の続き", ["c2"]),
+        # 同じサイトの別のページを書いただけの主張は、当たりにしない
+        ("https://example.com の料金", []),
+        ("https://example.com:8443/pricing", []),
+        ("https://example.com/@alice/pricing", []),
+        ("https://example.com/?p=123", []),
     ):
-        text = kb.search(CALLER, query).text
-        assert ids(text)[0] == claim, query
-        assert not text.startswith("当たり（"), query
+        assert hits(kb.search(CALLER, query).text) == found, query
 
 
 def test_a_name_or_a_version_finds_every_claim_that_writes_it(kb: KnowledgeBase) -> None:
