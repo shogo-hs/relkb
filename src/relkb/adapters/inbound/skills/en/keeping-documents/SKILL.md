@@ -16,7 +16,7 @@ This skill only covers judgments the server cannot enforce. For argument formats
 ## The research workflow
 
 1. `search` for claims first. If you find a match, go to "Reading from a claim" below.
-2. For a web page, have the server fetch it with `fetch_doc`, then pass the number it returns to `read_doc` and read only the part you need (`find` or `from_line`). If the beginning of the contents shown in the reply is a consent screen or a bot check, the server did not get the body.
+2. For a web page, have the server fetch it with `fetch_doc`, then pass the number it returns to `read_doc` and read only the part you need (`find` or `from_line`). If the beginning of the contents shown in the reply is a consent screen, a login screen, a "not found" page, or a bot check, the server did not get the body and could not tell. `given` is not accepted for that URL either, so fetch an archived copy of the page (a web archive) with `fetch_doc` and cite the archive URL.
 3. Store how you did the research and what you concluded as a note with `write_doc`.
 4. `remember` the conclusions, one paragraph each. Give each claim two sources. One is the page's URL (the "URL to cite" in the `fetch_doc` reply), with a quote from its original. A URL with no original on the server cannot be a source, and the original's number is for reading and cannot be written as a source. The other is the note's `doc:d<number>`, with a quote of one line from the note. The URL is the evidence, and the note is the way into the background. If the note itself is the primary record (measurements, design background), it can be the only source.
 
