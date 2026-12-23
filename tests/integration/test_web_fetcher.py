@@ -1248,9 +1248,12 @@ def test_keeps_a_reader_answer_with_few_replacement_characters(site: Site) -> No
 
 
 def answer(content: str, *warnings: str) -> Route:
-    """変換サービスの返り。相手がエラーを返しても、変換サービスは 200 で返し、頭の欄に警告を書く。"""
+    """変換サービスの返り。相手がエラーを返しても自分は 200 で返し、頭の欄に警告を書く。
+
+    頭の欄だけで 200 字を超える（中身が空でも、全体の長さでは断れない）。
+    """
     lines = "".join(f"Warning: {warning}\n" for warning in warnings)
-    head = f"Title: 題\n\nURL Source: http://example.org/page\n\n{lines}"
+    head = f"Title: 題\n\nURL Source: http://example.org/page?{'a' * 200}\n\n{lines}"
     return reply(f"{head}\nMarkdown Content:\n{content}")
 
 
@@ -1301,7 +1304,7 @@ def test_a_page_the_reader_read_as_empty_keeps_the_usual_limit(site: Site) -> No
 
 @pytest.mark.parametrize(
     "content",
-    ["あ" * 2000, '{"status": "ok", "note": "' + "a" * 150 + '"}'],
+    ["あ" * 2000, '{"status": "ok"}'],
     ids=["long-enough", "short-json"],
 )
 def test_keeps_a_reader_answer_that_has_the_body(site: Site, content: str) -> None:
