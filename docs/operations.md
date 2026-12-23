@@ -156,7 +156,7 @@ cp -a "$backup" ops
 systemctl --user start relkb
 ```
 
-Rebuilding loses the call log, pending deletion proposals, and operation records made since the update. When everything works, delete `store.new` and `ops.new`.
+Rebuilding loses the call log, deletion proposals, and operation records made since the update. Pages that you kept on the approval page also start as selected for deletion again in the next cleanup. When everything works, delete `store.new` and `ops.new`.
 
 `uv tool upgrade` keeps a version that you installed with `@`. To follow new versions again, run `uv tool install git+https://github.com/shogo-hs/relkb`.
 
@@ -390,7 +390,7 @@ What happens next:
 **Propose a cleanup of uncited originals** on the front page creates a proposal with every fetched web page that no claim or note cites and that has not been used for 7 days. Review and approve it like any other. If there is nothing to clean up, or a cleanup is already pending, relkb does not create a new one.
 
 - If a page is read, fetched again, or cited while the cleanup is pending, relkb keeps it. The proposal lists these pages, and you can approve the rest.
-- Pages that you kept in an earlier proposal start as kept in every new cleanup, even if you rejected that proposal or it expired. The proposal lists these too. To delete one, select it again, which needs a signature.
+- Pages that you kept in an earlier proposal start as kept in every new cleanup, even if you rejected that proposal or it expired. The proposal lists these too. To delete one, select it again, which needs a signature. If the contents of a page you kept change later, the new copy starts as selected for deletion.
 
 ### If something goes wrong
 
@@ -398,7 +398,7 @@ What happens next:
 |---|---|
 | "The contents have changed", and there is no approve button | Something changed after the proposal was made. Reject it and ask the agent for a new one, or create a new cleanup yourself |
 | "Not executed because the contents changed … or what would be deleted changed" | Reload the page, check the selection, and approve again |
-| "This proposal expired" | Ask the agent for a new one |
+| "This proposal expired" | Ask the agent for a new one, or create a new cleanup yourself |
 | "Nothing is selected for deletion" | Select at least one item, or reject the proposal |
 | "There is nothing to delete (every original was either marked Keep or used …)" | Reject the proposal. If you still want a cleanup, create a new one |
 | "Invalid signature" | A signature request works once, for 2 minutes, and only until the server restarts. Reload the page and try again |
@@ -580,7 +580,7 @@ Do not let the agent save its findings somewhere else in the meantime. They woul
 | Approve, reject, select a kept item for deletion again, add or remove a passkey | Required |
 | Read proposals and the list of passkeys, keep an item, create a cleanup proposal | Not required |
 
-Anyone who can reach the page, including an agent on the same machine, can therefore read the text of proposed claims and reduce what a proposal deletes. What they keep in a cleanup also stays kept in later ones, until you sign to select it again. They cannot delete anything or make a proposal delete more. A signature is tied to one proposal, one action, and the contents you saw. The page refuses other host names (421), requests from other sites (403), and bodies over 64 KB (413), and logs them. It ignores both tokens, loads no scripts from elsewhere, cannot be embedded in another page, and is not cached.
+Anyone who can reach the page, including an agent on the same machine, can therefore read the text of proposed claims and reduce what a proposal deletes. Fetched pages that they keep also stay kept in later cleanups, until you sign to select them again. They cannot delete anything or make a proposal delete more. A signature is tied to one proposal, one action, and the contents you saw. The page refuses other host names (421), requests from other sites (403), and bodies over 64 KB (413), and logs them. It ignores both tokens, loads no scripts from elsewhere, cannot be embedded in another page, and is not cached.
 
 **Not protected.** Another process that runs as the same OS user, including your agent, can read or change the files directly, edit `passkeys.json`, or restart the service to open the 10-minute registration window again. If you need protection from that, run relkb as a different OS user. A hook can stop an agent from [reading the folder by accident](cli.md#keep-agents-out-of-the-data-folder).
 
