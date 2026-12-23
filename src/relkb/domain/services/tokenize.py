@@ -4,6 +4,7 @@ import functools
 import re
 import unicodedata
 from collections.abc import Iterable
+from itertools import pairwise
 
 from relkb.domain.entities.records import Entity, NewEntity
 from relkb.domain.value_objects.names import normalize_name, unify
@@ -20,6 +21,15 @@ _SEGMENT = re.compile(
     rf"(?P<word>{_LETTER}+(?:[.\-_+#/]+{_LETTER}+)*[+#]*)|(?P<run>[^\W_0-9a-z\u00df-\u07ff]+)"
 )
 _PART = re.compile(rf"{_LETTER}+")
+# head: URL の頭（`https://`）と、文書の番号の頭（`doc:d12` の `doc:`）。後ろに字が続かなければ、ふつうの語として扱う
+_HEADED = re.compile(r"(?P<head>(?:git\+)?https?://|doc:(?=d\d))?" + _SEGMENT.pattern)
+# 索引でも問いでも落とす、版の頭の v。数が 2 つだけの版（v0.5）は、小数（0.5 秒）と見分けがつかないので落とさない
+_LONG_VERSION = re.compile(rf"(?<!{_LETTER})v(?=\d+\.\d+\.\d)")
+# 索引に足す、語の中の版（`tool-1.2.3` の `1.2.3`・`v0.5` の `0.5`）。数が 2 つだけなら、v の付いたものだけを版とみなす。
+# 前か後ろに字が続くもの（`rev1.2.3.4`・`3.14.0rc2`）は、途中で切らずに外す
+_VERSIONS = re.compile(
+    rf"(?<!{_LETTER})(?<!\d\.)(?:v|(?=\d+\.\d+\.\d))(\d+(?:\.\d+)++)(?!{_LETTER})"
+)
 # 字に付くアクセント（é・ü・й の印）。日本語の濁点はこの範囲に無い
 _ACCENTS = re.compile(r"[\u0300-\u036f]")
 # 問いから外す、英語のよくある語（冠詞・前置詞・代名詞・助動詞・疑問詞）。どの主張にも出てくるので、当たりの割合を乱す
@@ -127,25 +137,83 @@ def index_tokens(text: str) -> list[str]:
 
     Returns:
         日本語などは 1 文字ずつと 2 文字ずつ、英数字の語はそのまま、
-        記号でつながった英数字は部品とつないだ 1 語。
+        記号でつながった英数字は部品と、つないだ 1 語（中の名前と版も 1 語ずつ）。
+        URL と文書の番号には、それを書いた印の 1 語も足す。
     """
     tokens: list[str] = []
-    for match in _SEGMENT.finditer(_folded(text)):
-        run, word = match["run"], match["word"]
+    for match in _HEADED.finditer(_folded(text)):
+        run, word, head = match["run"], match["word"], match["head"]
+        if head:
+            tokens += [*index_tokens(head), _cited(word)]
         if run:
             tokens += [*run, *_pairs(run)]
         elif _PART.fullmatch(word):
             tokens.append(word)
         else:
-            tokens += [*_PART.findall(word), _joined(word)]
+            tokens += [*_PART.findall(word), *_names(word)]
     return tokens
 
 
-def query_tokens(text: str) -> list[str]:
-    """問いに使う語を返す。粗い語だけを使う。
+def _plain(word: str) -> str:
+    """書く人によって付いたり付かなかったりするもの（版の頭の v と、末尾の `.git`）を落とす。
 
     Args:
-        text: 探す言葉。
+        word: 英数字と、それをつなぐ記号。
+
+    Returns:
+        落とした形。どちらも無ければ元のまま。
+    """
+    return _LONG_VERSION.sub("", word).removesuffix(".git")
+
+
+def _page(word: str) -> str:
+    """`#` から後ろ（ページの中の見出しや、Issue の番号）と頭の `www.` も落とし、ページや名前だけにする。
+
+    Args:
+        word: 英数字と、それをつなぐ記号。
+
+    Returns:
+        落とした形。どれも無ければ元のまま。
+    """
+    return _plain(word.partition("#")[0].rstrip("/")).removeprefix("www.")
+
+
+def _cited(word: str) -> str:
+    """その URL や文書の番号を書いた印の 1 語を作る。書き方の違い（`_page` が落とすもの）では変わらない。
+
+    Args:
+        word: 頭（`https://`・`doc:`）を除いた URL か、文書の番号。URL が `?` や `:` で切れるなら、その前まで。
+
+    Returns:
+        ふつうの本文には出てこない 1 語。
+    """
+    return "qcq" + _joined(_page(word))
+
+
+def _names(word: str) -> list[str]:
+    """記号でつながった語の中の、それだけでも探される名前と版を、つないだ 1 語にして返す。
+
+    Args:
+        word: 記号でつながった英数字。
+
+    Returns:
+        全体と、`/` で区切った一部（`acme/notes-app` の `notes-app`）、隣り合う 2 つの続き
+        （`github.com/acme/notes` の `acme/notes`）。後ろに `#12` などがあれば、外したものも同じように分ける。
+        ほかに、語の中の版（`tool-v1.2.3` の `1.2.3`）。記号の無いものは、部品と同じなので入れない。
+    """
+    names: list[str] = []
+    for whole in (_plain(word), _page(word)):
+        pieces = [match["word"] for match in _SEGMENT.finditer(whole.replace("/", " "))]
+        names += [whole, *pieces, *map("/".join, pairwise(pieces))]
+    names += _VERSIONS.findall(_plain(word))
+    return [_joined(name) for name in dict.fromkeys(names) if not _PART.fullmatch(name)]
+
+
+def query_tokens(text: str) -> list[str]:
+    """2 つの文の近さ（`word_dice`）を測る語を返す。粗い語だけを使う。
+
+    Args:
+        text: 比べる文。
 
     Returns:
         日本語などは 2 文字ずつ（1 文字だけなら 1 文字）、英数字はつないだ 1 語。
@@ -159,18 +227,26 @@ def query_tokens(text: str) -> list[str]:
 
 
 def search_terms(text: str, *, parts: bool = False) -> list[str]:
-    """探すための語を返す。`query_tokens` の語から、英語のよくある語を外し、語形をそろえる。
+    """探すための語を返す。`query_tokens` と同じ粗い語から、よくある語を外し、書き方と語形をそろえる。
 
     Args:
         text: 探す言葉。
-        parts: 真なら、記号でつながった語（`gpt-5.2`）を部品に分ける。
+        parts: 真なら、記号でつながった語（`gpt-5.2`）を部品に分ける。URL は、つないだ 1 語も残す。
 
     Returns:
         語形をそろえた語。同じ語は 1 つにまとめる。よくある語しか無い問いでは、外さずに使う。
+        URL と文書の番号は、頭（`https`・`doc`）を外し、それを書いた印の 1 語を足す（`parts` が真なら足さない）。
     """
-    tokens = [
-        piece for token in query_tokens(text) for piece in (_split(token) if parts else [token])
-    ]
+    tokens: list[str] = []
+    for match in _HEADED.finditer(_folded(text)):
+        run, word, head = match["run"], match["word"], match["head"]
+        if run:
+            tokens += _pairs(run) or [run]
+        elif parts:
+            tokens += _url_parts(word) if head else _PART.findall(word)
+        else:
+            # 頭（https）はどの URL にもあり、数えるとそれだけで半分に届くので、その URL を書いた印に替える
+            tokens += [_cited(word), _joined(_plain(word))] if head else [_joined(_plain(word))]
     kept = [token for token in tokens if token not in _STOP] or tokens
     return list(dict.fromkeys(map(stem, kept)))
 
@@ -207,18 +283,23 @@ def stem(word: str) -> str:
     return word
 
 
-def _split(token: str) -> list[str]:
-    """つないだ 1 語を、部品に戻す。
+def _url_parts(url: str) -> list[str]:
+    """URL を、探し直すときの語に分ける。
+
+    どの URL にもある部品（ホスト名の `www` と最後の `com`）と、末尾の `.git` は外す。つないだ 1 語は、
+    そのまま書いた主張が無いときに探し直すので当たらないが、数に入れておく。部品のちょうど半分
+    （`https://github.com/acme` の `github`）しか重ならない主張を、当たりにしないため。
 
     Args:
-        token: `query_tokens` の語。
+        url: `https://` を除いた URL。
 
     Returns:
-        部品の語。つないだ語でなければ、そのまま 1 つ。
+        つないだ 1 語と、部品の語。
     """
-    for code in _JOINERS.values():
-        token = token.replace(code, " ")
-    return token.split()
+    host, _, path = url.removeprefix("www.").removesuffix(".git").partition("/")
+    # 点の無いホスト名（`localhost`）は、外すと名前が残らない
+    names = host.rpartition(".")[0] or host
+    return [_joined(url), *_PART.findall(names), *_PART.findall(path)]
 
 
 def claim_index(text: str, about: Iterable[Entity | NewEntity]) -> str:

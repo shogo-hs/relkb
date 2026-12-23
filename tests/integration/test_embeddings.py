@@ -11,7 +11,7 @@ from relkb.adapters.inbound.cli import main
 from relkb.adapters.outbound.fastembed_embedder import EmbedderError, FastEmbedder
 from relkb.adapters.outbound.relate_store import RelateStore
 from relkb.application.services.embeddings import BATCH
-from tests.integration.conftest import CALLER, FakeClock, fact, ids
+from tests.integration.conftest import CALLER, FakeClock, fact, ids, original
 
 # 偽のモデル: 決まった語を含む文に、決まったベクトルを返す（どれも含まなければ最後の軸）
 _AXES = ("犬", "猫", "鳥")
@@ -193,6 +193,19 @@ def test_fused_ranking_lifts_a_claim_found_by_both(home: Home, clock: FakeClock)
     kb.close()
 
 
+def test_url_query_returns_claims_citing_that_page_first_with_a_model_too(
+    home: Home, clock: FakeClock
+) -> None:
+    kb = opened(home, clock, FakeEmbedder())
+    page = {"locator": "https://example.com/releases", "quote": "Release v1.2.0"}
+    original(kb, page["locator"], "Release v1.2.0 (Latest)\n")
+    # ベクトルでは、動物の名前の無い c1 のほうが、問いの URL に近い
+    assert kb.remember(CALLER, fact("庭の水やりは朝に行う")).ok
+    assert kb.remember(CALLER, fact("犬の散歩は朝に行く", sources=[page])).ok
+    assert ids(kb.search(CALLER, page["locator"]).text) == ["c2", "c1"]
+    kb.close()
+
+
 def test_a_narrow_scope_is_found_after_fetching_again(home: Home, clock: FakeClock) -> None:
     kb = opened(home, clock, FakeEmbedder())
     # ベクトルでは上位 50 件が全部ほかの範囲になる
@@ -201,6 +214,25 @@ def test_a_narrow_scope_is_found_after_fetching_again(home: Home, clock: FakeClo
     assert kb.remember(CALLER, fact("庭の記録", scope="mine")).ok
     # 全文検索のリストは尽きても、ベクトルのリストが尽きていなければ取り直す
     assert ids(kb.search(CALLER, "わんこ", scope="mine").text) == ["c56"]
+    kb.close()
+
+
+def test_an_empty_scope_is_told_with_a_model_too(home: Home, clock: FakeClock) -> None:
+    seed(home, clock)
+    model = FakeEmbedder()
+    kb = opened(home, clock, model)
+    # 問いの埋め込みを計算できず、全文検索だけで探したときも同じ
+    for model.broken in (False, True):
+        assert kb.search(CALLER, "犬の散歩", scope="garden").text.splitlines() == [
+            "当たる主張は無い",
+            "範囲「garden」に有効な主張は 1 件も無い",
+            "範囲「garden」を外すと 1 件当たる（scope を省いて探し直す）",
+        ]
+        # 語が重ならなくても、範囲を外せば意味の近い主張が返るので、「外しても無い」とは言わない
+        assert kb.search(CALLER, "わんこ", scope="garden").text.splitlines() == [
+            "当たる主張は無い",
+            "範囲「garden」に有効な主張は 1 件も無い",
+        ]
     kb.close()
 
 
