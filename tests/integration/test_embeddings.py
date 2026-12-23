@@ -11,7 +11,7 @@ from relkb.adapters.inbound.cli import main
 from relkb.adapters.outbound.fastembed_embedder import EmbedderError, FastEmbedder
 from relkb.adapters.outbound.relate_store import RelateStore
 from relkb.application.services.embeddings import BATCH
-from tests.integration.conftest import CALLER, FakeClock, fact, ids
+from tests.integration.conftest import CALLER, FakeClock, fact, ids, original
 
 # 偽のモデル: 決まった語を含む文に、決まったベクトルを返す（どれも含まなければ最後の軸）
 _AXES = ("犬", "猫", "鳥")
@@ -190,6 +190,19 @@ def test_fused_ranking_lifts_a_claim_found_by_both(home: Home, clock: FakeClock)
     # c3 はベクトルでも 1 位なので上がる（1/62 ＋ 1/61 ＞ c2 の 1/61 ＋ 1/63）。
     # 全文検索の後ろにベクトルの結果をつなぐだけなら c2・c3・c1 になる
     assert ids(kb.search(CALLER, "わんこの散歩の時間").text) == ["c3", "c2", "c1"]
+    kb.close()
+
+
+def test_url_query_returns_claims_citing_that_page_first_with_a_model_too(
+    home: Home, clock: FakeClock
+) -> None:
+    kb = opened(home, clock, FakeEmbedder())
+    page = {"locator": "https://example.com/releases", "quote": "Release v1.2.0"}
+    original(kb, page["locator"], "Release v1.2.0 (Latest)\n")
+    # ベクトルでは、動物の名前の無い c1 のほうが、問いの URL に近い
+    assert kb.remember(CALLER, fact("庭の水やりは朝に行う")).ok
+    assert kb.remember(CALLER, fact("犬の散歩は朝に行く", sources=[page])).ok
+    assert ids(kb.search(CALLER, page["locator"]).text) == ["c2", "c1"]
     kb.close()
 
 
