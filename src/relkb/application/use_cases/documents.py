@@ -51,7 +51,7 @@ LONG_LINE = 2_000  # これより長い 1 行は切り出して返す
 EDIT_AROUND = 3  # edit_doc の返事に出す、直した箇所の前後の行数
 PREVIEW_LINES = 10  # fetch_doc の返事に出す、中身の先頭の行数
 PREVIEW_CHARS = 1_000  # その字数の上限
-# 囲みの後ろに付ける続きの案内の分。案内は 1〜2 行で、find の言葉は 100 字に切って入れる
+# 囲みの後ろに付ける続きの案内の分。案内は 3 行までで、find の言葉は 100 字に切って入れる
 _FOOTER_ROOM = 300
 
 
@@ -155,9 +155,9 @@ class ReadDoc:
         Args:
             caller: 呼んだ相手。
             doc: `doc:d12`・`d12`・原文の URL（最も新しい原文）・取得元の文字列。claim と一緒には渡さない。
-            find: 探す文字列。当たる行の前後 20 行ずつを 5 か所まで返す。
+            find: 探す文字列。当たる行の前後 20 行ずつを 5 か所まで返す。全部で上限を超えるなら、前後の行を減らす。
             from_line: 読み始める行（1 から）。省くと 1。
-            claim: 主張の id（`c40`）。その主張が文書と URL に付けた引用の前後 20 行ずつを 5 か所まで返す。
+            claim: 主張の id（`c40`）。その主張が文書と URL に付けた引用の前後 20 行ずつを 5 か所まで、find と同じ決まりで返す。
 
         Returns:
             先頭に番号・題・種類・取得元・入り方・行数・日時を書き、続けて行番号つきの本文。
@@ -221,26 +221,30 @@ class ReadDoc:
         places = list(
             dict.fromkeys((locators[c.source], c.quote) for c in newest_first(claim.cites))
         )
-        inside = [headline(claim)]
+        rows = [(0, headline(claim))]
+        for locator, quote in places[:MAX_HITS]:
+            rows += _place(texts, locator, quote)
+        budget = MAX_REPLY - _FOOTER_ROOM - 200
+        around = _widest(rows, budget)
+        inside: list[str] = []
         footer = []
         if len(places) > MAX_HITS:
             footer.append(
                 tr(
-                    t"引用は {len(places)} か所あり、新しい {MAX_HITS} か所だけを返した",
+                    t"引用は {len(places)} か所あり、新しい {MAX_HITS} か所までを返した",
                     t"（ほかは history c{claim.id} で読む）",
                 )
             )
-        budget = MAX_REPLY - _FOOTER_ROOM - 200
-        for locator, quote in places[:MAX_HITS]:
-            for line in _place(texts, locator, quote):
-                if not _fits(inside, line, budget):
-                    footer.append(
-                        tr(
-                            "返事の上限で、ここから先を省いた。read_doc に文書の番号と find を渡して読む"
-                        )
+        footer += _narrowed(rows, around)
+        for line in (line for distance, line in rows if distance <= around):
+            if not _fits(inside, line, budget):
+                footer.append(
+                    tr(
+                        "返事の上限で、ここから先を省いた。read_doc に文書の番号と find を渡して読む"
                     )
-                    return inside, footer
-                inside.append(line)
+                )
+                return inside, footer
+            inside.append(line)
         return inside, footer
 
 
@@ -847,7 +851,7 @@ def _no_body(number: int) -> str:
     return tr(t"{doc_locator(number)} の本文が無い（ファイルが消えたか、読めない）")
 
 
-def _place(texts: Texts, locator: str, quote: str) -> list[str]:
+def _place(texts: Texts, locator: str, quote: str) -> list[tuple[int, str]]:
     """引用 1 つについて、当たる文書の行の前後を返す。当たるかは quote_in で見る（見分けのつかない字の違いは許す）。
 
     Args:
@@ -856,6 +860,7 @@ def _place(texts: Texts, locator: str, quote: str) -> list[str]:
         quote: 引用。
 
     Returns:
+        当たった行からの距離（見出しは 0）と行の組。
         見出しの 1 行と、行番号つきの本文。`doc:d12` はその文書、URL は原文を新しい順に 5 つまで探し、
         最も新しい原文でない版で当たったら、見出しに旧版であることと、その版を確かめた日時を書く。
         文書でない出所と原文の無い URL は「サーバーに本文が無い」の 1 行、どこにも当たらなければその 1 行。
@@ -864,7 +869,7 @@ def _place(texts: Texts, locator: str, quote: str) -> list[str]:
     number = doc_number(locator)
     numbers = [number] if number is not None else texts.originals(locator)[:MAX_HITS]
     if not numbers:
-        return [tr(t"{where}: サーバーに本文が無い")]
+        return [(0, tr(t"{where}: サーバーに本文が無い"))]
     for candidate in numbers:
         body = texts.body(candidate)
         meta = texts.meta(candidate)
@@ -876,15 +881,17 @@ def _place(texts: Texts, locator: str, quote: str) -> list[str]:
         # URL の原文が何版かあり、最も新しい版でないところで当たったら、そう言う（#71）
         older = "" if candidate == numbers[0] else _older(texts, meta, numbers[0])
         return [
-            tr(t"{where} → {_head(meta)[0]} の {hit + 1} 行目（全 {len(lines)} 行）{older}"),
-            *(_numbered(index + 1, lines[index], quote) for index in range(low, high)),
+            (0, tr(t"{where} → {_head(meta)[0]} の {hit + 1} 行目（全 {len(lines)} 行）{older}")),
+            *(
+                (abs(index - hit), _numbered(index + 1, lines[index], quote))
+                for index in range(low, high)
+            ),
         ]
     searched = tr("、").join(doc_locator(candidate) for candidate in numbers)
-    return [
-        tr(
-            t"{where}: {searched} の今の本文に無い（書き換わったか、ページが変わったか、本文が無い）"
-        )
-    ]
+    gone = tr(
+        t"{where}: {searched} の今の本文に無い（書き換わったか、ページが変わったか、本文が無い）"
+    )
+    return [(0, gone)]
 
 
 def _older(texts: Texts, meta: DocMeta, newest: int) -> str:
@@ -1184,6 +1191,44 @@ def _fits(lines: Sequence[str], line: str, budget: int) -> bool:
     return sum(len(item) + 1 for item in lines) + len(line) + 1 <= budget
 
 
+def _widest(rows: Sequence[tuple[int, str]], budget: int) -> int:
+    """当たった行の前後に、何行ずつまで付ければ枠に収まるかを返す。
+
+    前から順に詰めて途中で切ると、前の行が長いときに、当たった行そのものが返らない。
+
+    Args:
+        rows: 当たった行からの距離と、行の組。
+        budget: 枠（字数）。
+
+    Returns:
+        前後の行数。AROUND までで、当たった行だけでも収まらなければ 0。
+    """
+    for around in range(AROUND, 0, -1):
+        if sum(len(line) + 1 for distance, line in rows if distance <= around) <= budget:
+            return around
+    return 0
+
+
+def _narrowed(rows: Sequence[tuple[int, str]], around: int) -> list[str]:
+    """前後の行を減らしたときの案内を返す。
+
+    Args:
+        rows: 当たった行からの距離と、行の組。
+        around: 当たった行の前後に付けた行数。
+
+    Returns:
+        案内の 1 行。省いた行が無ければ空。
+    """
+    if all(distance <= around for distance, _ in rows):
+        return []
+    return [
+        tr(
+            t"返事の上限に収めるため、当たった行の前後を {around} 行までに減らした。",
+            "ほかの行は doc と from_line を渡して読む",
+        )
+    ]
+
+
 def _from(lines: Sequence[str], first: int, budget: int) -> tuple[list[str], list[str]]:
     """from_line から 200 行（字数の枠まで）を返す。
 
@@ -1210,7 +1255,7 @@ def _from(lines: Sequence[str], first: int, budget: int) -> tuple[list[str], lis
 
 
 def _found(lines: Sequence[str], find: str, budget: int) -> tuple[list[str], list[str]]:
-    """Find を含む行の前後 20 行ずつを、5 か所まで返す。重なる範囲は 1 つにまとめる。
+    """Find を含む行の前後 20 行ずつ（枠に収まらなければ減らす）を、5 か所まで返す。重なる範囲は 1 つにまとめる。
 
     含むかは、見分けのつかない字（U+00A0 など）の違いを許して見る（quote_in）。
 
@@ -1220,34 +1265,44 @@ def _found(lines: Sequence[str], find: str, budget: int) -> tuple[list[str], lis
         budget: 枠（字数）。
 
     Returns:
-        囲みの中に入れる行と、囲みの後ろに付ける案内（当たりが無い・ほかにも当たる・枠で省いた）。
+        囲みの中に入れる行と、囲みの後ろに付ける案内（当たりが無い・ほかにも当たる・枠で減らした・省いた）。
     """
     hits = [index for index, line in enumerate(lines) if quote_in(line, find)]
     if not hits:
         return [], [tr(t"「{shown(clean_line(find))}」を含む行は無い")]
-    ranges: list[list[int]] = []
-    for index in hits[:MAX_HITS]:
-        low, high = max(0, index - AROUND), min(len(lines), index + AROUND + 1)
-        if ranges and low <= ranges[-1][1]:
-            ranges[-1][1] = high
-        else:
-            ranges.append([low, high])
+    places = hits[:MAX_HITS]
+    near = sorted(
+        {
+            index
+            for hit in places
+            for index in range(max(0, hit - AROUND), min(len(lines), hit + AROUND + 1))
+        }
+    )
+    rows = [
+        (min(abs(index - hit) for hit in places), _numbered(index + 1, lines[index], find))
+        for index in near
+    ]
+    # 離れた当たりを分ける「…」の行の分を引いておく
+    around = _widest(rows, budget - 2 * len(places))
     shown_lines: list[str] = []
+    last = -1
     footer = []
     if len(hits) > MAX_HITS:
         footer.append(
             tr(
-                t"当たる行は {len(hits)} 行あり、先の {MAX_HITS} か所だけを返した。find を長くして絞る"
+                t"当たる行は {len(hits)} 行あり、先の {MAX_HITS} か所までを返した。find を長くして絞る"
             )
         )
-    for low, high in ranges:
-        for index in range(low, high):
-            line = _numbered(index + 1, lines[index], find)
-            if not _fits(shown_lines, line, budget):
-                footer.append(
-                    tr(t"返事の上限で、ここから先を省いた。続きは from_line={index + 1} で読む")
-                )
-                return shown_lines, footer
-            shown_lines.append(line)
-        shown_lines.append("…")
-    return shown_lines[:-1], footer
+    footer += _narrowed(rows, around)
+    for index, (distance, line) in zip(near, rows, strict=True):
+        if distance > around:
+            continue
+        gap = ["…"] if shown_lines and index != last + 1 else []
+        if not _fits([*shown_lines, *gap], line, budget):
+            footer.append(
+                tr(t"返事の上限で、ここから先を省いた。続きは from_line={index + 1} で読む")
+            )
+            return shown_lines, footer
+        shown_lines += [*gap, line]
+        last = index
+    return shown_lines, footer

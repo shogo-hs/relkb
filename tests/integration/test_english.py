@@ -142,6 +142,28 @@ def test_a_claim_lives_and_dies_in_english(home: Home, clock: FakeClock) -> None
     assert [reply for reply in [*first, *second] if JAPANESE.search(reply)] == []
 
 
+def test_read_doc_stays_within_the_limit_with_every_note_in_english(
+    home: Home, clock: FakeClock
+) -> None:
+    # 日本語より長い英語の案内が 2 つ付き、本文が枠の近くまで入る形にする
+    widths = range(300, 460, 5)
+    bodies = [
+        "\n".join(("HIT" if n % 10 == 5 else "") + "x" * width for n in range(80))
+        for width in widths
+    ]
+    calls: list[tuple[str, dict[str, Any]]] = [
+        ("write_doc", {"title": f"Long {n}", "body": body}) for n, body in enumerate(bodies)
+    ]
+    calls += [("read_doc", {"doc": f"d{n + 1}", "find": "HIT"}) for n in range(len(bodies))]
+
+    replies = converse(home, clock, calls)[len(bodies) :]
+
+    lengths = [len(reply) for reply in replies]
+    assert 9_800 < max(lengths) <= 10_000
+    assert all("at most the first 5 were returned" in reply for reply in replies)
+    assert all("lines are shown before and after each match" in reply for reply in replies)
+
+
 @pytest.mark.parametrize(
     "command",
     [[], *([name] for name in ("serve", "read", "query", "call", "tools", "export", "import"))],

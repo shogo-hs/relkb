@@ -341,7 +341,7 @@ def test_read_doc_find_returns_five_hits_and_says_there_are_more(kb: KnowledgeBa
     hits = [line for line in body_of(reply.text) if line.endswith("当たり")]
     assert [int(line.split("\t")[0]) for line in hits] == [100, 200, 300, 400, 500]
     assert reply.text.splitlines()[-1] == (
-        "当たる行は 10 行あり、先の 5 か所だけを返した。find を長くして絞る"
+        "当たる行は 10 行あり、先の 5 か所までを返した。find を長くして絞る"
     )
 
 
@@ -384,11 +384,55 @@ def test_read_doc_find_keeps_the_reply_within_the_limit(kb: KnowledgeBase) -> No
     reply = kb.read_doc(CALLER, "d1", find="当たり")
 
     assert len(reply.text) <= MAX_REPLY
+    # 前後の行が長いときは、当たった 26 行目を落とさずに、前後を同じ数だけ減らす
     numbers = [int(line.split("\t")[0]) for line in body_of(reply.text)]
-    assert numbers == list(range(6, 6 + len(numbers)))
+    assert numbers == list(range(22, 31))
     assert reply.text.splitlines()[-1] == (
-        f"返事の上限で、ここから先を省いた。続きは from_line={numbers[-1] + 1} で読む"
+        "返事の上限に収めるため、当たった行の前後を 4 行までに減らした。"
+        "ほかの行は doc と from_line を渡して読む"
     )
+
+
+def test_read_doc_find_shows_every_hit_before_the_lines_around_them(kb: KnowledgeBase) -> None:
+    rows = [("当たり " if n in (30, 35, 60) else "") + "い" * 700 for n in range(1, 91)]
+    written(kb, "長い", "\n".join(rows))
+
+    reply = kb.read_doc(CALLER, "d1", find="当たり")
+
+    assert len(reply.text) <= MAX_REPLY
+    found = content(reply.text)[2:]
+    # 前後を減らして離れた当たりは、… で分ける
+    assert [line.split("\t")[0] for line in found] == [
+        *("29", "30", "31", "…", "34", "35", "36", "…", "59", "60", "61"),
+    ]
+
+
+def test_read_doc_find_is_cut_when_the_hits_alone_do_not_fit(kb: KnowledgeBase) -> None:
+    rows = ["当たり" + "い" * 3000 if n % 10 == 0 else "短い行" for n in range(1, 61)]
+    written(kb, "長い", "\n".join(rows))
+
+    reply = kb.read_doc(CALLER, "d1", find="当たり")
+
+    assert len(reply.text) <= MAX_REPLY
+    assert [int(line.split("\t")[0]) for line in body_of(reply.text)] == [10, 20, 30, 40]
+    # 前後の短い行を省いたことも書く
+    assert reply.text.splitlines()[-3:] == [
+        "当たる行は 6 行あり、先の 5 か所までを返した。find を長くして絞る",
+        "返事の上限に収めるため、当たった行の前後を 0 行までに減らした。"
+        "ほかの行は doc と from_line を渡して読む",
+        "返事の上限で、ここから先を省いた。続きは from_line=50 で読む",
+    ]
+
+
+def test_read_doc_find_does_not_say_it_dropped_lines_when_every_line_matches(
+    kb: KnowledgeBase,
+) -> None:
+    written(kb, "長い", "\n".join("当たり" + "い" * 3000 for _ in range(5)))
+
+    reply = kb.read_doc(CALLER, "d1", find="当たり")
+
+    assert [int(line.split("\t")[0]) for line in body_of(reply.text)] == [1, 2, 3, 4]
+    assert "減らした" not in reply.text
 
 
 def test_read_doc_cuts_a_long_line_around_the_hit_or_from_the_start(kb: KnowledgeBase) -> None:

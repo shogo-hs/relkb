@@ -48,6 +48,8 @@ _NOT_ADOPTED = "still carries the legacy"
 
 # 全文索引の欄（terms）の作り方の版。語のそろえ方（tokenize.stem）や置き換え方を変えたら上げる
 TERMS_VERSION = 2
+# この語数までは、当たりの割合を relate の中で数える方が、欄を取り出して数えるより速い（約 6,000 件の主張で実測）
+_FEW_TERMS = 40
 
 
 def relate_terms(text: str) -> str:
@@ -398,20 +400,35 @@ class RelateStore(RelateConnection):
         )
         return [int(row["id"]) for row in sorted(rows, key=lambda r: (-r["score"], r["id"]))]
 
-    def text_indexes(self, ids: Sequence[int]) -> dict[int, str]:
-        """主張の、全文検索用のコピーを返す。
+    def count_terms(self, terms: Sequence[str], ids: Sequence[int]) -> dict[int, int]:
+        """問いの語のうち、主張に入っているものの数を返す。
+
+        語形をそろえ終えた欄（terms）を、ふつうの長さの問いでは relate の中で数える。語の数に比例して遅くなるので、
+        長い問い（_FEW_TERMS 語より多い）では、欄を取り出して Python で数える。
 
         Args:
+            terms: 問いの語。
             ids: 主張の id。
 
         Returns:
-            主張の id から全文検索用のコピーへの対応。無い id は入らない。
+            主張の id から数への対応。無い id は入らない。
         """
+        words = relate_terms(" ".join(terms)).split()
+        if len(words) > _FEW_TERMS:
+            rows = self._rows(
+                "MATCH (c:Claim) WHERE c.id IN $ids RETURN c.id AS id, c.terms AS terms",
+                ids=list(ids),
+            )
+            held = {int(row["id"]): set(row["terms"].split()) for row in rows}
+            return {i: sum(word in own for word in words) for i, own in held.items()}
         rows = self._rows(
-            "MATCH (c:Claim) WHERE c.id IN $ids RETURN c.id AS id, c.text_index AS text",
+            "MATCH (c:Claim) WHERE c.id IN $ids WITH c.id AS id, ' ' + c.terms + ' ' AS words "
+            "RETURN id, size([term IN $terms WHERE words CONTAINS term]) AS count",
             ids=list(ids),
+            # 語の途中に当たらないように、両側の空白まで含めて比べる
+            terms=[f" {word} " for word in words],
         )
-        return {int(row["id"]): str(row["text"]) for row in rows}
+        return {int(row["id"]): int(row["count"]) for row in rows}
 
     def search_vector(self, vector: Sequence[float], limit: int) -> list[int]:
         """問いのベクトルに近い主張の id を、近い順に返す。

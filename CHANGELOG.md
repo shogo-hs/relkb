@@ -4,6 +4,16 @@ What changes for people who use relkb, by version. How versions are numbered is 
 
 Entries before 0.5.0 are in Japanese. Numbers such as #97 in them refer to the private repository where relkb was developed until 0.5.0.
 
+## 0.5.3 - 2026-12-23
+
+### Changed
+
+- `search` and `remember` are as fast as they were in 0.4 again; the better English matching in 0.5.0 had slowed them down. With about 6,000 claims, a search now takes about 240 ms instead of 340 ms (the median of 80 searches). The results are the same.
+
+### Fixed
+
+- `read_doc` with `find` or `claim` no longer leaves out the matching line when the lines before it are long. It shows fewer lines around each match instead, and says so.
+
 ## 0.5.2 - 2026-12-23
 
 **If you use relkb in English:** messages are now in Japanese by default. Before you update, set `RELKB_LANG=en` for both the server and your shell. If you copied the skills with `relkb skills`, copy them again with it set.<br>

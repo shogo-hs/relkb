@@ -18,9 +18,9 @@ from relkb.application.services.replies import (
 )
 from relkb.domain.entities.records import KINDS, Claim, Entity, NewCall
 from relkb.domain.services.freshness import StaleBases, stale_bases
-from relkb.domain.services.ranking import fuse, match_rate, split_by_match
+from relkb.domain.services.ranking import fuse, split_by_match
 from relkb.domain.services.rules import MAX_QUERY, Problem, Rejected, length_problems
-from relkb.domain.services.tokenize import search_terms, stem
+from relkb.domain.services.tokenize import search_terms
 from relkb.domain.value_objects.dates import to_stamp
 from relkb.domain.value_objects.names import mentions, normalize_locator, normalize_name
 from relkb.i18n import tr
@@ -35,7 +35,8 @@ _MAX_TERMS = 256
 # 当たりでない主張は、当たりの続きとして出すときはこの件数までにする（ADR 0023）
 MAX_WEAK = 3
 # 検索は中で絞り込めないので、当たりを全部取ってから絞る。続きを読んでも並びが変わらない（ADR 0023）
-# ponytail: 主張 約 3,250 件で 1 回 0.9 秒まで（今までは 0.4 秒）。数万件で遅くなったら、割合を relate の中で出す
+# ponytail: 当たりの数に比例して遅くなる（主張 約 6,000 件で中央値 0.24 秒）。数万件で遅くなったら、当たった主張を
+# 全部読むのをやめ、範囲・種類・閉じたかも保存先の中で絞る
 _ALL_HITS = 100_000
 
 
@@ -192,8 +193,8 @@ class SearchClaims:
         """
         ids = list(dict.fromkeys([*first, *self._store.search_text(terms, _ALL_HITS)]))
         hits = {claim.id: claim for claim in self._store.claims(ids) if keep(claim)}
-        index = self._store.text_indexes(list(hits))
-        rates = {i: match_rate(terms, set(map(stem, index[i].split()))) for i in hits}
+        counts = self._store.count_terms(terms, list(hits))
+        rates = {i: counts[i] / len(terms) for i in hits}
         strong, weak = split_by_match(list(hits), rates, set(first))
         end = offset + limit
         if offset <= len(strong):

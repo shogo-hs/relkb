@@ -4,7 +4,7 @@ import unicodedata
 
 import pytest
 
-from relkb.application.use_cases.documents import _fits, _found, _from
+from relkb.application.use_cases.documents import AROUND, _fits, _found, _from, _widest
 from relkb.domain.services.documents import (
     MAX_BODY_BYTES,
     body_lines,
@@ -595,3 +595,22 @@ def test_many_quotes_from_one_long_line_are_quick_to_check() -> None:
 )
 def test_english_prices_and_dates_are_told_apart(text: str, body: str, expected: list[str]) -> None:
     assert stray_numbers(text, [body]) == expected
+
+
+def test_widest_counts_a_newline_per_line_and_may_fill_the_budget() -> None:
+    rows = [(0, "HHHH"), (1, "xxxx")]
+
+    assert _widest(rows, 10) == AROUND
+    assert _widest(rows, 9) == 0
+
+
+def test_found_never_drops_a_hit_while_it_shows_lines_around_the_others() -> None:
+    lines = ["HIT" if n % 10 == 4 else "x" * 9 for n in range(50)]
+
+    for budget in range(30, 700):
+        shown, footer = _found(lines, "HIT", budget)
+        # 離れた当たりを分ける「…」も字数に入る
+        assert sum(len(line) + 1 for line in shown) <= budget
+        if any("x" in line for line in shown):
+            assert sum("HIT" in line for line in shown) == 5, budget
+            assert not any("省いた" in line for line in footer)

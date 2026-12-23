@@ -906,10 +906,10 @@ def test_read_doc_with_a_claim_returns_five_quotes_at_most(
     assert [head.split("「")[1].split(" ")[0] for head in heads] == [
         str(n) for n in reversed(range(count))
     ][:5]
-    assert ("か所だけを返した" in reply.text) is footer
+    assert ("か所までを返した" in reply.text) is footer
 
 
-def test_read_doc_with_a_claim_stops_at_the_reply_limit(kb: KnowledgeBase) -> None:
+def test_read_doc_with_a_claim_narrows_the_lines_to_keep_the_quote(kb: KnowledgeBase) -> None:
     rows = [f"{n:02} 行目" + "あ" * 1_500 for n in range(41)]
     rows[20] = LINE + "あ" * 1_500
     locator = note(kb, "\n".join(rows))
@@ -918,9 +918,82 @@ def test_read_doc_with_a_claim_stops_at_the_reply_limit(kb: KnowledgeBase) -> No
     reply = kb.read_doc(CALLER, claim="c1")
 
     assert len(reply.text) <= 10_000
+    numbers = [line.split("\t")[0] for line in content(reply.text) if "\t" in line]
+    # 引用のある 21 行目を落とさずに、前後を減らす
+    assert numbers == ["19", "20", "21", "22", "23"]
     assert reply.text.splitlines()[-1] == (
-        "返事の上限で、ここから先を省いた。read_doc に文書の番号と find を渡して読む"
+        "返事の上限に収めるため、当たった行の前後を 2 行までに減らした。"
+        "ほかの行は doc と from_line を渡して読む"
     )
+
+
+def test_read_doc_with_a_claim_is_cut_when_the_quotes_alone_do_not_fit(
+    kb: KnowledgeBase, clock: FakeClock
+) -> None:
+    rows = [f"{n} 番目の担当は営業部の佐藤さん" + "あ" * 3_000 for n in range(6)]
+    locator = note(kb, "\n短い行\n".join(rows))
+    assert kb.remember(CALLER, fact("担当の主張", sources=[cite(locator, rows[0][:17])])).ok
+    for row in rows[1:]:
+        clock.now += timedelta(days=1)
+        assert kb.recheck(CALLER, "c1", cite(locator, row[:17])).ok
+
+    reply = kb.read_doc(CALLER, claim="c1")
+
+    assert len(reply.text) <= 10_000
+    numbers = [line.split("\t")[0] for line in content(reply.text) if "\t" in line]
+    assert numbers == ["11", "9", "7", "5"]
+    assert reply.text.splitlines()[-3:] == [
+        "引用は 6 か所あり、新しい 5 か所までを返した（ほかは history c1 で読む）",
+        "返事の上限に収めるため、当たった行の前後を 0 行までに減らした。"
+        "ほかの行は doc と from_line を渡して読む",
+        "返事の上限で、ここから先を省いた。read_doc に文書の番号と find を渡して読む",
+    ]
+
+
+def test_read_doc_with_a_claim_keeps_every_heading_when_no_lines_fit_around(
+    kb: KnowledgeBase,
+) -> None:
+    rows = [f"{n} 番目の担当は営業部の佐藤さん" + "あ" * 3_000 for n in range(1, 8)]
+    locator, changed = note(kb, "\n".join(rows)), note(kb)
+    sources = [
+        *(cite(locator, rows[n][:17]) for n in (1, 3, 5)),
+        cite("person:山田", "そう言った"),
+        cite(changed, LINE),
+    ]
+    assert kb.remember(CALLER, fact("担当の主張", sources=sources)).ok
+    assert edit(kb, changed, old=LINE, new="消した").ok
+
+    reply = kb.read_doc(CALLER, claim="c1")
+
+    lines = content(reply.text)
+    assert lines[0] == "c1 [事実] 担当の主張"
+    assert sum("の引用「" in line for line in lines) == 5
+    assert [line.split("\t")[0] for line in lines if "\t" in line] == ["2", "4", "6"]
+    assert "前後を 0 行までに減らした" in reply.text
+
+
+def test_read_doc_with_a_claim_cuts_a_long_line_around_the_quote(kb: KnowledgeBase) -> None:
+    locator = note(kb, "あ" * 5_000 + LINE + "い" * 5_000)
+    assert kb.remember(CALLER, fact("担当の主張", sources=[cite(locator, LINE)])).ok
+
+    lines = content(kb.read_doc(CALLER, claim="c1").text)
+
+    assert [LINE in line for line in lines if "\t" in line] == [True]
+
+
+def test_read_doc_with_a_claim_fills_the_reply_but_never_passes_the_limit(
+    kb: KnowledgeBase,
+) -> None:
+    lengths = []
+    for n, width in enumerate(range(225, 250), 1):
+        rows = ["あ" * width for _ in range(41)]
+        rows[20] = LINE + "あ" * (width - len(LINE))
+        # 似た主張と言われないように、主張ごとに違う字を並べる
+        text = "".join(chr(0x4E00 + n * 20 + k) for k in range(10))
+        assert kb.remember(CALLER, fact(text, sources=[cite(note(kb, "\n".join(rows)), LINE)])).ok
+        lengths.append(len(kb.read_doc(CALLER, claim=f"c{n}").text))
+
+    assert 9_600 < max(lengths) <= 10_000
 
 
 def test_edit_doc_reports_the_lines_of_a_new_text_ending_with_a_newline(

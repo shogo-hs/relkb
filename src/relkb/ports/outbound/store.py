@@ -52,14 +52,15 @@ class Store(Protocol):
         """
         ...
 
-    def text_indexes(self, ids: Sequence[int]) -> dict[int, str]:
-        """主張の、全文検索用のコピー（本文と対象の名前・別名を語に区切って空白でつないだもの）を返す。
+    def count_terms(self, terms: Sequence[str], ids: Sequence[int]) -> dict[int, int]:
+        """問いの語のうち、主張（本文と対象の名前・別名）に入っているものの数を返す。
 
         Args:
+            terms: 問いの語。
             ids: 主張の id。
 
         Returns:
-            主張の id から全文検索用のコピーへの対応。無い id は入らない（主張には必ずある）。
+            主張の id から数への対応。無い id は入らない。
         """
         ...
 

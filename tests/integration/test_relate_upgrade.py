@@ -96,6 +96,12 @@ def test_probe_reopens_the_adopted_store_read_only(old_home: Home) -> None:
         store.close()
 
 
+def index_copies(kb: KnowledgeBase) -> dict[int, str]:
+    """主張ごとの、全文検索用のコピー（語をそろえる前の並び）を返す。"""
+    rows = kb.store.query("MATCH (c:Claim) RETURN c.id AS id, c.text_index AS text")
+    return {row["id"]: row["text"] for row in rows}
+
+
 def test_relate_terms_keeps_ascii_words_and_turns_the_others_into_hex() -> None:
     assert relate_terms("relate 1qdq5qdq0 安定 é") == "relate 1qdq5qdq0 qu005b89005b9a qu0000e9"
 
@@ -107,7 +113,7 @@ def test_adding_an_alias_rewrites_the_index_copy_of_earlier_claims(kb: Knowledge
         CALLER, fact("猫とは仲が悪い", about=[{"name": "ぽち", "alias_of": "e1"}])
     ).ok
 
-    assert "ぽち" in kb.store.text_indexes([1])[1].split()
+    assert "ぽち" in index_copies(kb)[1].split()
     assert sorted(kb.store.search_text(["ぽち"], 10)) == [1, 2]
 
 
@@ -138,7 +144,7 @@ def test_a_store_written_before_word_forms_is_reindexed_once(home: Home, clock: 
     try:
         assert kb.store.search_text(["evict"], 10) == [1]
         # 主張のコピー（text_index）は元の語のまま持つ
-        assert "evicts" in kb.store.text_indexes([1])[1].split()
+        assert "evicts" in index_copies(kb)[1].split()
         assert kb.store.query("MATCH (m:Meta) RETURN m.terms_version AS v") == [
             {"v": TERMS_VERSION}
         ]
@@ -154,7 +160,7 @@ def test_words_split_by_an_old_rule_are_split_again(home: Home, clock: FakeClock
     kb = open_knowledge_base(home, clock)
     assert kb.remember(CALLER, fact("The café opens at noon", about=about)).ok
     assert kb.remember(CALLER, fact("対象の無い主張")).ok
-    before = kb.store.text_indexes([1, 2])
+    before = index_copies(kb)
     kb.close()
     # relkb 0.4 は、アクセント付きの字で語を切っていた
     conn = relate.connect(str(home.store))
@@ -164,7 +170,7 @@ def test_words_split_by_an_old_rule_are_split_again(home: Home, clock: FakeClock
 
     kb = open_knowledge_base(home, clock)
     try:
-        after = kb.store.text_indexes([1, 2])
+        after = index_copies(kb)
         assert {i: sorted(text.split()) for i, text in after.items()} == {
             i: sorted(text.split()) for i, text in before.items()
         }
