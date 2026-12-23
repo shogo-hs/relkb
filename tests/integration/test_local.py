@@ -297,6 +297,8 @@ def port_after_closing(home: Home, port: int) -> int | None:
             socket.create_connection(("127.0.0.1", port), timeout=1).close()
         except ConnectionRefusedError:
             return home.serving()
+        except ConnectionResetError:
+            pass  # macOS では、閉じている途中の待ち受けにつなぐと切られることがある
         time.sleep(0.01)
     raise AssertionError("待ち受けが閉じなかった")
 
