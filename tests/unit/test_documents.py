@@ -1,5 +1,6 @@
 import time
 import tracemalloc
+import unicodedata
 
 import pytest
 
@@ -12,6 +13,7 @@ from relkb.domain.services.documents import (
     doc_locator,
     doc_number,
     doc_problems,
+    is_repeated,
     locate,
     locator_problems,
     mentioned_urls,
@@ -153,74 +155,101 @@ NBSP, ZWSP = "\u00a0", "\u200b"
 
 
 @pytest.mark.parametrize(
-    ("text", "needle", "start", "expected"),
+    ("text", "needle", "expected"),
     [
-        (f"see Table{NBSP}II now", "Table II", 0, (4, 12)),  # U+00A0 は普通の空白と同じ
-        (f"a{ZWSP}b c", "ab c", 0, (0, 5)),  # 幅の無い字は本文の側で飛ばす
-        ("ab c", f"a{ZWSP}b c", 0, (0, 4)),  # 探す側でも飛ばす
-        ("a \u3000 b", "a b", 0, (0, 5)),  # 空白の仲間の続きは 1 つの空白
-        ("a b", "a  b", 0, (0, 3)),
-        ("a b", "ab", 0, None),  # 空白があるか無いかは見分ける
-        ("ab", "a b", 0, None),
-        ("a b", "a c", 0, None),  # ほかの字は 1 字ずつ同じであること
-        ("a\nb", "a b", 0, None),  # 改行は空白とみなさない
-        ("a\nb", "a\nb", 0, (0, 3)),  # 改行はそのまま比べる（edit_doc の old）
-        (f"x{ZWSP}y", ZWSP, 0, (1, 2)),  # 幅の無い字だけなら、そのままの一致で探す
-        (f"{ZWSP}x{ZWSP}", ZWSP, 0, (0, 1)),  # 先頭で当たる最初の 1 か所
-        (f"{ZWSP}x{ZWSP}", ZWSP, 1, (2, 3)),  # そのままの一致でも start から探す
-        ("xy", ZWSP, 0, None),
-        (f"a b a{NBSP}b", "a b", 1, (4, 7)),  # start から探す
+        (f"see Table{NBSP}II now", "Table II", (4, 12)),  # U+00A0 は普通の空白と同じ
+        (f"a{ZWSP}b c", "ab c", (0, 5)),  # 幅の無い字は本文の側で飛ばす
+        ("ab c", f"a{ZWSP}b c", (0, 4)),  # 探す側でも飛ばす
+        ("a \u3000 b", "a b", (0, 5)),  # 空白の仲間の続きは 1 つの空白
+        ("a b", "a  b", (0, 3)),
+        ("a b", "ab", None),  # 空白があるか無いかは見分ける
+        ("ab", "a b", None),
+        ("a b", "a c", None),  # ほかの字は 1 字ずつ同じであること
+        ("a\nb", "a b", None),  # 改行は空白とみなさない
+        ("a\nb", "a\nb", (0, 3)),  # 改行はそのまま比べる（edit_doc の old）
+        (f"x{ZWSP}y", ZWSP, (1, 2)),  # 幅の無い字だけなら、そのままの一致で探す
+        (f"{ZWSP}x{ZWSP}", ZWSP, (0, 1)),  # 先頭で当たる最初の 1 か所
+        ("xy", ZWSP, None),
         # 英語のページの引用符とダッシュは、どの向き・長さの字でも同じとみなす
-        ("a ‘b’ “c”", "a 'b' \"c\"", 0, (0, 9)),
-        ("isnʼt", "isn’t", 0, (0, 5)),
-        ("it's", "it’s", 0, (0, 4)),
-        ("a – b — c", "a - b - c", 0, (0, 9)),
-        ("non‑stop −5", "non-stop -5", 0, (0, 11)),
-        ("a - b", "a — b", 0, (0, 5)),
-        ("a'b", 'a"b', 0, None),  # 種類の違う引用符は見分ける
-        ("データベース", "データベ-ス", 0, None),  # 長音はダッシュではない
-        ("[a]", "'a]", 0, None),
+        ("a ‘b’ “c”", "a 'b' \"c\"", (0, 9)),
+        ("isnʼt", "isn’t", (0, 5)),
+        ("it's", "it’s", (0, 4)),
+        ("a – b — c", "a - b - c", (0, 9)),
+        ("non‑stop −5", "non-stop -5", (0, 11)),
+        ("a - b", "a — b", (0, 5)),
+        ("a'b", 'a"b', None),  # 種類の違う引用符は見分ける
+        ("データベース", "データベ-ス", None),  # 長音はダッシュではない
+        ("[a]", "'a]", None),
         # 合字（PDF から取り出した本文に多い）は、ばらの字と同じ。位置は元の本文のまま
-        ("the ﬁrst workﬂow", "first workflow", 0, (4, 16)),
-        ("eﬃcient", "efficient", 0, (0, 7)),
-        ("eﬀicient eﬄuent", "efficient effluent", 0, (0, 15)),
-        ("ofﬁce", "office", 0, (0, 5)),
-        ("first office", "ﬁrst oﬃce", 0, (0, 12)),
-        (f"of{ZWSP}f{ZWSP}ice", "office", 0, (0, 8)),
-        ("ofice", "office", 0, None),
-        ("ofﬁce", "oﬀice", 0, (0, 5)),  # 合字の切れ目は見分けない
-        ("the ﬁrst", "irst", 0, (4, 8)),  # 合字の途中から始まる・途中で終わるなら、合字を丸ごと含む
-        ("ﬁn ﬁ", "f", 0, (0, 1)),
-        ("ﬁn in", "in", 1, (3, 5)),
-        ("ﬀ", "f", 1, None),
+        ("the ﬁrst workﬂow", "first workflow", (4, 16)),
+        ("eﬃcient", "efficient", (0, 7)),
+        ("eﬀicient eﬄuent", "efficient effluent", (0, 15)),
+        ("ofﬁce", "office", (0, 5)),
+        ("first office", "ﬁrst oﬃce", (0, 12)),
+        (f"of{ZWSP}f{ZWSP}ice", "office", (0, 8)),
+        ("ofice", "office", None),
+        ("ofﬁce", "oﬀice", (0, 5)),  # 合字の切れ目は見分けない
+        ("the ﬁrst", "irst", (4, 8)),  # 合字の途中から始まる・途中で終わるなら、合字を丸ごと含む
+        ("ﬁn ﬁ", "f", (0, 1)),
         # 印を重ねた 2 字の書き方と、1 字の書き方。位置は元の本文のまま
-        ("un mode\u0300le", "modèle", 0, (3, 10)),
-        ("un modèle", "mode\u0300le", 0, (3, 9)),
-        ("カ\u3099イト\u3099", "ガイド", 0, (0, 5)),
-        ("fi\u0301n", "fín", 0, (0, 4)),
-        ("modele", "modèle", 0, None),  # 印があるか無いかは見分ける
-        ("カイト", "ガイド", 0, None),
-        ("ガイド", "ガイト", 0, None),  # 印を分けて書いた字も、印の手前で切らない
-        (f"か{ZWSP}゙く", "がく", 0, (0, 4)),
-        ("ﬁ\u0301n", "fín", 0, (0, 3)),
-        ("fín", "ﬁ\u0301n", 0, (0, 3)),
-        ("bɔ\u0303 と", "bɔ", 0, (0, 3)),  # 1 字にまとまらない印の手前で終わるなら、印も含む
+        ("un mode\u0300le", "modèle", (3, 10)),
+        ("un modèle", "mode\u0300le", (3, 9)),
+        ("カ\u3099イト\u3099", "ガイド", (0, 5)),
+        ("fi\u0301n", "fín", (0, 4)),
+        ("modele", "modèle", None),  # 印があるか無いかは見分ける
+        ("カイト", "ガイド", None),
+        ("ガイド", "ガイト", None),  # 印を分けて書いた字も、印の手前で切らない
+        (f"か{ZWSP}゙く", "がく", (0, 4)),
+        ("ﬁ\u0301n", "fín", (0, 3)),
+        ("fín", "ﬁ\u0301n", (0, 3)),
+        ("bɔ\u0303 と", "bɔ", (0, 3)),  # 1 字にまとまらない印の手前で終わるなら、印も含む
+        ("bɔ\u0303 と", "\u0303 と", (1, 5)),  # 印から始まるときも、印の付いた字を含む
+        (f"bɔ{ZWSP}\u0303 と", "bɔ", (0, 4)),
+        ("字\u20dd", "字", (0, 2)),  # 並べ替えの順が 0 の印
+        ("ｶﾞス", "ｶ", (0, 2)),
+        ("❤\ufe0f", "❤", (0, 1)),  # 見た目を選ぶだけの字は、字の一部と数えない
+        ("a\u0315\u0301", "\u0315", (0, 3)),
+        ("\u1100\u1161\u11a8", "각", (0, 3)),
+        ("각", "\u1100\u1161\u11a8", (0, 1)),
+        ("A\u034f\u030a", "Å", None),  # U+034F は飛ばさない（字数の下限には数えるため）
         # 印の長い続きでも、後ろの位置がずれない
-        ("a" + "\u0301" * 100 + "xx", "x", 0, (101, 102)),
-        ("a" + "\u0301" * 101 + "xx", "x", 0, (102, 103)),
-        ("a" + "\u0301" * 301 + "x", "x", 0, (302, 303)),
-        ("がかが", "が", 1, (2, 3)),
-        ("a  b", " b", 0, (1, 4)),
-        ("a  b", " b", 2, None),  # 空白の続きの途中からは当てない
-        (f"a {ZWSP} b", " b", 2, None),
-        (f"a {ZWSP} b", f"a{ZWSP} ", 0, (0, 4)),  # 空白で終われば、続きの終わりまで
-        (f"a{ZWSP} b", "a", 0, (0, 1)),
+        ("a" + "\u0301" * 100 + "xx", "x", (101, 102)),
+        ("a" + "\u0301" * 101 + "xx", "x", (102, 103)),
+        ("a" + "\u0301" * 301 + "x", "x", (302, 303)),
+        ("a  b", " b", (1, 4)),
+        (f"a {ZWSP} b", f"a{ZWSP} ", (0, 4)),  # 空白で終われば、続きの終わりまで
+        (f"a{ZWSP} b", "a", (0, 1)),
     ],
 )
 def test_locate_treats_only_look_alike_characters_as_the_same(
-    text: str, needle: str, start: int, expected: tuple[int, int] | None
+    text: str, needle: str, expected: tuple[int, int] | None
 ) -> None:
-    assert locate(text, needle, start) == expected
+    assert locate(text, needle) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "needle", "expected"),
+    [
+        (f"a b a{NBSP}b", "a b", True),
+        ("a b", "a b", False),
+        ("a b", "c", False),
+        ("ああああ", "あああ", True),  # 重なる所も数える
+        ("がかか\u3099", "が", True),
+        ("がか", "が", False),
+        ("a  b", " b", False),  # 空白の続きは 1 か所
+        (f"a {ZWSP} b", " b", False),
+        ("ﬁn in", "in", True),  # 合字の途中に当たる所も数える
+        ("ﬀf", "ff", True),
+        ("ﬀ", "ff", False),
+        (f"{ZWSP}x{ZWSP}", ZWSP, True),
+        (f"x{ZWSP}", ZWSP, False),
+        ("x", ZWSP, False),
+    ],
+)
+def test_is_repeated_counts_look_alike_and_overlapping_places(
+    text: str, needle: str, expected: bool
+) -> None:
+    assert is_repeated(text, needle) is expected
 
 
 def test_quote_in_looks_within_one_line_and_allows_look_alike_spaces() -> None:
@@ -240,6 +269,9 @@ def test_quote_in_looks_within_one_line_and_allows_look_alike_spaces() -> None:
         ("書いた が", "書いた か", False),
         ("書いた か\u3099", "書いた が", True),
         ("書いた か\u3099\n書いた か", "書いた か", True),
+        (f"書いた か{ZWSP}\u3099", "書いた か", False),
+        ("か\u3099 と", "\u3099 と", False),
+        ("東京の担当", "東京\u034f\u034f", False),  # 10 字の下限に数える字は、飛ばさない
         ("the ﬁle was deleted", "ile was deleted", True),  # 画面で読める字の並びで見る
         ("ﬁ\u0301n", "fín", True),
         (f"a{ZWSP}b", ZWSP, True),
@@ -474,6 +506,21 @@ def test_a_long_run_of_the_same_characters_is_quick_to_check(text: str, needle: 
     assert time.process_time() - started < 2
 
 
+def test_every_letter_that_unicode_joins_keeps_the_place_after_it() -> None:
+    # Unicode の版が上がって、まとまる字が増えたときに気づく
+    split = [
+        parts
+        for char in map(chr, range(0x110000))
+        if len(parts := unicodedata.normalize("NFD", char)) > 1
+    ]
+    split.append("\U00016d67\U00016d68")
+
+    assert len(split) > 10_000
+    assert [
+        parts for parts in split if locate(f"{parts}x", "x") != (len(parts), len(parts) + 1)
+    ] == []
+
+
 def test_a_long_run_of_blanks_is_not_kept_in_memory() -> None:
     tracemalloc.start()
     try:
@@ -488,7 +535,17 @@ def test_a_match_at_the_end_of_a_long_run_is_quick_to_find() -> None:
     started = time.process_time()
 
     assert locate("a" * 100_000 + "b", "a" * 10_000 + "b") == (90_000, 100_001)
-    assert time.process_time() - started < 2
+    assert locate("あ" * 1_000_000 + "b", "あb") == (999_999, 1_000_001)
+    assert time.process_time() - started < 1
+
+
+def test_many_quotes_from_one_long_line_are_quick_to_check() -> None:
+    # 引用ごとに長い行をそろえ直すと、行の長さ×引用の数の時間がかかる
+    line = "a" * 800_000
+    started = time.process_time()
+
+    assert all(quote_in(line, "a" * n) for n in range(10, 110))
+    assert time.process_time() - started < 1
 
 
 @pytest.mark.parametrize(

@@ -27,6 +27,7 @@ from relkb.domain.services.documents import (
     doc_locator,
     doc_number,
     doc_problems,
+    is_repeated,
     locate,
     parse_doc_id,
     quote_in,
@@ -936,7 +937,7 @@ def _edited(number: int, body: str, new: str, old: str | None) -> tuple[str, int
                 "read_doc で読み直してから呼び直す",
             ),
         )
-    if locate(body, old, span[0] + 1) is not None:
+    if is_repeated(body, old):
         raise refuse(
             "ambiguous",
             tr(

@@ -550,6 +550,9 @@ def test_edit_doc_counts_overlapping_places_as_two(kb: KnowledgeBase) -> None:
     [
         ("the ﬁnal cut", "inal", "rejected: not_found"),  # 合字の中で始まる
         ("bɔ\u0303 と読む", "bɔ", "rejected: not_found"),  # 印だけが残る
+        ("bɔ\u200b\u0303 と読む", "bɔ", "rejected: not_found"),
+        ("bɔ\u0303 と読む", "\u0303 と", "rejected: not_found"),  # 印だけを取る
+        ("ﬀf", "ff", "rejected: ambiguous"),
         ("書いた か\u3099", "書いた か", "rejected: not_found"),
         ("in " + "ﬁn " * 99 + "in", "in", "rejected: ambiguous"),
         ("in " + "ﬁn " * 100 + "in", "in", "rejected: ambiguous"),

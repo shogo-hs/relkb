@@ -9,8 +9,8 @@ Entries before 0.5.0 are in Japanese. Numbers such as #97 in them refer to the p
 ### Fixed
 
 - Checking a quote, the `find` text of `read_doc`, or the `old` text of `edit_doc` no longer freezes the server when a document repeats the same characters for a very long stretch.
-- A quote that ends in the middle of a letter, such as `か` where the document has `が` written as two characters, no longer counts as found.
-- `edit_doc` refuses an `old` text that starts or ends inside a ligature such as `ﬁ`, or right before a combining mark, instead of leaving part of the letter behind.
+- A quote that ends in `か` no longer counts as found where the document has `が` written as two characters. The same goes for other letters with marks that Unicode treats as one letter.
+- `edit_doc` refuses an `old` text that starts or ends inside a ligature such as `ﬁ`, or between a letter and its combining mark, instead of leaving part of the letter behind.
 
 ## 0.5.0 - 2026-12-23
 
