@@ -103,7 +103,7 @@ def parse_head(number: int, line: str) -> DocMeta | None:
         return None
     try:
         values = json.loads(line[len(_HEAD) : len(line) - len(_TAIL)])
-    except ValueError:
+    except ValueError, RecursionError:
         return None
     if not isinstance(values, dict):
         return None

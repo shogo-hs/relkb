@@ -1,6 +1,7 @@
 """コマンド `relkb`。"""
 
 import argparse
+import filecmp
 import json
 import math
 import os
@@ -28,7 +29,12 @@ from relkb.adapters.home import (
 )
 from relkb.adapters.outbound.doc_folder import DocFiles, place_copy
 from relkb.adapters.outbound.fastembed_embedder import EmbedderError, FastEmbedder
-from relkb.adapters.outbound.kb_folder import SnapshotFormatError, read_snapshot, write_snapshot
+from relkb.adapters.outbound.kb_folder import (
+    KbFolder,
+    SnapshotFormatError,
+    read_snapshot,
+    write_snapshot,
+)
 from relkb.adapters.outbound.relate_store import QueryError, RelateStore
 from relkb.application.services.replies import headline, local_now
 from relkb.application.use_cases.read import reading
@@ -935,23 +941,48 @@ def _import_locked(home: Home, folder: Path) -> int:
 
 
 def _import_docs(home: Home, folder: Path, snapshot: Snapshot) -> None:
-    """書き出しに入っている、主張が指す文書のうち、置き場に無いものを写す。
+    """書き出しに入っている文書を、主張から引かれていないものも含めて全部写す。写さないものは番号と理由を知らせる。
 
-    自分の `kb/` から作り直すときは写さない（人が置き場から消したまとめを、写しから戻してしまう）。
+    自分の `kb/` から作り直すときは写さず、置き場に無いまとめを知らせるだけにする（人が置き場から消したまとめを、
+    写しから戻してしまう）。
 
     Args:
         home: データの置き場。
         folder: テキストのフォルダ。
         snapshot: 取り込んだ中身。
+
+    Raises:
+        OSError: 写せないとき。
     """
-    if folder.resolve() == home.kb.resolve():
-        return
-    given = DocFiles(folder / "docs", _gone_docs(snapshot))
-    found = cited_docs(snapshot, given)
-    numbers = [n for n in found if given.meta(n) and not (home.docs / f"d{n}.md").exists()]
-    if not numbers:
-        return
-    home.docs.mkdir(mode=0o700, parents=True, exist_ok=True)
-    for number in numbers:
-        place_copy(folder / "docs" / f"d{number}.md", home.docs / f"d{number}.md")
-    print(tr(t"文書 {len(numbers)} 本を {home.docs} に写した"), file=sys.stderr)
+    own = folder.resolve() == home.kb.resolve()
+    gone = _gone_docs(snapshot)
+    copied = 0
+    left: dict[str, list[str]] = {}
+    for number in KbFolder(folder).doc_numbers():
+        source, target = folder / "docs" / f"d{number}.md", home.docs / f"d{number}.md"
+        if number in gone:
+            why = tr("消した文書なので、戻さない")
+        elif own:
+            if target.exists():
+                continue
+            why = tr(
+                "置き場に無い。人が消したものかもしれないので、自分の書き出しからは戻さない",
+                t"（戻すなら {source.parent} から {home.docs} に写す）",
+            )
+        # DocFiles は読んだ本文を溜めるので、番号ごとに作る（文書が全部入ったフォルダは数百 MB になる）
+        elif not (source.is_file() and DocFiles(source.parent).meta(number)):
+            why = tr("relkb の文書として読めない")
+        elif not target.exists():
+            home.docs.mkdir(mode=0o700, parents=True, exist_ok=True)
+            place_copy(source, target)
+            copied += 1
+            continue
+        elif filecmp.cmp(source, target, shallow=False):
+            continue
+        else:
+            why = tr("置き場に、中身の違う同じ番号の文書がある（置き場のほうを残した）")
+        left.setdefault(why, []).append(f"d{number}")
+    if copied:
+        print(tr(t"文書 {copied} 本を {home.docs} に写した"), file=sys.stderr)
+    for why, numbers in left.items():
+        print(tr(t"写さなかった文書 {tr('・').join(numbers)}: {why}"), file=sys.stderr)
