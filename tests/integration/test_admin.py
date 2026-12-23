@@ -484,7 +484,8 @@ def test_a_digest_other_than_the_current_one_is_not_executed(admin: Admin, home:
     assert answer.status == 409
     # 断りの理由は、画面を見る人向けの文に言い換える（エージェント向けの直し方の文は出さない）
     assert (
-        "提案したあとで中身が変わったか、画面を開いたあとで残すものを選び直したので、実行しなかった。"
+        "提案したあとで中身が変わったか、画面を開いたあとで消すものが変わった（残すものを選び直したか、"
+        "原文が使われた）ので、実行しなかった。"
         "画面を開き直して確かめる（中身が変わっていれば、却下して提案を出し直してもらう）。"
         "何も消していない（理由: changed）"
     ) in answer.text
@@ -1031,13 +1032,15 @@ def test_every_answer_carries_the_headers(admin: Admin) -> None:
 def test_a_changed_proposal_shows_no_approve_button(admin: Admin, home: Home) -> None:
     key = Authenticator()
     assert enroll(admin, key).status == 200
-    assert 'data-action="approve"' in send(admin, "/p/1").text
+    assert 'data-action="approve"' in keep(admin, 1, "d2").text
     with (home.docs / "d1.md").open("a", encoding="utf-8") as file:
         file.write("あとから書き足した\n")
 
     page = send(admin, "/p/1").text
 
-    assert "中身が変わったので実行できない。却下して出し直す" in page
+    # 出し直した束には「残す」を引き継がないので、引き継ぐとは書かない
+    why = '<p class="reply">中身が変わったので実行できない。却下して出し直す</p>'
+    assert page.count(why) == 2 and f"</p>{why}<h2>主張 2 件</h2>" in page
     assert 'data-action="approve"' not in page and "を消す</button>" not in page
     assert page.count("<button") == 1 and 'data-action="reject"' in page
     # 選び直しもさせない
@@ -1572,6 +1575,7 @@ def test_unchecked_items_are_kept_and_only_the_rest_is_deleted(admin: Admin, hom
         "</button></span></p>"
     ) in answer.text
     assert '<p class="state">これも残す: d1 は c3 から引かれている</p></div></li>' in answer.text
+    assert "提案のあとで使われた" not in answer.text
     size = (home.docs / "d2.md").stat().st_size
     assert (
         f"<p>消すものの合計: 主張 1 件・文書 1 本・{size:,} バイト"
@@ -1594,7 +1598,8 @@ def test_unchecked_items_are_kept_and_only_the_rest_is_deleted(admin: Admin, hom
     assert claim_ids(home) == [1, 3]
     assert sorted(path.name for path in home.docs.iterdir()) == ["d1.md"]
     first = proposals(home)[0]
-    assert (first.state, first.kept_claims, first.kept_docs) == ("executed", (3,), (1,))
+    # 提案に残るのは、人が残すにしたものだけ（c3 が引く d1 は入らない）
+    assert (first.state, first.kept_claims, first.kept_docs) == ("executed", (3,), ())
     # 残したものは、選び直しのたびではなく、承認のときに記録に残す
     assert [(c.tool, c.query) for c in calls(home) if c.client == "admin"] == [
         ("add_passkey", key.id[:12]),
@@ -1612,7 +1617,7 @@ def test_a_choice_made_after_the_challenge_deletes_nothing(admin: Admin, home: H
     answer = decide(admin, 1, credential)
 
     assert answer.status == 409
-    assert "画面を開いたあとで残すものを選び直したので、実行しなかった" in answer.text
+    assert "画面を開いたあとで消すものが変わった（残すものを選び直したか、" in answer.text
     assert "何も消していない（理由: changed）" in answer.text
     assert states(home) == ["pending", "pending"] and claim_ids(home) == [1, 2, 3]
     assert sorted(path.name for path in home.docs.iterdir()) == ["d1.md", "d2.md"]
@@ -1626,10 +1631,14 @@ def test_with_nothing_to_delete_there_is_no_approve_button(admin: Admin, home: H
     key = Authenticator()
     assert enroll(admin, key).status == 200
 
+    why = '<p class="reply">消すものが選ばれていない。承認するには、1 つ以上を「消す」にする</p>'
+    # 残す主張が頼っているだけの文書が残っていても、書くことは同じ
+    assert keep(admin, 1, "c2").status == 200 and why in keep(admin, 1, "c3").text
+
     page = keep(admin, 1, "all").text
 
     assert picks(page) == {"c2": False, "c3": False, "d1": False, "d2": False}
-    assert "消すものが選ばれていない。承認するには、1 つ以上を「消す」にする" in page
+    assert why in page
     assert 'data-action="approve"' not in page and 'data-action="reject"' in page
     assert (
         "消すものの合計: 主張 0 件・文書 0 本・0 バイト<br>残すもの: 主張 2 件・文書 2 本" in page
@@ -1700,6 +1709,117 @@ def test_a_choice_in_a_sweep_survives_paging(home: Home, clock: FakeClock) -> No
         assert "残した: 主張 0 件・文書 200 本" in done.text
         assert len(list(home.docs.iterdir())) == 200
         assert not any((home.docs / f"d{n}.md").exists() for n in (201, 202, 203))
+
+
+def test_originals_used_after_a_sweep_are_named_and_the_rest_can_be_approved(
+    home: Home, clock: FakeClock
+) -> None:
+    with running(home, clock, old_pages(203)) as handle:
+        key = Authenticator()
+        assert enroll(handle, key).status == 200
+        assert send(handle, "/sweep", {}).status == 200
+        assert "使われた" not in send(handle, "/p/1").text
+        before = signed(handle, key, 1, "approve")
+        for name in ("d2", "d202"):
+            assert private_call(handle.private, "read_doc", {"doc": name})[0] is False
+
+        # 使われる前の画面での署名では、何も消さない
+        assert "理由: changed" in decide(handle, 1, before).text
+        assert len(list(home.docs.iterdir())) == 203
+        # どのページにも、どの原文が残るのかを、カードへのリンクで出す
+        first, second = (send(handle, f"/p/1?page={n}").text for n in (1, 2))
+        for page in (first, second):
+            assert (
+                "<p>提案のあとで使われた（読まれた・取り直された・引かれた）原文 2 本は、今回は消さずに残す: "
+                '<a href="/p/1?page=1#pick-d2">d2</a>、<a href="/p/1?page=2#pick-d202">d202</a></p>'
+            ) in page
+            assert ">承認して、文書 201 本を消す（残す 文書 2 本）</button>" in page
+        assert [name for name, on in picks(first).items() if not on] == ["d2"]
+        assert picks(second) == {"d201": True, "d202": False, "d203": True}
+        assert '<p class="state">これも残す: d202 は提案のあとで使われた' in second
+
+        done = decide(handle, 1, signed(handle, key, 1, "approve"))
+
+        assert "提案 x1 を実行した（主張 0 件・文書 201 本を消し、痕跡を残した）" in done.text
+        assert sorted(path.name for path in home.docs.iterdir()) == ["d2.md", "d202.md"]
+
+
+def test_a_sweep_with_only_kept_and_used_originals_does_not_ask_to_delete_the_kept_ones(
+    home: Home, clock: FakeClock
+) -> None:
+    with running(home, clock, old_pages(3)) as handle:
+        assert enroll(handle, Authenticator()).status == 200
+        assert send(handle, "/sweep", {}).status == 200
+        for name in ("d1", "d2"):
+            assert private_call(handle.private, "read_doc", {"doc": name})[0] is False
+
+        page = keep(handle, 1, "d3").text
+
+        # 「消す」にできるのは、人が残すと決めた d3 だけ。それを「消す」にするようには言わない
+        why = (
+            '<p class="reply">消すものが無い（どれも、「残す」にしたか、提案のあとで使われた）。'
+            "却下して、必要なら掃除の提案を作り直す</p>"
+        )
+        # 理由は、合計のすぐ下と、ボタンの上に出す（あいだに 200 件までの文書が並ぶ）
+        assert page.count(why) == 2 and page.index(why) < page.index("<h2>")
+        assert "1 つ以上を「消す」にする" not in page
+        assert 'data-action="approve"' not in page and 'data-action="reject"' in page
+
+
+def test_originals_kept_before_start_as_kept_and_are_named(home: Home, clock: FakeClock) -> None:
+    with running(home, clock, old_pages(52)) as handle:
+        key = Authenticator()
+        assert enroll(handle, key).status == 200
+        assert send(handle, "/sweep", {}).status == 200
+        page = keep(handle, 1, "all").text
+        assert page.count('<p class="state">残す</p>') == 52 and "前の提案" not in page
+        assert "消すものが選ばれていない。承認するには、1 つ以上を「消す」にする" in page
+        # d52 だけは、残すのをやめる
+        assert "前の提案" not in drop(handle, key, 1, "d52").text
+        assert decide(handle, 1, signed(handle, key, 1, "reject")).status == 200
+
+        made = send(handle, "/sweep", {}).text
+
+        assert (
+            "提案 x2 を作った（原文 52 本）\n"
+            "うち 51 本は、前の提案で「残す」にしたので、初めから「残す」にした</p>"
+        ) in made
+        page = send(handle, "/p/2").text
+        assert [name for name, on in picks(page).items() if on] == ["d52"]
+        links = [f'<a href="/p/2?page=1#pick-d{n}">d{n}</a>' for n in range(1, 52)]
+        assert (
+            "残すもの: 主張 0 件・文書 51 本</p>"
+            "<p>前の提案で「残す」にした原文 51 本は、初めから「残す」にしてある: "
+            f"{'、'.join(links[:50])}、ほか 1 本</p>"
+        ) in page
+        assert page.count('<p class="state">残す（前の提案から引き継いだ）</p>') == 51
+        assert "「消す」に戻してある" not in page and "「残す」にしていた" not in page
+        # 署名して「消す」に戻したものは、戻したものとして出す
+        back = drop(handle, key, 2, "d3").text
+        assert (
+            "<p>前の提案で「残す」にした原文 50 本は、初めから「残す」にしてある: "
+            f"{'、'.join(links[:2] + links[3:])}</p>"
+            f"<p>前の提案で「残す」にした原文 1 本は、「消す」に戻してある: {links[2]}</p>"
+        ) in back
+        assert [name for name, on in picks(back).items() if on] == ["d3", "d52"]
+        assert back.count('<p class="state">前の提案では「残す」にしていた</p></div></li>') == 1
+        # まとめて「消す」に戻しても、どれを残していたかは分かる（使われたので今回は消えない d4 も）
+        assert private_call(handle.private, "read_doc", {"doc": "d4"})[0] is False
+        assert keep(handle, 2, "all").status == 200
+        back = drop(handle, key, 2, "all").text
+        assert (
+            "<p>前の提案で「残す」にした原文 51 本は、「消す」に戻してある: "
+            f"{'、'.join(links[:50])}、ほか 1 本</p>"
+        ) in back
+        assert back.count('<p class="state">前の提案では「残す」にしていた</p></div></li>') == 50
+        # 中身が変わって出し直すときも、「残す」が引き継がれると、画面の上と下の両方に書く
+        with (home.docs / "d1.md").open("a", encoding="utf-8") as file:
+            file.write("あとから書き足した\n")
+        why = '<p class="reply">中身が変わったので実行できない。却下して出し直す'
+        assert send(handle, "/p/2").text.count(f"{why}</p>") == 2
+        page = keep(handle, 2, "d2").text
+        why += "（「残す」にした原文は、次の掃除でも「残す」から始まる）</p>"
+        assert page.count(why) == 2 and page.index(why) < page.index("<h2>")
 
 
 @pytest.mark.parametrize(
@@ -1804,7 +1924,11 @@ def test_a_signature_to_widen_is_bound_to_its_proposal_items_and_screen(
     credential = drop_signed(admin, key, 1, "c2")
     assert keep(admin, 1, "c3").status == 200
     stale = send(admin, "/p/1/decide", {"credential": credential})
-    assert stale.status == 409 and "「消す」に戻さなかった" in stale.text
+    assert stale.status == 409
+    assert (
+        '<p class="reply">画面を開いたあとで、消すものか中身が変わったので、「消す」に戻さなかった。'
+        "画面を開き直して確かめる</p>"
+    ) in stale.text
     assert [(p.kept_claims, p.kept_docs) for p in proposals(home)] == [((2, 3), (2,)), chosen[1]]
     # 戻るのは、challenge を取ったときに名指した対象だけ（本体に別の対象を足しても見ない）
     credential = drop_signed(admin, key, 2, "c2")
@@ -1879,7 +2003,7 @@ def test_what_a_signature_does_is_fixed_when_its_challenge_is_issued(
 
     assert done.status == 200 and "提案 x1 を実行した（主張 1 件・文書 1 本を消し" in done.text
     first = proposals(home)[0]
-    # c3 が出所にしている d1 も、残したものとして残る
-    assert (first.state, first.kept_claims, first.kept_docs) == ("executed", (3,), (1,))
+    # c3 が出所にしている d1 も残る
+    assert (first.state, first.kept_claims, first.kept_docs) == ("executed", (3,), ())
     assert claim_ids(home) == [1, 3]
     assert sorted(path.name for path in home.docs.iterdir()) == ["d1.md"]

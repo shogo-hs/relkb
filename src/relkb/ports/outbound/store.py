@@ -273,7 +273,6 @@ class Store(Protocol):
         reason: str,
         by: str | None = None,
         call: NewCall | None = None,
-        kept: tuple[Sequence[int], Sequence[int]] | None = None,
     ) -> list[Tombstone]:
         """閉じた主張を関係ごと消し、消した主張と文書の痕跡を残す。全部入るか、どれも入らない（ADR 0038）。
 
@@ -288,7 +287,6 @@ class Store(Protocol):
             reason: 消した理由。
             by: 承認した人の識別。提案に、決めた人として書く。
             call: この呼び出しの記録（承認画面からの実行）。同じトランザクションで書く。None なら書かない。
-            kept: 提案のうち消さなかった主張と文書の番号。提案に書く。None なら書かない。
 
         Returns:
             作った痕跡。種類と番号の順。
@@ -305,7 +303,7 @@ class Store(Protocol):
         """消す提案を作る。提案と呼び出しの記録が、両方入るか、どちらも入らない（ADR 0038）。
 
         Args:
-            proposal: 検査を通った提案。
+            proposal: 検査を通った提案。carried_docs は、初めから「残す」にする。
             call: この呼び出しの記録。ツールの呼び出しでない（承認画面が出す）なら None。
 
         Returns:

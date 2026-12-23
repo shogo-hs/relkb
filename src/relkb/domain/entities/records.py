@@ -3,7 +3,7 @@
 欄の並びは、テキストの書き出しのキーの順になる。並べ替えると書き出しの差分が出る。
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 # 推論は、根拠にした主張が閉じたら印が付くように、根拠の主張を必ず持つ（ADR 0035）
 KINDS = {
@@ -126,6 +126,8 @@ class NewProposal:
     docs: tuple[int, ...]
     # 対象の中身の指紋（SHA-256 の 16 進）。実行の直前に作り直して照らす
     digest: str
+    # 前の提案で人が「残す」にしていたので、初めから「残す」で入れる文書の番号。小さい順
+    carried_docs: tuple[int, ...] = field(default=(), kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -138,8 +140,8 @@ class Proposal(NewProposal):
     # 実行か却下を決めた日時と、決めた人の識別。pending なら None
     decided_at: str | None
     decided_by: str | None
-    # 人が承認画面で「残す」にした主張と文書の番号（提案の中のものだけ。小さい順）。実行したあとは、
-    # 依存で残したものも含めて、消さなかったものの全部
+    # 人が「残す」にした主張と文書の番号（提案の中のものだけ。小さい順）。文書は carried_docs から始まる。
+    # 自動で残したものは入れない（次の掃除が、人の判断として引き継ぐ）
     kept_claims: tuple[int, ...] = ()
     kept_docs: tuple[int, ...] = ()
 

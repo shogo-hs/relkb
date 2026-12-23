@@ -7,7 +7,7 @@
 import hashlib
 import json
 from collections.abc import Callable, Collection, Mapping, Sequence, Set
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta
 
 from relkb.application.services.checks import Reader, record_rejection
@@ -39,7 +39,8 @@ from relkb.ports.outbound.ops_store import OpsStore
 from relkb.ports.outbound.publisher import Publisher
 from relkb.ports.outbound.store import NotPurgeableError, Store
 
-# 提案の期限（日）。過ぎたら実行しない。仮の値で、使って決める
+# 提案の期限（日）。過ぎたら実行しない。仮の値で、使って決める。SWEEP_DAYS より長くすると、承認を待つあいだに
+# 読まれて残すことになった原文が、期限の前に「消す」へ戻る
 PROPOSAL_DAYS = 7
 # 原文を取って（取り直して）から掃除の候補にするまでの日数。取ってすぐの原文は、まだ主張から引かれていないだけかもしれない
 SWEEP_DAYS = 7
@@ -154,6 +155,9 @@ class ProposeSweep:
         Raises:
             Rejected: 本文の読めないまとめがあるとき（unreadable_note。安全のため候補を出さない）。
         """
+        problem = _unreadable(self._docs)
+        if problem is not None:
+            raise Rejected([problem])
         now = self._clock()
         snapshot = self._store.snapshot(with_calls=False)
         return sweep_candidates(snapshot, self._docs, now, _used(self._store, now))
@@ -177,13 +181,15 @@ class ProposeSweep:
     def __call__(self, caller: Caller) -> Reply:
         """今の掃除の候補を固定して、提案を 1 件作る。作ったか断ったら、呼び出しの記録にも残す。
 
+        前の提案で人が「残す」にした原文は、初めから「残す」で入れる（_kept）。
+
         Args:
             caller: 提案を出した相手（承認画面）。
 
         Returns:
-            提案の番号と件数。承認待ちの掃除の提案があるか、候補が無ければ、提案を作らずにそう返す
-            （同じ原文を指す提案を重ねて作らせない）。本文の読めないまとめがあれば、提案を作らずに断る
-            （unreadable_note）。
+            提案の番号と件数と、初めから「残す」にした本数。承認待ちの掃除の提案があるか、候補が無ければ、
+            提案を作らずにそう返す（同じ原文を指す提案を重ねて作らせない）。本文の読めないまとめがあれば、
+            提案を作らずに断る（unreadable_note）。
         """
         now = self._clock()
         waiting = self.waiting()
@@ -206,8 +212,15 @@ class ProposeSweep:
         if not numbers:
             return Reply(ok=True, text=tr("引かれていない原文は無い（提案は作らなかった）"))
         proposal = _new(caller.client, "sweep", sweep_reason(), (), numbers, {}, self._docs, now)
-        number = self._store.add_proposal(proposal, call("ok"))
-        return Reply(ok=True, text=tr(t"提案 x{number} を作った（原文 {len(numbers)} 本）"))
+        kept = _kept(self._store.proposals())
+        carried = tuple(n for n in numbers if n in kept)
+        number = self._store.add_proposal(replace(proposal, carried_docs=carried), call("ok"))
+        text = tr(t"提案 x{number} を作った（原文 {len(numbers)} 本）")
+        if carried:
+            text += tr(
+                t"\nうち {len(carried)} 本は、前の提案で「残す」にしたので、初めから「残す」にした"
+            )
+        return Reply(ok=True, text=text)
 
 
 class ExecuteProposal:
@@ -239,13 +252,12 @@ class ExecuteProposal:
     def __call__(self, caller: Caller, number: int, seen: str, by: str) -> Reply:
         """提案を確かめ直してから、人が残さなかった主張と文書を消して痕跡を残す。
 
-        消すのは、提案から、人が残すにしたものと、それが引いている・指しているもの（select）を除いた残り。
-        確かめるのは、未決で期限内か・提案の全部の中身の指紋を作り直して保存した指紋に一致するか・消すものの
-        指紋が人が見た指紋に一致するか・消すものが 1 つはあるか・断る条件に今も当たらないか・掃除なら消す原文が
-        今も全部候補か。外れたら何も変えない。通れば、保存先の 1 トランザクション（主張を消し、痕跡を作り、
-        提案を実行済みにして残したものを書き、呼び出しを記録する）→ 文書のファイルを消す → 書き出しとまとめの
-        写しの削除、の順。保存先が確定したあとのファイルと書き出しの失敗は、返事に添えて先へ進む（残った
-        ファイルと写しは次の起動で消す）。断ったときも、呼び出しの記録に残す。
+        消すのは、提案から、人が残すにしたものと、自動で残すもの（select）を除いた残り。確かめるのは、未決で
+        期限内か・提案の全部の中身の指紋を作り直して保存した指紋に一致するか・消すものの指紋が人が見た指紋に
+        一致するか・消すものが 1 つはあるか・断る条件に今も当たらないか。外れたら何も変えない。通れば、保存先の
+        1 トランザクション（主張を消し、痕跡を作り、提案を実行済みにし、呼び出しを記録する）→ 文書のファイルを
+        消す → 書き出しとまとめの写しの削除、の順。保存先が確定したあとのファイルと書き出しの失敗は、返事に
+        添えて先へ進む（残ったファイルと写しは次の起動で消す）。断ったときも、呼び出しの記録に残す。
 
         Args:
             caller: 呼んだ相手（承認画面）。
@@ -280,7 +292,6 @@ class ExecuteProposal:
                 reason=proposal.reason,
                 by=by,
                 call=call("ok"),
-                kept=kept,
             )
         except NotPurgeableError as error:
             problem = refuse("not_purgeable", tr(t"{error}。何も消していない。提案を出し直す"))
@@ -315,19 +326,19 @@ class ExecuteProposal:
             実行してよい提案と、そのうち消すもの。
 
         Raises:
-            Rejected: 無い・決めた・期限切れの提案、中身か選び方が変わった（changed）、消すものが無い
-                （nothing_selected）、断る条件に当たる、掃除で消す原文が今は候補でない（not_candidate）とき。
+            Rejected: 無い・決めた・期限切れの提案、中身か消すものが変わった（changed）、消すものが無い
+                （nothing_selected）、断る条件に当たるとき。
         """
         proposal = _open_proposal(self._store, number, now)
         snapshot = self._store.snapshot(with_calls=False)
         found = {claim.id: claim for claim in snapshot.claims}
-        chosen = select(snapshot, self._docs, proposal)
+        chosen = select(self._store, snapshot, self._docs, proposal, now)
         rows = _rows(proposal.claims, found, proposal.docs, self._docs)
         if _digest(rows) != proposal.digest or _digest(rows, chosen) != seen:
             raise refuse(
                 "changed",
                 tr(
-                    t"x{number} の中身か、残すものの選び方が、提案したときか承認画面で見たときと違うので消さない。",
+                    t"x{number} の中身か消すものが、提案したときか承認画面で見たときと違うので消さない。",
                     "承認画面を開き直して確かめる（中身が変わっていれば、提案を出し直す）",
                 ),
             )
@@ -336,19 +347,6 @@ class ExecuteProposal:
                 "nothing_selected", tr(t"x{number} で消すものが 1 つも選ばれていないので消さない")
             )
         check(snapshot, self._ops, self._docs, chosen.claims, chosen.docs, kind=proposal.kind)
-        if proposal.kind == "sweep":
-            now_candidates = set(
-                sweep_candidates(snapshot, self._docs, now, _used(self._store, now))
-            )
-            stale = [f"d{n}" for n in chosen.docs if n not in now_candidates]
-            if stale:
-                raise refuse(
-                    "not_candidate",
-                    tr(
-                        t"{tr('、').join(stale)} は今は掃除の候補でない（同じ取得元の新しい版・この {SWEEP_DAYS} 日に",
-                        "読まれたか取り直された、など）ので消さない。提案を出し直す",
-                    ),
-                )
         return proposal, chosen
 
 
@@ -444,7 +442,7 @@ class RejectProposal:
             proposal = _undecided(self._store, number)
         except Rejected as rejected:
             return record_rejection(self._store, call, rejected)
-        # 却下のときに選んであった残すものも、記録に残す（何も消さないので、依存で残すものは数えない）
+        # 却下のときに選んであった残すものも、記録に残す（何も消さないので、自動で残すものは数えない）
         left = _left(proposal.kept_claims, proposal.kept_docs)
         self._store.reject_proposal(number, at=stamp, by=by, call=call("ok"))
         return Reply(ok=True, text=tr(t"提案 x{number} を却下した（何も消していない）"))
@@ -452,16 +450,17 @@ class RejectProposal:
 
 @dataclass(frozen=True)
 class Selection:
-    """提案のうち、実際に消すものと、依存で残すもの。"""
+    """提案のうち、実際に消すものと、自動で残すもの。"""
 
-    # 消す主張の id と文書の番号（提案 − 人が残すにしたもの − 依存で残すもの）。小さい順
+    # 消す主張の id と文書の番号（提案 − 人が残すにしたもの − 自動で残すもの）。小さい順
     claims: tuple[int, ...] = ()
     docs: tuple[int, ...] = ()
-    # 人は消すにしたが、残すものが引いている・指しているので残すもの（`c2`・`d5` → 理由の文）
+    # 人は消すにしたが、残すものが引いている・指しているか、掃除で提案のあとに使われたので残すもの
+    # （`c2`・`d5` → 理由の文）
     held: Mapping[str, str] = field(default_factory=dict)
 
     def kept(self, proposal: Proposal) -> tuple[tuple[int, ...], tuple[int, ...]]:
-        """提案のうち、消さないものを返す（人が残すにしたものと、依存で残すもの）。
+        """提案のうち、消さないものを返す（人が残すにしたものと、自動で残すもの）。
 
         Args:
             proposal: 提案。
@@ -490,7 +489,7 @@ class ProposalView:
     digest: str
     # 提案の全部の、今の中身の指紋
     whole: str
-    # 提案のうち消すものと、依存で残すもの
+    # 提案のうち消すものと、自動で残すもの
     chosen: Selection
     # 期限を過ぎていれば真
     expired: bool
@@ -567,14 +566,15 @@ class ShowProposals:
             if (meta := self._docs.meta(n)) is not None
         )
         found = {claim.id: claim for claim in claims}
-        # 何も残さないなら、依存を見るための保存先の全部の読み出しは要らない
-        kept = proposal.kept_claims or proposal.kept_docs
+        now = self._clock()
+        # 何も残さない束なら、依存を見るための保存先の全部の読み出しは要らない（掃除は、今も候補かをいつも見る）
         chosen = (
-            select(self._store.snapshot(with_calls=False), self._docs, proposal)
-            if kept
+            select(self._store, self._store.snapshot(with_calls=False), self._docs, proposal, now)
+            if proposal.kind == "sweep" or proposal.kept_claims or proposal.kept_docs
             else Selection(proposal.claims, proposal.docs)
         )
-        # ponytail: 開くたび・選び直すたびに全部の文書のファイルを読む。遅くなったら、文書ごとの指紋を持つ
+        # ponytail: 開くたび・選び直すたびに全部の文書のファイルを読む（掃除は、今も候補かを見るためにもう 1 回）。
+        # 遅くなったら、文書ごとの指紋を持つ
         rows = _rows(proposal.claims, found, proposal.docs, self._docs)
         dropped = set(chosen.docs)
         return ProposalView(
@@ -583,7 +583,7 @@ class ShowProposals:
             docs=docs,
             size=sum(size for meta, size in docs if meta.id in dropped),
             digest=_digest(rows, chosen),
-            expired=to_stamp(self._clock()) > proposal.expires_at,
+            expired=to_stamp(now) > proposal.expires_at,
             # 知らせは、実際に消す主張で数える（置き換え元を残すなら、それは消す束の外になる）
             replaced=tuple(
                 replaced_outside(
@@ -595,24 +595,62 @@ class ShowProposals:
         )
 
 
-def select(snapshot: Snapshot, docs: DocStore, proposal: Proposal) -> Selection:
-    """提案のうち実際に消すものを決める。人が残すにしたものと、それが頼っているものを除く。
+def _kept(proposals: Sequence[Proposal]) -> set[int]:
+    """前の提案で、人が「残す」にしたままの文書を返す。いちばん新しい人の判断に従う。
 
+    初めから「残す」で入れたのに残っていないものは、人が署名して外した。それ以外の「残す」になっていないものは、
+    判断と数えない（束と、前の版の掃除は、前の「残す」を引き継いでいない）。
+
+    Args:
+        proposals: 提案の全部（状態は問わない）。番号の小さい順。
+
+    Returns:
+        文書の番号。
+    """
+    kept: set[int] = set()
+    for proposal in proposals:
+        kept = kept.difference(proposal.carried_docs).union(proposal.kept_docs)
+    return kept
+
+
+def select(
+    store: Store, snapshot: Snapshot, docs: DocStore, proposal: Proposal, now: datetime
+) -> Selection:
+    """提案のうち実際に消すものを決める。人が残すにしたものと、自動で残すものを除く。
+
+    掃除で自動で残すのは、提案のあとで使われて、今は掃除の候補でない原文（sweep_candidates）。
+
+    束で自動で残すのは、人が残すにしたものが頼っているもの。
     頼っているものは、残す主張が出所にしている文書（同じ取得元の別の版を含む）・残すまとめが本文に書いている
     文書・残す主張が根拠か置き換え元として指している主張。断る条件（still_cited・depended_on）と同じ関数で、
     残すものからの参照だけを見る。新しく残すものが出なくなるまで繰り返す（残すことになったものが、さらに別の
     ものに頼っていることがある）。提案の外からの参照はここでは見ない（実行のときに check が断る）。
 
     Args:
+        store: 主張の保存先。呼び出しの記録から、使われた文書を読む。
         snapshot: 保存先の中身。
         docs: 文書の置き場。
         proposal: 提案（人が残すにしたものを持つ）。
+        now: 今の日時。
 
     Returns:
-        消すものと、依存で残すものの理由。
+        消すものと、自動で残すものの理由。
     """
     out_claims = set(proposal.kept_claims) & set(proposal.claims)
     out_docs = set(proposal.kept_docs) & set(proposal.docs)
+    if proposal.kind == "sweep":
+        unused = set(sweep_candidates(snapshot, docs, now, _used(store, now)))
+        left = [n for n in proposal.docs if n not in out_docs]
+        return Selection(
+            docs=tuple(n for n in left if n in unused),
+            held={
+                f"d{n}": tr(
+                    t"d{n} は提案のあとで使われた（読まれた・取り直された・引かれたのどれか）"
+                )
+                for n in left
+                if n not in unused
+            },
+        )
     by_id = {claim.id: claim for claim in snapshot.claims}
     notes = set(docs.notes())
     held: dict[str, str] = {}
@@ -680,6 +718,7 @@ def sweep_candidates(
     ものも含む）からも URL と `doc:d<番号>` のどちらでも引かれておらず、どのまとめの本文にも `doc:d<番号>` か
     URL で書かれておらず、この SWEEP_DAYS 日に fetch_doc・read_doc に渡されておらず、全部の版が原文で最後に
     確かめた日時の形が正しく、その最大が SWEEP_DAYS 日以上前のもの。渡された本文（given）の版は候補にしない。
+    本文の読めないまとめがどの原文を書いているかは分からないので、消す前に別に断る（_unreadable）。
 
     Args:
         snapshot: 保存先の中身（主張と出所）。
@@ -689,13 +728,7 @@ def sweep_candidates(
 
     Returns:
         原文の番号。小さい順。
-
-    Raises:
-        Rejected: 本文の読めないまとめがあるとき（unreadable_note。どの原文を書いているか分からない）。
     """
-    problem = _unreadable(docs)
-    if problem is not None:
-        raise Rejected([problem])
     held = set(_references(snapshot, docs, frozenset(), frozenset())) | _touched(docs, used)
     before = to_stamp(now - timedelta(days=SWEEP_DAYS))
     origins = {meta.origin for n in docs.originals() if (meta := docs.meta(n)) and meta.origin}
@@ -914,20 +947,14 @@ def _rows(
         docs: 文書の置き場。無い文書は「無い」として入る。
 
     Returns:
-        主張は番号・本文・閉じた日時・引用の数、文書は番号・版・最後に書き換えた（確かめた）日時・大きさ・
-        ファイルの中身の SHA-256 の行。どちらも番号の順。
+        主張は番号・本文・閉じた日時・引用の数、文書は番号と中身（_content）の行。どちらも番号の順。
     """
     return {
         "claims": [
             [i, c.text, c.closed_at, len(c.cites)] if (c := found.get(i)) is not None else [i, None]
             for i in sorted(claims)
         ],
-        "docs": [
-            [n, m.rev, m.updated_at, docs.size(n), _content(docs, n)]
-            if (m := docs.meta(n)) is not None
-            else [n, None]
-            for n in sorted(numbers)
-        ],
+        "docs": [[n, *_content(docs, n)] for n in sorted(numbers)],
     }
 
 
@@ -944,22 +971,43 @@ def _digest(rows: Mapping[str, list[list[object]]], only: Selection | None = Non
     if only is not None:
         chosen = {"claims": set(only.claims), "docs": set(only.docs)}
         rows = {kind: [row for row in rows[kind] if row[0] in chosen[kind]] for kind in rows}
-    text = json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
-    return hashlib.sha256(text.encode()).hexdigest()
+    # ASCII に逃がす。手で直した 1 行目に、文字として書けない符号（片割れのサロゲート）があっても落ちない
+    return _sha256(json.dumps(rows, separators=(",", ":")))
 
 
-def _content(docs: DocStore, number: int) -> str | None:
-    """文書のファイルの中身の指紋を返す（1 行目の欄を変えずに本文だけ直されても、指紋が変わる）。
+def _content(docs: DocStore, number: int) -> list[object]:
+    """文書の中身を、指紋の行に入れる形にする。ファイルを読み直すので、手で直されても気づく。
+
+    最後に確かめた（書き換えた）日時は入れない。原文では、中身が同じ取り直しでも進み、承認画面にも出さない
+    （使われたことは、掃除の候補かどうかで見る）。まとめでは、書き換えれば版も進む。ファイルの大きさと 1 行目の
+    書き方も、取り直すと版の欄が足されて変わることがあるので、読めるときは入れない（ADR 0038）。
 
     Args:
         docs: 文書の置き場。
         number: 文書の番号。
 
     Returns:
-        ファイルの中身の SHA-256（16 進）。読めなければ None。
+        日時のほかの欄と、本文の SHA-256（16 進）。1 行目か本文が読めなければ、ファイルの大きさと、ファイル
+        全体の SHA-256（文字として読めなければ None）。ファイルが無ければ、どちらも None。
     """
-    text = docs.file_text(number)
-    return None if text is None else hashlib.sha256(text.encode()).hexdigest()
+    found = docs.read(number)
+    if found is None:
+        text = docs.file_text(number)
+        return [docs.size(number), None if text is None else _sha256(text)]
+    meta, body = found
+    return [asdict(replace(meta, updated_at="")), _sha256(body)]
+
+
+def _sha256(text: str) -> str:
+    """文の SHA-256 を返す。
+
+    Args:
+        text: 文。
+
+    Returns:
+        16 進の 64 字。
+    """
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def _undecided(store: Store, number: int) -> Proposal:
@@ -1221,7 +1269,7 @@ def _references(
 
     主張の出所は `transfer.cited_by` と同じに読む（`doc:d<番号>` とその文書、URL とその取得元の原文の全部の版）。
     まとめの本文は、`doc:d<番号>`（全角・大文字もそろえる）と、URL（取得元の形にそろえる）を見る。読めない本文は
-    呼ぶ前に断っておく（_unreadable）。
+    何も書いていないと読むので、消す前に別に断る（_unreadable）。
 
     Args:
         snapshot: 保存先の中身（閉じた主張も含む）。
