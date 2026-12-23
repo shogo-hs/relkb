@@ -65,6 +65,52 @@ def test_joined_word_is_also_indexed_by_parts() -> None:
     assert index_tokens("relate 1.2.0") == ["relate", "1", "2", "0", "1qdq2qdq0"]
 
 
+def test_names_inside_a_joined_word_are_indexed_as_one_word_each() -> None:
+    parts = ["github", "com", "acme", "notes", "app"]
+    # 全体、`/` で区切った一部、隣り合う 2 つの続き。記号の無い一部（acme）は、部品に入っているので足さない
+    names = ["github.com/acme/notes-app", "github.com", "notes-app", "github.com/acme"]
+    joined = [query_tokens(name)[0] for name in [*names, "acme/notes-app"]]
+    assert index_tokens("github.com/acme/notes-app") == [*parts, *joined]
+    assert index_tokens("24/7") == ["24", "7", "24qlq7"]
+
+
+def test_a_version_is_indexed_with_and_without_the_leading_v() -> None:
+    assert index_tokens("v1.2") == ["v1", "2", "v1qdq2", "1qdq2"]
+    assert index_tokens("tool/v1.2") == [
+        *["tool", "v1", "2"],
+        *["toolqlqv1qdq2", "toolqlq1qdq2", "v1qdq2", "1qdq2"],
+    ]
+    # 版の頭ではない v は落とさない
+    assert index_tokens("v2 dev1.2") == ["v2", "dev1", "2", "dev1qdq2"]
+
+
+@pytest.mark.parametrize(
+    ("text", "query", "found"),
+    [
+        ("acme/notes-app は、ノートの整理に使う", "notes-app", True),
+        ("https://github.com/acme/notes を読む", "acme/notes", True),
+        ("src/app/home.py を直した", "home.py", True),
+        ("acme/tool/releases/tag/v1.2.3", "1.2.3", True),
+        # 版は、どちらの側に v が付いていても同じ版
+        ("v1.2.3 で直った", "1.2.3", True),
+        ("1.2.3 で直った", "v1.2.3", True),
+        ("tool-1.2.3 を入れる", "tool-v1.2.3", True),
+        ("v0.5 で直った", "0.5", True),
+        ("v0.5 で直った", "v0.5", True),
+        # 数が 2 つだけの版は、小数と見分けがつかないので、v の無い数には当てない
+        ("0.5 秒で返る", "v0.5", False),
+        ("v1.2.3 で直った", "1.2.30", False),
+        ("v1.2.3 で直った", "2.3", False),
+        ("acme/notes-app は、ノートの整理に使う", "app", True),
+        ("acme/notes-app は、ノートの整理に使う", "acme/notes", False),
+        ("24/7 で動く", "2/7", False),
+    ],
+)
+def test_a_name_or_a_version_is_found_by_itself(text: str, query: str, found: bool) -> None:
+    (term,) = search_terms(query)
+    assert (term in map(stem, index_tokens(text))) is found
+
+
 def test_version_query_does_not_share_a_token_with_another_version() -> None:
     assert not set(query_tokens("1.2.0")) & set(index_tokens("1.0.1"))
 

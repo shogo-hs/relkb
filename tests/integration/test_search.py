@@ -394,6 +394,17 @@ def test_a_document_number_does_not_hit_a_claim_about_another_document(kb: Knowl
     assert ids(kb.search(CALLER, "doc:d3").text) == ["c1"]
 
 
+def test_a_name_or_a_version_finds_every_claim_that_writes_it(kb: KnowledgeBase) -> None:
+    kb.remember(CALLER, fact("acme/notes-app は、ノートを整理するスキルの集まりである"))
+    kb.remember(CALLER, fact("名前の似た notes-app というパッケージは、別の作者が公開している"))
+    kb.remember(CALLER, fact("sample-tool の v0.11.4 で、起動が 2 倍速くなった"))
+    kb.remember(CALLER, fact("other-tool の 0.11.4 は、設定の読み方が変わった"))
+
+    assert sorted(ids(kb.search(CALLER, "notes-app").text)) == ["c1", "c2"]
+    for version in ("0.11.4", "v0.11.4"):
+        assert sorted(ids(kb.search(CALLER, version).text)) == ["c3", "c4"]
+
+
 def test_a_version_does_not_match_another_one_that_shares_its_digits(kb: KnowledgeBase) -> None:
     kb.remember(CALLER, fact("relate の最新の版は 1.0.1"))
     kb.remember(CALLER, fact("relkb は relate 1.2.0 を使う"))

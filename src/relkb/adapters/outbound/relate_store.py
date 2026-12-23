@@ -46,8 +46,8 @@ _ASCII_TERM = re.compile(r"[0-9a-z]+")
 _NOT_ADOPTED = "still carries the legacy"
 
 
-# 全文索引の欄（terms）の作り方の版。語のそろえ方（tokenize.stem）や置き換え方を変えたら上げる
-TERMS_VERSION = 2
+# 全文索引の欄（terms）の作り方の版。語の区切り方やそろえ方（tokenize の index_tokens・stem）、置き換え方を変えたら上げる
+TERMS_VERSION = 3
 # この語数までは、当たりの割合を relate の中で数える方が、欄を取り出して数えるより速い（約 6,000 件の主張で実測）
 _FEW_TERMS = 40
 
@@ -267,7 +267,7 @@ class RelateConnection:
     def _fill_terms(self) -> None:
         """全文索引の欄（terms）を、語の並びから作って足す。
 
-        作り方の版（TERMS_VERSION）が保存先の印と違えば、全部を作り直す（relkb 0.4 までの保存先）。同じなら、
+        作り方の版（TERMS_VERSION）が保存先の印と違えば、全部を作り直す（relkb 0.5.3 までの保存先）。同じなら、
         欄の無いノードにだけ足す（手で足したノードなど）。
         """
         label, source = self.FULLTEXT

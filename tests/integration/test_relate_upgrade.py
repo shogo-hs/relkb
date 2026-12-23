@@ -152,7 +152,14 @@ def test_a_store_written_before_word_forms_is_reindexed_once(home: Home, clock: 
         kb.close()
 
 
-def test_words_split_by_an_old_rule_are_split_again(home: Home, clock: FakeClock) -> None:
+# 区切り方の印が無い保存先（relkb 0.4 まで）と、前の区切り方の印がある保存先（relkb 0.5.3 まで）
+old_marks = pytest.mark.parametrize("mark", ["REMOVE m.terms_version", "SET m.terms_version = 2"])
+
+
+@old_marks
+def test_words_split_by_an_old_rule_are_split_again(
+    home: Home, clock: FakeClock, mark: str
+) -> None:
     about = [
         {"name": "Müller", "definition": "A person"},
         {"name": "Rollout", "definition": "A rollout"},
@@ -165,7 +172,7 @@ def test_words_split_by_an_old_rule_are_split_again(home: Home, clock: FakeClock
     # relkb 0.4 は、アクセント付きの字で語を切っていた
     conn = relate.connect(str(home.store))
     conn.execute("MATCH (c:Claim {id: 1}) SET c.text_index = 'the caf é opens at noon m ü ller'")
-    conn.execute("MATCH (m:Meta) REMOVE m.terms_version")
+    conn.execute(f"MATCH (m:Meta) {mark}")
     conn.close()
 
     kb = open_knowledge_base(home, clock)
@@ -180,7 +187,8 @@ def test_words_split_by_an_old_rule_are_split_again(home: Home, clock: FakeClock
         kb.close()
 
 
-def test_procedures_split_by_an_old_rule_are_split_again(tmp_path: Path) -> None:
+@old_marks
+def test_procedures_split_by_an_old_rule_are_split_again(tmp_path: Path, mark: str) -> None:
     step = NewStep(name="Отчёт", skill="", body="Send the résumé", result="ok", ops=())
     draft = NewProcedure(
         task="Москва",
@@ -194,7 +202,7 @@ def test_procedures_split_by_an_old_rule_are_split_again(tmp_path: Path) -> None
     store.add_procedure(draft, [step])
     store.close()
     conn = relate.connect(str(tmp_path / "ops"))
-    conn.execute("MATCH (m:Meta) REMOVE m.terms_version")
+    conn.execute(f"MATCH (m:Meta) {mark}")
     conn.close()
 
     store = RelateOpsStore(tmp_path / "ops")

@@ -4,6 +4,7 @@ import functools
 import re
 import unicodedata
 from collections.abc import Iterable
+from itertools import pairwise
 
 from relkb.domain.entities.records import Entity, NewEntity
 from relkb.domain.value_objects.names import normalize_name, unify
@@ -23,6 +24,9 @@ _PART = re.compile(rf"{_LETTER}+")
 # 探すときの区切り。URL の頭（`https://`）と文書の番号の頭（`doc:d12` の `doc:`）は、どの URL・どの番号にもあり、
 # 数えるとそれだけで半分に届くので、語にしない（後ろに字が続かなければ、ふつうの語として扱う）
 _ASKED = re.compile(r"(?:(?P<url>https?://)|doc:(?=d\d))?" + _SEGMENT.pattern)
+# 版の頭の v。数が 2 つだけの版（v0.5）は小数（0.5 秒）と見分けがつかないので、問いからは 3 つ以上の版だけで落とす
+_VERSION = re.compile(rf"(?<!{_LETTER})v(?=\d+\.\d)")
+_LONG_VERSION = re.compile(rf"(?<!{_LETTER})v(?=\d+\.\d+\.\d)")
 # 字に付くアクセント（é・ü・й の印）。日本語の濁点はこの範囲に無い
 _ACCENTS = re.compile(r"[\u0300-\u036f]")
 # 問いから外す、英語のよくある語（冠詞・前置詞・代名詞・助動詞・疑問詞）。どの主張にも出てくるので、当たりの割合を乱す
@@ -130,7 +134,7 @@ def index_tokens(text: str) -> list[str]:
 
     Returns:
         日本語などは 1 文字ずつと 2 文字ずつ、英数字の語はそのまま、
-        記号でつながった英数字は部品とつないだ 1 語。
+        記号でつながった英数字は部品と、つないだ 1 語（中の名前と版も 1 語ずつ）。
     """
     tokens: list[str] = []
     for match in _SEGMENT.finditer(_folded(text)):
@@ -140,8 +144,25 @@ def index_tokens(text: str) -> list[str]:
         elif _PART.fullmatch(word):
             tokens.append(word)
         else:
-            tokens += [*_PART.findall(word), _joined(word)]
+            tokens += [*_PART.findall(word), *_names(word)]
     return tokens
+
+
+def _names(word: str) -> list[str]:
+    """記号でつながった語の中の、それだけでも探される名前と版を、つないだ 1 語にして返す。
+
+    Args:
+        word: 記号でつながった英数字。
+
+    Returns:
+        全体と、`/` で区切った一部（`acme/notes-app` の `notes-app`）、隣り合う 2 つの続き
+        （`github.com/acme/notes` の `acme/notes`）。版は、頭の v を落とした形（`v1.2.3` の `1.2.3`）も。
+        記号の無いものは、部品と同じなので入れない。
+    """
+    pieces = [match["word"] for match in _SEGMENT.finditer(word.replace("/", " "))]
+    names = [word, *pieces, *map("/".join, pairwise(pieces))]
+    forms = dict.fromkeys(form for name in names for form in (name, _VERSION.sub("", name)))
+    return [_joined(form) for form in forms if not _PART.fullmatch(form)]
 
 
 def query_tokens(text: str) -> list[str]:
@@ -177,7 +198,7 @@ def search_terms(text: str, *, parts: bool = False) -> list[str]:
         if run:
             tokens += _pairs(run) or [run]
         elif not parts:
-            tokens.append(_joined(word))
+            tokens.append(_joined(_LONG_VERSION.sub("", word)))
         else:
             tokens += _url_parts(word) if match["url"] else _PART.findall(word)
     kept = [token for token in tokens if token not in _STOP] or tokens
