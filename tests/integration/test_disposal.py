@@ -11,7 +11,12 @@ from relkb.adapters.home import Home, KnowledgeBase, open_knowledge_base
 from relkb.adapters.inbound.cli import main
 from relkb.adapters.outbound.kb_folder import KbFolder
 from relkb.application.services.replies import Caller, Reply
-from relkb.application.use_cases.disposal import ProposalView, _fingerprint, sweep_reason
+from relkb.application.use_cases.disposal import (
+    ProposalView,
+    Selection,
+    _fingerprint,
+    sweep_reason,
+)
 from relkb.application.use_cases.documents import Fetching
 from relkb.domain.entities.operations import NewProcedure
 from relkb.domain.entities.records import (
@@ -1361,11 +1366,12 @@ def test_originals_used_after_a_sweep_was_proposed_are_kept_and_the_rest_is_dele
     kb: KnowledgeBase, home: Home, clock: FakeClock
 ) -> None:
     assert kb.remember(CALLER, fact("東京の担当は佐藤さん")).ok
-    swept(kb, clock, count=5)
-    made = proposal(kb)
-    # 提案のあとで、d2 を同じ中身で取り直し、d3 を読み、d4 を主張が引いた
+    swept(kb, clock, count=6)
+    assert kb.keep(1, [], [6], keep=True).ok
+    seen = shown(kb).digest
+    # 提案のあとで、d2 を同じ中身で取り直し、d3 を読み、d4 を主張が引いた。人が残すにした d6 も読んだ
     refreshed(kb, "https://example.com/b")
-    assert kb.read_doc(CALLER, "d3").ok
+    assert kb.read_doc(CALLER, "d3").ok and kb.read_doc(CALLER, "d6").ok
     cite(kb, 1, "https://example.com/d")
 
     view = shown(kb)
@@ -1377,23 +1383,23 @@ def test_originals_used_after_a_sweep_was_proposed_are_kept_and_the_rest_is_dele
         for n in (2, 3, 4)
     }
     # 使われる前の画面での署名では、何も消さない
-    assert reason(kb.execute(ADMIN, 1, made.digest, "passkey:abc")) == "rejected: changed"
-    assert len(list(home.docs.iterdir())) == 5
+    assert reason(kb.execute(ADMIN, 1, seen, "passkey:abc")) == "rejected: changed"
+    assert len(list(home.docs.iterdir())) == 6
 
     assert kb.execute(ADMIN, 1, view.digest, "passkey:abc") == Reply(
         True,
         "提案 x1 を実行した（主張 0 件・文書 2 本を消し、痕跡を残した）\n"
-        "残した: 主張 0 件・文書 3 本",
+        "残した: 主張 0 件・文書 4 本",
     )
-    assert sorted(path.name for path in home.docs.iterdir()) == ["d2.md", "d3.md", "d4.md"]
+    assert sorted(path.name for path in home.docs.iterdir()) == ["d2.md", "d3.md", "d4.md", "d6.md"]
     assert [(t.kind, t.id) for t in kb.store.tombstones()] == [("doc", 1), ("doc", 5)]
     done = [c.query for c in calls(kb) if c.tool == "execute_proposal" and c.outcome == "ok"]
-    assert done == ["x1 残した: 主張 0 件・文書 3 本（d2、d3、d4）"]
+    assert done == ["x1 残した: 主張 0 件・文書 4 本（d2、d3、d4、d6）"]
     # 自動で残ったものは、人が残すにしたのではないので、次の掃除では「消す」で入る（引かれた d4 は候補でない）
-    assert proposal(kb).kept_docs == ()
+    assert proposal(kb).kept_docs == (6,)
     clock.now += 10 * DAY
-    assert kb.sweep(ADMIN) == Reply(True, "提案 x2 を作った（原文 2 本）")
-    assert shown(kb, 2).chosen.docs == (2, 3)
+    assert kb.sweep(ADMIN).ok
+    assert shown(kb, 2).chosen == Selection(docs=(2, 3))
 
 
 @pytest.mark.parametrize(

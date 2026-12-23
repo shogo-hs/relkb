@@ -1032,13 +1032,14 @@ def test_every_answer_carries_the_headers(admin: Admin) -> None:
 def test_a_changed_proposal_shows_no_approve_button(admin: Admin, home: Home) -> None:
     key = Authenticator()
     assert enroll(admin, key).status == 200
-    assert 'data-action="approve"' in send(admin, "/p/1").text
+    assert 'data-action="approve"' in keep(admin, 1, "d2").text
     with (home.docs / "d1.md").open("a", encoding="utf-8") as file:
         file.write("あとから書き足した\n")
 
     page = send(admin, "/p/1").text
 
-    assert "中身が変わったので実行できない。却下して出し直す" in page
+    # 出し直した束には「残す」を引き継がないので、引き継ぐとは書かない
+    assert page.count('<p class="reply">中身が変わったので実行できない。却下して出し直す</p>') == 2
     assert 'data-action="approve"' not in page and "を消す</button>" not in page
     assert page.count("<button") == 1 and 'data-action="reject"' in page
     # 選び直しもさせない
@@ -1573,6 +1574,7 @@ def test_unchecked_items_are_kept_and_only_the_rest_is_deleted(admin: Admin, hom
         "</button></span></p>"
     ) in answer.text
     assert '<p class="state">これも残す: d1 は c3 から引かれている</p></div></li>' in answer.text
+    assert "提案のあとで使われた" not in answer.text
     size = (home.docs / "d2.md").stat().st_size
     assert (
         f"<p>消すものの合計: 主張 1 件・文書 1 本・{size:,} バイト"
@@ -1628,10 +1630,14 @@ def test_with_nothing_to_delete_there_is_no_approve_button(admin: Admin, home: H
     key = Authenticator()
     assert enroll(admin, key).status == 200
 
+    why = "消すものが選ばれていない。承認するには、1 つ以上を「消す」にする"
+    # 残す主張が頼っているだけの文書が残っていても、書くことは同じ
+    assert keep(admin, 1, "c2").status == 200 and why in keep(admin, 1, "c3").text
+
     page = keep(admin, 1, "all").text
 
     assert picks(page) == {"c2": False, "c3": False, "d1": False, "d2": False}
-    assert "消すものが選ばれていない。承認するには、1 つ以上を「消す」にする" in page
+    assert why in page
     assert 'data-action="approve"' not in page and 'data-action="reject"' in page
     assert (
         "消すものの合計: 主張 0 件・文書 0 本・0 バイト<br>残すもの: 主張 2 件・文書 2 本" in page
@@ -1760,32 +1766,45 @@ def test_a_sweep_with_only_kept_and_used_originals_does_not_ask_to_delete_the_ke
 
 
 def test_originals_kept_before_start_as_kept_and_are_named(home: Home, clock: FakeClock) -> None:
-    with running(home, clock, old_pages(53)) as handle:
+    with running(home, clock, old_pages(51)) as handle:
         key = Authenticator()
         assert enroll(handle, key).status == 200
         assert send(handle, "/sweep", {}).status == 200
         page = keep(handle, 1, "all").text
-        assert page.count('<p class="state">残す</p>') == 53 and "前の提案" not in page
+        assert page.count('<p class="state">残す</p>') == 51 and "前の提案" not in page
+        assert "消すものが選ばれていない。承認するには、1 つ以上を「消す」にする" in page
         assert decide(handle, 1, signed(handle, key, 1, "reject")).status == 200
 
         made = send(handle, "/sweep", {}).text
 
         assert (
-            "提案 x2 を作った（原文 53 本）\n"
-            "うち 53 本は、前の提案で「残す」にしたので、初めから「残す」にした</p>"
+            "提案 x2 を作った（原文 51 本）\n"
+            "うち 51 本は、前の提案で「残す」にしたので、初めから「残す」にした</p>"
         ) in made
         page = send(handle, "/p/2").text
         assert not any(picks(page).values())
-        links = "、".join(f'<a href="/p/2?page=1#pick-d{n}">d{n}</a>' for n in range(1, 51))
+        links = [f'<a href="/p/2?page=1#pick-d{n}">d{n}</a>' for n in range(1, 52)]
         assert (
-            "<p>前の提案で「残す」にした原文 53 本は、初めから「残す」にしてある: "
-            f"{links}、ほか 3 本</p>"
+            "<p>前の提案で「残す」にした原文 51 本は、初めから「残す」にしてある: "
+            f"{'、'.join(links[:50])}、ほか 1 本</p>"
         ) in page
-        assert page.count('<p class="state">残す（前の提案から引き継いだ）</p>') == 53
-        # 署名して「消す」に戻したものは、知らせからも外れる
+        assert page.count('<p class="state">残す（前の提案から引き継いだ）</p>') == 51
+        assert "「消す」に戻してある" not in page
+        # 署名して「消す」に戻したものは、戻したものとして出す
         back = drop(handle, key, 2, "d3").text
-        assert "<p>前の提案で「残す」にした原文 52 本は、" in back and '#pick-d3"' not in back
+        assert (
+            "<p>前の提案で「残す」にした原文 50 本は、初めから「残す」にしてある: "
+            f"{'、'.join(links[:2] + links[3:])}</p>"
+            f"<p>前の提案で「残す」にした原文 1 本は、「消す」に戻してある: {links[2]}</p>"
+        ) in back
         assert [name for name, on in picks(back).items() if on] == ["d3"]
+        # まとめて「消す」に戻しても、どれを残していたかは分かる
+        assert keep(handle, 2, "all").status == 200
+        assert (
+            "<p>前の提案で「残す」にした原文 51 本は、「消す」に戻してある: "
+            f"{'、'.join(links[:50])}、ほか 1 本</p>"
+        ) in drop(handle, key, 2, "all").text
+        assert keep(handle, 2, "d1").status == 200
         # 中身が変わって出し直すときも、「残す」が引き継がれると、画面の上と下の両方に書く
         with (home.docs / "d1.md").open("a", encoding="utf-8") as file:
             file.write("あとから書き足した\n")
@@ -1899,7 +1918,8 @@ def test_a_signature_to_widen_is_bound_to_its_proposal_items_and_screen(
     credential = drop_signed(admin, key, 1, "c2")
     assert keep(admin, 1, "c3").status == 200
     stale = send(admin, "/p/1/decide", {"credential": credential})
-    assert stale.status == 409 and "「消す」に戻さなかった" in stale.text
+    assert stale.status == 409
+    assert "画面を開いたあとで、消すものか中身が変わったので、「消す」に戻さなかった" in stale.text
     assert [(p.kept_claims, p.kept_docs) for p in proposals(home)] == [((2, 3), (2,)), chosen[1]]
     # 戻るのは、challenge を取ったときに名指した対象だけ（本体に別の対象を足しても見ない）
     credential = drop_signed(admin, key, 2, "c2")

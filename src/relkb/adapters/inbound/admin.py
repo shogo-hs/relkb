@@ -918,7 +918,7 @@ class Screen:
             return _refused(
                 409,
                 tr(
-                    "画面を開いたあとで、中身か残すものの選び方が変わったので、「消す」に戻さなかった。",
+                    "画面を開いたあとで、消すものか中身が変わったので、「消す」に戻さなかった。",
                     "画面を開き直して確かめる",
                 ),
             )
@@ -1471,7 +1471,10 @@ def _contents(view: ProposalView, page: int) -> str:
 
 
 def _left(view: ProposalView) -> str:
-    """掃除で、初めから「残す」にしてある原文と、提案のあとで使われたので残す原文を知らせる欄。
+    """掃除で、前の提案で「残す」にした原文と、提案のあとで使われたので残す原文を知らせる欄。
+
+    前の提案で「残す」にしたものは、人が「消す」に戻したあとも出す（「全部「消す」にする」で一緒に戻しても、
+    どれを残していたかが分かる）。
 
     Args:
         view: 提案の中身。
@@ -1482,15 +1485,19 @@ def _left(view: ProposalView) -> str:
     p = view.proposal
     if p.kind != "sweep":
         return ""
-    carried = set(p.carried_docs) & set(p.kept_docs)
-    used = {n for n in p.docs if f"d{n}" in view.chosen.held}
+    carried = set(p.carried_docs)
     text = ""
-    if carried:
+    if kept := carried & set(p.kept_docs):
         text += tr(
-            t"<p>前の提案で「残す」にした原文 {len(carried)} 本は、初めから「残す」にしてある: ",
-            t"{_links(view, carried)}</p>",
+            t"<p>前の提案で「残す」にした原文 {len(kept)} 本は、初めから「残す」にしてある: ",
+            t"{_links(view, kept)}</p>",
         )
-    if used:
+    if back := carried & set(view.chosen.docs):
+        text += tr(
+            t"<p>前の提案で「残す」にした原文 {len(back)} 本は、「消す」に戻してある: ",
+            t"{_links(view, back)}</p>",
+        )
+    if used := {n for n in p.docs if f"d{n}" in view.chosen.held}:
         text += tr(
             t"<p>提案のあとで使われた（読まれた・取り直された・引かれた）原文 {len(used)} 本は、今回は消さずに残す: ",
             t"{_links(view, used)}</p>",
@@ -1559,8 +1566,8 @@ def _tools(keep: str, drop: str, number: int, pages: int) -> str:
     )
     return tr(
         "<p>消すものにチェックを付ける。チェックを外したものは残す（選んだ状態は、ページを送っても",
-        "開き直しても残り、掃除では次の提案にも引き継ぐ）。「残す」から「消す」に戻すときは、パスキーの署名が",
-        "要る。</p>",
+        "開き直しても残り、「残す」にした原文は、次の掃除にも引き継ぐ）。「残す」から「消す」に戻すときは、",
+        "パスキーの署名が要る。</p>",
         t'<p class="tools"><span>{keeps}</span><span>{drops}</span></p>',
     )
 
