@@ -1248,7 +1248,11 @@ def _ops_tools(kb: KnowledgeBase) -> list[tuple[Callable[..., ToolResult], dict[
         ] = None,
         claims: Annotated[
             list[str] | None,
-            Field(description='根拠にした主張の id のリスト（例: ["c12"]）。省くと変えない'),
+            Field(
+                description='根拠にした主張の id のリスト（例: ["c12"]）。渡すと今の根拠を丸ごと置き換えるので、'
+                "1 件足すときも、残す根拠と一緒に全部渡す（今の根拠は read_ops の view=adopted に出る）。"
+                "空のリストなら全部外す。省くと変えない"
+            ),
         ] = None,
         recheck_days: Annotated[
             int | None,

@@ -561,8 +561,8 @@ def _procedure_lines(
         notes: 手順の行のすぐ下に入れる印の行。
 
     Returns:
-        手順の 1 行（id・状態・業務・鮮度の 3 列）、期限の印、notes、ステップ 1 つにつき 1 行と、
-        やること（body）の行。
+        手順の 1 行（id・状態・業務・鮮度の 3 列）、根拠の主張（あれば）、期限の印、notes、ステップ 1 つに
+        つき 1 行と、やること（body）の行。
     """
     fresh = tr(
         t"作った {procedure.made_at[:10]} / 決めた {(procedure.decided_at or tr('なし'))[:10]} / ",
@@ -571,6 +571,8 @@ def _procedure_lines(
     due = recheck_due(procedure)
     head = f"p{procedure.id} [{tr(STATES[procedure.state])}] {flat(procedure.task)} / {fresh}"
     lines = [head + (tr(t" / 期限 {due}") if due else "")]
+    if procedure.claims:
+        lines.append(tr(t"   根拠: {tr('、').join(f'c{i}' for i in procedure.claims)}"))
     if is_overdue(procedure, today):
         lines.append(
             tr(

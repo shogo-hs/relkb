@@ -64,6 +64,8 @@ Before anything is stored, `ingest_run` replaces values that look like secrets w
 | Revise and adopt | `state=adopted` with new `steps` | A new procedure is created and replaces the old one |
 | Drop | `state=dropped` | It is not looked up again |
 
+Pass the claims that the procedure is based on in `claims`. **The list replaces all the current bases**, so even to add one, also pass the ids on the "bases" line of `read_ops(view=adopted, task=…)`. The reply lists what it took out as "Bases removed". If one of those should stay, call again with the full list.
+
 There are two ways to decide. Either you decide and a person can review and overturn it later (human-on-the-loop), or you ask a person first (human-in-the-loop). Adding and fixing cost little and can be undone, so you decide those. Ask a person about deleting, creating something new, or a major change in how the task is done.
 
 | Change | Who decides |
