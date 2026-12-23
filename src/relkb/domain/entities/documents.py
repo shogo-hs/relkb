@@ -8,8 +8,9 @@ from dataclasses import dataclass
 
 # 文書の種類。まとめは書き換えられ、原文は本文を書き換えない
 DOC_KINDS = {"note": "まとめ", "source": "原文"}
-# 原文の入り方。direct と reader はサーバーが取った、given はエージェントが本文を渡した（ADR 0026）。まとめは空
-DOC_VIAS = ("direct", "reader", "given")
+# 原文の入り方。direct と reader はサーバーが取った、given はエージェントが本文を渡した（ADR 0026）。まとめは空。
+# failed は痕跡だけの値で、消した原文が、変換サービスの返したエラーページなどで取れていなかった（ADR 0038）
+DOC_VIAS = ("direct", "reader", "given", "failed")
 
 
 @dataclass(frozen=True)

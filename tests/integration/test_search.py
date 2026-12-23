@@ -1,8 +1,16 @@
+import re
+
 import pytest
 
 from relkb.adapters.home import KnowledgeBase
 
 from .conftest import CALLER, content, fact, ids, original, reason
+
+
+def hits(text: str) -> list[str]:
+    """返事のうち、当たり（一致 50% 以上）の主張の番号を返す。"""
+    rates = re.findall(r"^   一致 (\d+)%", text, re.MULTILINE)
+    return [claim for claim, rate in zip(ids(text), rates, strict=True) if int(rate) >= 50]
 
 
 def test_search_returns_claim_with_dates_entity_and_source_but_no_quote(kb: KnowledgeBase) -> None:
@@ -370,6 +378,128 @@ def test_a_part_of_a_joined_name_is_found_when_nothing_else_matches(
     )
 
     assert ids(kb.search(CALLER, query).text) == ["c1"]
+
+
+def test_a_url_query_ignores_a_claim_that_only_mentions_another_url(kb: KnowledgeBase) -> None:
+    kb.remember(CALLER, fact("論文 arXiv 2512.08296 は、エージェントの数と正確さの関係を測った"))
+    kb.remember(CALLER, fact("社内の入口は https://portal.example で開く"))
+    kb.remember(CALLER, fact("手順は https://github.com/acme/notes に置いた", scope="notes"))
+
+    # 論文の番号やリポジトリの名前が本文にあれば当たる
+    assert ids(kb.search(CALLER, "https://arxiv.org/abs/2512.08296").text) == ["c1"]
+    assert ids(kb.search(CALLER, "https://github.com/acme/notes/issues").text) == ["c3"]
+    # どの URL にもある https や com は数えず、部品の半分（github だけ）では当たりにしない
+    assert kb.search(CALLER, "https://other.com").text == "当たる主張は無い"
+    for url in ("https://example.com/never-seen", "https://github.com/other"):
+        first = kb.search(CALLER, url).text.splitlines()[0]
+        assert first.startswith("当たり（") and "は無い。" in first, url
+
+
+def test_a_document_number_does_not_hit_a_claim_about_another_document(kb: KnowledgeBase) -> None:
+    kb.remember(CALLER, fact("経緯は doc:d3 に書いた"))
+
+    assert kb.search(CALLER, "doc:d12").text == "当たる主張は無い"
+    assert ids(kb.search(CALLER, "doc:d3").text) == ["c1"]
+
+
+def test_words_added_to_a_url_or_a_document_number_keep_its_claim_a_hit(kb: KnowledgeBase) -> None:
+    kb.remember(CALLER, fact("返品の決まりは https://example.com/faq にある"))
+    kb.remember(CALLER, fact("経緯は doc:d12 に書いた"))
+    kb.remember(CALLER, fact("料金は月 100 円"))
+    kb.remember(CALLER, fact("料金の案は 2 つあり、https://board.example に載せた"))
+
+    for query, found in (
+        ("https://example.com/faq の料金", ["c1"]),
+        ("https://example.com/faq?hl=ja", ["c1"]),
+        ("https://example.com/faq#returns", ["c1"]),
+        ("https://example.com/faq#returns 返品", ["c1"]),
+        ("http://example.com/faq 料金", ["c1"]),
+        ("doc:d12 の続き", ["c2"]),
+        # 別の URL と、問いの URL の一部（2）や添えた言葉を書いただけの主張は、当たりにしない
+        ("https://example.com/list?page=2", []),
+        # 同じサイトの別のページを書いただけの主張も、当たりにしない
+        ("https://example.com の料金", []),
+        ("https://example.com:8443/pricing", []),
+        ("https://example.com/@alice/pricing", []),
+        ("https://example.com/?p=123", []),
+    ):
+        assert hits(kb.search(CALLER, query).text) == found, query
+
+
+def test_a_name_or_a_version_finds_every_claim_that_writes_it(kb: KnowledgeBase) -> None:
+    kb.remember(CALLER, fact("acme/notes-app は、ノートを整理するスキルの集まりである"))
+    kb.remember(CALLER, fact("名前の似た notes-app というパッケージは、別の作者が公開している"))
+    kb.remember(CALLER, fact("sample-tool の v0.11.4 で、起動が 2 倍速くなった"))
+    kb.remember(CALLER, fact("other-tool の 0.11.4 は、設定の読み方が変わった"))
+    kb.remember(CALLER, fact("third-tool-v0.11.4 というタグを付けた"))
+    kb.remember(CALLER, fact("acme/notes-app#123 で、同期の不具合を直した"))
+
+    assert sorted(ids(kb.search(CALLER, "notes-app").text)) == ["c1", "c2", "c6"]
+    assert sorted(ids(kb.search(CALLER, "acme/notes-app").text)) == ["c1", "c6"]
+    for version in ("0.11.4", "v0.11.4"):
+        assert sorted(ids(kb.search(CALLER, version).text)) == ["c3", "c4", "c5"]
+
+
+def test_a_scope_without_a_hit_says_what_is_outside(kb: KnowledgeBase) -> None:
+    kb.remember(CALLER, fact("リクエストの上限は 1 分に 100 回である", scope="api"))
+    kb.remember(CALLER, fact("リクエストの上限は、契約で変わる", scope="契約"))
+    kb.remember(CALLER, fact("料金は月 100 円", scope="billing"))
+
+    def lines(query: str, **options: object) -> list[str]:
+        return kb.search(CALLER, query, **options).text.splitlines()  # type: ignore[arg-type]
+
+    # 範囲を外した件数は、返す件数の上限で切らない
+    assert lines("リクエストの上限", scope="API\nの制限", limit=1) == [
+        "当たる主張は無い",
+        "範囲「API の制限」に有効な主張は 1 件も無い",
+        "範囲「API の制限」を外すと 2 件当たる（scope を省いて探し直す）",
+    ]
+    assert lines("リクエストの上限", scope="billing") == [
+        "当たる主張は無い",
+        "範囲「billing」を外すと 2 件当たる（scope を省いて探し直す）",
+    ]
+    # 種類の絞り込みは残したまま数える
+    assert lines("リクエストの上限", scope="billing", kind="decision") == [
+        "当たる主張は無い",
+        "範囲「billing」を外しても当たりは無い",
+    ]
+    # 語の一部が重なる主張だけのときも知らせる。資料の外（タグの前）に書く
+    kb.remember(CALLER, fact("割引の上限は 3 割", scope="billing"))
+    weak = lines("リクエストの上限", scope="billing")
+    assert weak[0].startswith("当たり（") and "は無い。" in weak[0]
+    assert weak[1] == "範囲「billing」を外すと 2 件当たる（scope を省いて探し直す）"
+    assert weak[3].startswith("<kb_content ")
+    # 範囲の中に当たりがあるとき、範囲で絞らないとき、続きを読むときは知らせない
+    for options in ({"scope": "api"}, {}, {"scope": "billing", "offset": 1}):
+        assert not any(line.startswith("範囲「") for line in lines("リクエストの上限", **options))
+
+
+def test_claims_outside_the_scope_are_counted_like_any_search(kb: KnowledgeBase) -> None:
+    kb.remember(CALLER, fact("GPT-5.2-mini は速い", scope="モデル"))
+    kb.remember(CALLER, fact("古い窓口は閉じた", scope="窓口"))
+    assert kb.retire(CALLER, "c2", reason="移転した", valid_to="2026-11-25").ok
+
+    # つながった名前は、部品に分けて探し直した件数になる
+    assert kb.search(CALLER, "GPT-5.2", scope="別").text.splitlines()[-1] == (
+        "範囲「別」を外すと 1 件当たる（scope を省いて探し直す）"
+    )
+    # 閉じた主張は、頼まれたときだけ数える。閉じた主張しか無い範囲に、有効な主張は無い
+    assert kb.search(CALLER, "古い窓口", scope="別").text.splitlines()[-1] == (
+        "範囲「別」を外しても当たりは無い"
+    )
+    assert kb.search(CALLER, "古い窓口", scope="別", include_closed=True).text.splitlines()[-1] == (
+        "範囲「別」を外すと 1 件当たる（scope を省いて探し直す）"
+    )
+    assert kb.search(CALLER, "古い窓口", scope="窓口").text.splitlines()[1] == (
+        "範囲「窓口」に有効な主張は 1 件も無い"
+    )
+    # 語の一部が重なる閉じた主張が返るときも、有効な主張が無いことは知らせる
+    weak = kb.search(CALLER, "古い倉庫の場所", scope="窓口", include_closed=True).text.splitlines()
+    assert weak[0].startswith("当たり（")
+    assert weak[1:3] == [
+        "範囲「窓口」に有効な主張は 1 件も無い",
+        "範囲「窓口」を外しても当たりは無い",
+    ]
 
 
 def test_a_version_does_not_match_another_one_that_shares_its_digits(kb: KnowledgeBase) -> None:

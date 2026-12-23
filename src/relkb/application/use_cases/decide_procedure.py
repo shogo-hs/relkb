@@ -30,6 +30,7 @@ class DecideRequest:
     steps: Sequence[Mapping[str, object]] | None = None
     # 根拠にした主張の id（c12）。None なら変えない
     claims: Sequence[str] | None = None
+    # 再確認の間隔（日数）。採るときだけ使う
     recheck_days: int | None = None
 
 
@@ -57,7 +58,7 @@ class DecideProcedure:
             request: 入力。
 
         Returns:
-            変えた状態と、採ったときは再確認の期限。断るときは理由の名前と直し方。
+            変えた状態と、採ったときは根拠と再確認の期限、外れた根拠。断るときは理由の名前と直し方。
         """
         now = self._clock()
         try:
@@ -82,12 +83,18 @@ class DecideProcedure:
         except Rejected as rejected:
             return rejection(rejected)
         days = request.recheck_days
-        if request.state == "adopted" and days is None and old.recheck_days is None:
-            days = PROCEDURE_RECHECK_DAYS
         at = to_stamp(now)
+        if request.state == "dropped":
+            # view=steps は、一度は採った版かを間隔の有無で、いつ退いたかを決めた日時で見る（retired_since）。
+            # 捨てるときは間隔を入れず、捨て直しても日時を進めない
+            days = None
+            if old.state == "dropped":
+                at = old.decided_at or at
+        elif days is None and old.recheck_days is None:
+            days = PROCEDURE_RECHECK_DAYS
         if steps is None:
             self._store.decide(old.id, state=request.state, at=at, claims=claims, recheck_days=days)
-            return Reply(ok=True, text="\n".join(self._decided(old.id, request.state)))
+            return Reply(ok=True, text="\n".join(self._decided(old, old.id, request.state)))
         new_id = self._store.add_procedure(
             NewProcedure(
                 task=old.task,
@@ -108,7 +115,7 @@ class DecideProcedure:
                 t"p{old.id} を直して p{new_id} として採用した（p{old.id} は p{new_id} に置き換えた。",
                 t"ステップの一致 {step_overlap(before, after):.0%}）",
             ),
-            *self._decided(new_id, "adopted")[1:],
+            *self._decided(old, new_id, "adopted")[1:],
         ]
         others = compared(self._store, old.task, after, new_id)
         if others:
@@ -199,15 +206,17 @@ class DecideProcedure:
         if problems:
             raise Rejected(problems)
 
-    def _decided(self, number: int, state: str) -> list[str]:
+    def _decided(self, old: Procedure, number: int, state: str) -> list[str]:
         """決めたあとの手順を読み直して、返事の行にする。
 
         Args:
-            number: 手順の id。
+            old: 決める前の手順（直して採ったときは、置き換えた元の手順）。
+            number: 決めたあとの手順の id。
             state: 決めた状態。
 
         Returns:
-            決めた状態の 1 行と、採ったときは根拠と再確認の期限の 1 行。
+            決めた状態の 1 行と、採ったときは根拠と再確認の期限の 1 行。前の根拠から外れたものがあれば、その
+            1 行（claims は丸ごと置き換えるので、足すつもりで新しい根拠だけを渡しても気づけるようにする）。
         """
         (procedure,) = self._store.procedures([number])
         lines = [tr(t"p{number} を「{tr(STATES[state])}」にした")]
@@ -219,4 +228,7 @@ class DecideProcedure:
                 if due
                 else tr(t"根拠: {basis} / 再確認の期限なし")
             )
+        removed = tr("、").join(f"c{c}" for c in old.claims if c not in procedure.claims)
+        if removed:
+            lines.append(tr(t"外した根拠: {removed}"))
         return lines

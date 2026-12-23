@@ -1,9 +1,10 @@
 """文書（まとめと原文）が守る決まりと、出所の `doc:d12` の読み方（ADR 0024）。"""
 
 import functools
+import json
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from decimal import Decimal
 
 from relkb.domain.services.rules import MAX_LOCATOR, MAX_NAME, Problem, shown
@@ -33,6 +34,15 @@ MAX_TITLE = MAX_NAME
 MAX_BODY_BYTES = 1024 * 1024
 # 本文と照合する引用の下限の字数（ADR 0025）。短い引用は、どの文書のどこにでも当たる。仮の値で、使って決める
 MIN_QUOTE = 10
+# サーバーが取れたとみなす本文の下限の字数（ADR 0026）。同意画面や機械よけのページは短い
+MIN_CHARS = 200
+# 変換サービスが、相手のエラーか機械よけの警告を付けたページの下限（どう数えて決めたかは ADR 0026）
+MIN_WARNED_CHARS = 2_000
+# 変換サービスの返りの、頭の欄（題・URL・警告）
+_READER_HEAD = re.compile(r"Title:.*?\nMarkdown Content:", re.DOTALL)
+_READER_WARNING = re.compile(r"^Warning: .*?(error \d+|CAPTCHA)", re.MULTILINE)
+# Markdown のリンクと画像の、リンク先。`(` で止め、`](` の並ぶ長い本文でも時間を伸ばさない（括弧を含む URL は外さない）
+_LINK_TARGET = re.compile(r"\]\([^()]*\)")
 # 本文と比べるときに見分けない字（ADR 0025）。空白の仲間のうち改行でないもの（U+00A0・U+2009・U+3000 など）と、
 # 幅の無い書式文字（U+00AD・U+061C・U+200B〜U+200F・向きの指定・U+2060〜U+2064・U+FEFF）
 _BLANK = r"[^\S\n]"
@@ -50,6 +60,62 @@ _PLAIN = {"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl"} | {
     char: group[0] for group in ("'‘’ʼ", '"“”', "-‐‑‒–—―−") for char in group[1:]
 }
 _FANCY = re.compile(f"[{''.join(_PLAIN)}]")
+
+
+def reader_warnings(text: str) -> list[str]:
+    """変換サービスの返りの頭の欄から、相手のエラーと機械よけの警告を読む（ADR 0026）。
+
+    変換サービスは、相手がエラーを返しても自分は 200 で返し、頭の欄に警告の行を書く。
+
+    Args:
+        text: 変換サービスの返り。
+
+    Returns:
+        警告ごとに `error 403` か `CAPTCHA`。警告か頭の欄が無ければ空。
+    """
+    head = _READER_HEAD.match(text)
+    return _READER_WARNING.findall(head[0]) if head else []
+
+
+def reader_missed(text: str) -> bool:
+    """変換サービスの返りが、ページの本文でない（エラーページ・機械よけ・空）かを返す（ADR 0026）。
+
+    取ったときと、置いてある原文を見るときの両方で使う。決まりを変えると、置いてある原文の扱いも変わる。
+
+    Args:
+        text: 変換サービスの返り。
+
+    Returns:
+        全体が MIN_CHARS 字に届かないか、相手が 404・410 を返したか、頭の欄とリンク先を除いた中身が下限（警告が
+        あれば MIN_WARNED_CHARS 字、無ければ MIN_CHARS 字）に届かなければ真。警告の無い短い JSON は、それで
+        全部なので偽。
+    """
+    if len(text.strip()) < MIN_CHARS:
+        return True
+    head = _READER_HEAD.match(text)
+    if head is None:
+        return False
+    content = text[head.end() :].strip()
+    size = len(_LINK_TARGET.sub("]", content))
+    if warnings := reader_warnings(text):
+        gone = not {"error 404", "error 410"}.isdisjoint(warnings)
+        return gone or size < MIN_WARNED_CHARS
+    return size < MIN_CHARS and not _is_json(content)
+
+
+def _is_json(text: str) -> bool:
+    """JSON のオブジェクトか配列として読めるかを返す。
+
+    Args:
+        text: 本文。
+
+    Returns:
+        読めれば真。数や文字列だけのものと、入れ子が深すぎて読めないものは偽。
+    """
+    try:
+        return isinstance(json.loads(text), (dict, list))
+    except ValueError, RecursionError:
+        return False
 
 
 def doc_locator(number: int) -> str:
@@ -322,31 +388,51 @@ def locate(text: str, needle: str) -> tuple[int, int] | None:
         終わるときは、その字を丸ごと含む（範囲が needle と同じかは alike で確かめる）。needle が幅の無い書式文字だけ
         なら、そのままの一致で探す（飛ばすと空になり、どこにでも当たるため）。
     """
+    return next(locate_all(text, needle), None)
+
+
+def locate_all(text: str, needle: str) -> Iterator[tuple[int, int]]:
+    """探す文字列が本文の中にある範囲を、頭から順に、重ならないように全部返す（比べ方と範囲の端は locate）。
+
+    本文の走査は 1 回で済ませる。当たりごとに残りへ当て直すと、本文の長さ×当たりの数の時間がかかる。
+
+    Args:
+        text: 探す先（本文か、本文の 1 行）。
+        needle: 探す文字列。
+
+    Yields:
+        当たった範囲の始まりと終わり。
+    """
     key = _fold(needle)
     if not key:
-        found = text.find(needle)
-        return None if found < 0 else (found, found + len(needle))
-    found = _fold(text).find(key)
-    if found < 0:
-        return None
-    # そろえた字数を頭から足していき、当たった所を元の位置に戻す
-    first = end = seen = 0
-    for letter in _letters().finditer(text):
-        start, end = letter.span()
-        width = end - start if letter[1] else 1 if letter[0] in " \n" else len(_fold(letter[0]))
-        if seen <= found:
-            first = start + found - seen if letter[1] else start
-        seen += width
-        if seen >= found + len(key):
-            end -= seen - found - len(key) if letter[1] else 0
-            break
+        yield from (hit.span() for hit in re.finditer(re.escape(needle), text))
+        return
+    folded = _fold(text)
+    found = folded.find(key)
     # needle の端にある幅の無い字が、本文にもそのままあれば範囲に入れる（本文から写した old の一部だけを替えないように）
     head, tail = needle[: _hidden_head(needle)], needle[len(needle) - _hidden_head(needle[::-1]) :]
-    if text.endswith(head, 0, first):
-        first -= len(head)
-    if text.startswith(tail, end):
-        end += len(tail)
-    return first, end
+    # そろえた字数を頭から足していき、当たった所を元の位置に戻す
+    first = last = seen = 0
+    for letter in _letters().finditer(text):
+        start, end = letter.span()
+        # 組は取り出さない（取り出すたびに、字の続きを丸ごと写す）
+        run = letter.lastindex is not None
+        width = end - start if run else 1 if letter[0] in " \n" else len(_fold(letter[0]))
+        while found >= 0:
+            if seen <= found:
+                first = start + found - seen if run else start
+            beyond = seen + width - found - len(key)
+            if beyond < 0:
+                break
+            # 前の当たりに入れた字までは広げない
+            begin = first - len(head) if text.endswith(head, last, first) else first
+            last = end - beyond if run else end
+            last += len(tail) if text.startswith(tail, last) else 0
+            yield begin, last
+            found = folded.find(key, found + len(key) if run else seen + width)
+        if found < 0:
+            return
+        seen += width
 
 
 def is_repeated(text: str, needle: str) -> bool:

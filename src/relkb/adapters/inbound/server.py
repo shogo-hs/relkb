@@ -1031,16 +1031,33 @@ def _doc_tools(kb: KnowledgeBase, fetches: Fetches) -> list[tuple[_Tool, dict[st
         ] = None,
         find: Annotated[
             str | None,
-            Field(description="探す文字列。含む行の前後 20 行までを 5 か所まで返す"),
+            Field(
+                description="探す文字列。当たる所を 5 か所まで、前後 20 行までと一緒に返す。"
+                "from_line・from_char も渡すと、そこから先だけを探す"
+            ),
         ] = None,
         from_line: Annotated[
             int | None,
             Field(description="読み始める行（整数。1 から）。省くと 1。200 行ずつ返す"),
         ] = None,
+        from_char: Annotated[
+            int | None,
+            Field(
+                description="from_line の行の何字目から読むか（整数。1 から）。省くと 1。"
+                "長い行の続きを読むときに渡す"
+            ),
+        ] = None,
     ) -> ToolResult:
-        """文書の一部を行番号つきで読む。主張の詳細は claim に主張の番号を渡すと、引用の前後が読める。返事は 10,000 字まで。続きがあれば次の from_line を書く。"""
+        """文書の一部を行番号つきで読む。主張の詳細は claim に主張の番号を渡すと、引用の前後が読める。返事は 10,000 字まで。続きがあれば、次に渡す from_line と from_char を書く。"""
         return _result(
-            kb.read_doc(Caller(client_name(ctx)), doc, find=find, from_line=from_line, claim=claim)
+            kb.read_doc(
+                Caller(client_name(ctx)),
+                doc,
+                find=find,
+                from_line=from_line,
+                claim=claim,
+                from_char=from_char,
+            )
         )
 
     def edit_doc(
@@ -1248,12 +1265,16 @@ def _ops_tools(kb: KnowledgeBase) -> list[tuple[Callable[..., ToolResult], dict[
         ] = None,
         claims: Annotated[
             list[str] | None,
-            Field(description='根拠にした主張の id のリスト（例: ["c12"]）。省くと変えない'),
+            Field(
+                description='根拠にした主張の id のリスト（例: ["c12"]）。渡すと今の根拠を丸ごと置き換えるので、'
+                "1 件足すときも、残す根拠と一緒に全部渡す（今の根拠は read_ops の view=adopted に出る）。"
+                "空のリストなら全部外す。省くと変えない"
+            ),
         ] = None,
         recheck_days: Annotated[
             int | None,
             Field(
-                description="再確認の間隔（日数の整数）。採るときに省くと 180（既に持っていればそのまま）"
+                description="再確認の間隔（日数の整数）。採るときだけ使い、省くと 180（既に持っていればそのまま）"
             ),
         ] = None,
     ) -> ToolResult:

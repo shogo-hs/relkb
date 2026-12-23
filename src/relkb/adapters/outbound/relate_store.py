@@ -46,8 +46,8 @@ _ASCII_TERM = re.compile(r"[0-9a-z]+")
 _NOT_ADOPTED = "still carries the legacy"
 
 
-# 全文索引の欄（terms）の作り方の版。語のそろえ方（tokenize.stem）や置き換え方を変えたら上げる
-TERMS_VERSION = 2
+# 全文索引の欄（terms）の作り方の版。語の区切り方やそろえ方（tokenize の index_tokens・stem）、置き換え方を変えたら上げる
+TERMS_VERSION = 3
 # この語数までは、当たりの割合を relate の中で数える方が、欄を取り出して数えるより速い（約 6,000 件の主張で実測）
 _FEW_TERMS = 40
 
@@ -122,7 +122,7 @@ _CREATE = {
     "WROTE": _PAIR.format(a="Call", b="Claim") + "CREATE (a)-[:WROTE]->(b)",
 }
 # 提案の欄のうち、番号のリストで持つもの
-_PROPOSAL_LISTS = ("claims", "docs", "kept_claims", "kept_docs")
+_PROPOSAL_LISTS = ("claims", "docs", "carried_docs", "kept_claims", "kept_docs")
 _CLAIM_PROPERTIES = (
     "id",
     "kind",
@@ -267,7 +267,7 @@ class RelateConnection:
     def _fill_terms(self) -> None:
         """全文索引の欄（terms）を、語の並びから作って足す。
 
-        作り方の版（TERMS_VERSION）が保存先の印と違えば、全部を作り直す（relkb 0.4 までの保存先）。同じなら、
+        作り方の版（TERMS_VERSION）が保存先の印と違えば、全部を作り直す（relkb 0.5.3 までの保存先）。同じなら、
         欄の無いノードにだけ足す（手で足したノードなど）。
         """
         label, source = self.FULLTEXT
@@ -781,7 +781,6 @@ class RelateStore(RelateConnection):
         reason: str,
         by: str | None = None,
         call: NewCall | None = None,
-        kept: tuple[Sequence[int], Sequence[int]] | None = None,
     ) -> list[Tombstone]:
         """閉じた主張を関係ごと消し、消した主張と文書の痕跡を残す。全部入るか、どれも入らない（ADR 0038）。
 
@@ -796,7 +795,6 @@ class RelateStore(RelateConnection):
             reason: 消した理由。
             by: 承認した人の識別。提案に、決めた人として書く。
             call: この呼び出しの記録（承認画面からの実行）。同じトランザクションで書く。None なら書かない。
-            kept: 提案のうち消さなかった主張と文書の番号。提案に書く。None なら書かない。
 
         Returns:
             作った痕跡。種類と番号の順。
@@ -829,8 +827,6 @@ class RelateStore(RelateConnection):
             self._rows("MATCH (c:Claim) WHERE c.id IN $ids DETACH DELETE c", ids=list(found))
             self._create("Tombstone", [asdict(t) for t in made])
             self._decide(proposal, "executed", at=at, by=by)
-            if proposal is not None and kept is not None:
-                self._keep(proposal, *kept)
             if call is not None:
                 self._write_call(call)
         return sorted(made, key=lambda t: (t.kind, t.id))
@@ -914,7 +910,7 @@ class RelateStore(RelateConnection):
         """消す提案を作る。提案と呼び出しの記録が、両方入るか、どちらも入らない（ADR 0038）。
 
         Args:
-            proposal: 検査を通った提案。
+            proposal: 検査を通った提案。carried_docs は、初めから「残す」にする。
             call: この呼び出しの記録。ツールの呼び出しでない（承認画面が出す）なら None。
 
         Returns:
@@ -922,7 +918,13 @@ class RelateStore(RelateConnection):
         """
         with self._transaction():
             proposal_id = self._next_id("Proposal")
-            row = {**asdict(proposal), "claims": list(proposal.claims), "docs": list(proposal.docs)}
+            row = {
+                **asdict(proposal),
+                "claims": list(proposal.claims),
+                "docs": list(proposal.docs),
+                "carried_docs": list(proposal.carried_docs),
+                "kept_docs": list(proposal.carried_docs),
+            }
             self._create("Proposal", [{**row, "id": proposal_id, "state": "pending"}])
             if call is not None:
                 self._write_call(call)
@@ -952,6 +954,7 @@ class RelateStore(RelateConnection):
                 claims=tuple(row["p"].get("claims") or ()),
                 docs=tuple(row["p"].get("docs") or ()),
                 # 前の版で作った提案には、残すものの欄が無い（何も残さない）
+                carried_docs=tuple(row["p"].get("carried_docs") or ()),
                 kept_claims=tuple(row["p"].get("kept_claims") or ()),
                 kept_docs=tuple(row["p"].get("kept_docs") or ()),
             )
@@ -969,22 +972,12 @@ class RelateStore(RelateConnection):
             docs: 残す文書の番号の全部。
         """
         with self._transaction():
-            self._keep(proposal_id, claims, docs)
-
-    def _keep(self, proposal_id: int, claims: Sequence[int], docs: Sequence[int]) -> None:
-        """提案の、残すものの欄を書く。トランザクションの中で呼ぶ。
-
-        Args:
-            proposal_id: 提案の番号。
-            claims: 残す主張の id の全部。
-            docs: 残す文書の番号の全部。
-        """
-        self._rows(
-            "MATCH (x:Proposal {id: $id}) SET x.kept_claims = $claims, x.kept_docs = $docs",
-            id=proposal_id,
-            claims=list(claims),
-            docs=list(docs),
-        )
+            self._rows(
+                "MATCH (x:Proposal {id: $id}) SET x.kept_claims = $claims, x.kept_docs = $docs",
+                id=proposal_id,
+                claims=list(claims),
+                docs=list(docs),
+            )
 
     def reject_proposal(
         self, proposal_id: int, *, at: str, by: str, call: NewCall | None = None

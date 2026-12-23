@@ -292,6 +292,8 @@ def test_every_doc_input_reaches_the_tool(running: Running, home: Home) -> None:
     _, found = call(running, "read_doc", {"doc": "d3", "find": "行40"})
     numbers = [line.split("\t")[0] for line in content(found) if "\t" in line]
     assert (numbers[0], numbers[-1]) == ("20", "40")
+    _, middle = call(running, "read_doc", {"doc": "d3", "from_line": 40, "from_char": 2})
+    assert [line for line in content(middle) if "\t" in line] == ["40\t…40（2〜3 字目。全 3 字）"]
     _, source = call(running, "read_doc", {"doc": "渡された資料"})
     assert content(source)[0] == "doc:d2 [原文] 資料"
     # edit_doc の old・new・append は、そのまま届く
@@ -318,6 +320,7 @@ def test_every_doc_input_reaches_the_tool(running: Running, home: Home) -> None:
         ("claude-code", "read_doc", "doc:d1", "ok"),
         ("claude-code", "read_doc", "d1", "ok"),
         ("claude-code", "write_doc", "長い", "ok"),
+        ("claude-code", "read_doc", "d3", "ok"),
         ("claude-code", "read_doc", "d3", "ok"),
         ("claude-code", "read_doc", "渡された資料", "ok"),
         ("claude-code", "edit_doc", "doc:d1", "ok"),
@@ -733,6 +736,7 @@ def test_input_problems_merge_the_same_problem() -> None:
         ("write_doc", {"title": "題", "body": "本文", "origin": 3}, "bad_value"),
         ("read_doc", {"doc": None}, "bad_value"),
         ("read_doc", {"doc": "d1", "from_line": "1"}, "bad_value"),
+        ("read_doc", {"doc": "d1", "from_char": "1"}, "bad_value"),
         ("edit_doc", {"doc": "d1"}, "bad_value"),
         ("edit_doc", {"doc": "d1", "new": None, "append": True}, "bad_value"),
         ("edit_doc", {"doc": "d1", "new": "x", "append": "yes"}, "bad_value"),

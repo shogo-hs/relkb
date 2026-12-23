@@ -65,6 +65,106 @@ def test_joined_word_is_also_indexed_by_parts() -> None:
     assert index_tokens("relate 1.2.0") == ["relate", "1", "2", "0", "1qdq2qdq0"]
 
 
+def test_names_inside_a_joined_word_are_indexed_as_one_word_each() -> None:
+    parts = ["github", "com", "acme", "notes", "app"]
+    # 全体、`/` で区切った一部、隣り合う 2 つの続き。記号の無い一部（acme）は、部品に入っているので足さない
+    names = ["github.com/acme/notes-app", "github.com", "notes-app", "github.com/acme"]
+    joined = [query_tokens(name)[0] for name in [*names, "acme/notes-app"]]
+    assert index_tokens("github.com/acme/notes-app") == [*parts, *joined]
+    assert index_tokens("24/7") == ["24", "7", "24qlq7"]
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "https://github.com/acme/notes-app",
+        "HTTP://www.github.com/acme/notes-app/",
+        "https://github.com/acme/notes-app/#readme",
+        "https://github.com/acme/notes-app#使い方",
+        "git+https://github.com/acme/notes-app.git",
+        "https://github.com/acme/notes-app.git#main",
+    ],
+)
+def test_a_url_is_marked_by_the_same_word_however_it_is_written(written: str) -> None:
+    mark = "qcqgithubqdqcomqlqacmeqlqnotesqhqapp"
+    assert mark in index_tokens(written)
+    assert mark in search_terms(written)
+
+
+def test_only_a_url_and_a_document_number_are_marked() -> None:
+    assert index_tokens("https://example.com と doc:d12") == [
+        *["https", "qcqexampleqdqcom", "example", "com", "exampleqdqcom"],
+        "と",
+        *["doc", "qcqd12", "d12"],
+    ]
+    assert search_terms("https://example.com/v1.2.3") == search_terms("https://example.com/1.2.3")
+    assert not any(token.startswith("qcq") for token in index_tokens("example.com/faq d12"))
+
+
+def test_a_version_is_indexed_without_the_leading_v() -> None:
+    assert index_tokens("tool-v1.2.3") == ["tool", "v1", "2", "3", "toolqhq1qdq2qdq3", "1qdq2qdq3"]
+    # 数が 2 つだけの版は、問いの v を落とさないので、v の付いた形も入れる
+    assert index_tokens("v1.2") == ["v1", "2", "v1qdq2", "1qdq2"]
+    # 版の頭ではない v は落とさない
+    assert index_tokens("v2 dev1.2") == ["v2", "dev1", "2", "dev1qdq2"]
+
+
+@pytest.mark.parametrize(
+    ("text", "query", "found"),
+    [
+        ("acme/notes-app は、ノートの整理に使う", "notes-app", True),
+        ("https://github.com/acme/notes を読む", "acme/notes", True),
+        ("https://github.com/acme/notes を読む", "github.com", True),
+        ("https://www.example.com/faq を読む", "example.com/faq", True),
+        ("src/app/home.py を直した", "home.py", True),
+        # # の後ろ（行・見出し・Issue の番号）が付いていても、名前だけで当たる
+        ("src/app/home.py#L12 を直した", "app/home.py", True),
+        ("acme/notes-app#123 で直った", "notes-app", True),
+        ("acme/notes-app#123 で直った", "notes-app#123", True),
+        ("acme/notes-app#123 で直った", "acme/notes-app#123", True),
+        ("acme/notes-app#使い方 を読む", "notes-app", True),
+        ("https://github.com/acme/notes#readme を読む", "github.com/acme/notes", True),
+        ("https://example.com/guide/setup/#install を読む", "example.com/guide/setup", True),
+        ("git clone https://github.com/acme/notes-app.git で取る", "notes-app", True),
+        ("acme/notes-app は、ノートの整理に使う", "acme/notes-app.git", True),
+        ("git+https://github.com/acme/notes-app で入れる", "git+https", True),
+        ("c#/net を使う", "c#", True),
+        # 問いに # の後ろまで書いてあれば、そこまで同じものだけに当たる
+        ("C は 1972 年にできた", "C#", False),
+        ("acme/notes-app#99 で直った", "acme/notes-app#12", False),
+        ("acme/tool/releases/tag/v1.2.3", "1.2.3", True),
+        ("acme/tool#v1.2.3 で直った", "1.2.3", True),
+        # 版は、どちらの側に v が付いていても同じ版
+        ("v1.2.3 で直った", "1.2.3", True),
+        ("1.2.3 で直った", "v1.2.3", True),
+        ("tool-1.2.3 を入れる", "tool-v1.2.3", True),
+        # 語の中の版も、版だけで当たる
+        ("tool-v1.2.3 を入れる", "1.2.3", True),
+        ("tool_1.2.3+build5.tar.gz を入れる", "v1.2.3", True),
+        ("tool-v0.5 を入れる", "0.5", True),
+        # 短い版と長い版が混ざっていても、書いたとおりの問いで当たる
+        ("notes/compare/v0.5...v0.5.3 を見る", "notes/compare/v0.5...v0.5.3", True),
+        ("v0.5 で直った", "0.5", True),
+        ("v0.5 で直った", "v0.5", True),
+        # 数が 2 つだけの版は、小数と見分けがつかないので、v の無い数には当てない
+        ("0.5 秒で返る", "v0.5", False),
+        ("ubuntu-24.04.iso で動く", "24.04", False),
+        # 版の途中で切らない
+        ("tool-3.14.0rc2 で動く", "3.14", False),
+        ("rev1.2.3 を使う", "1.2.3", False),
+        ("rev1.2.3.4 を使う", "2.3.4", False),
+        ("v1.2.3 で直った", "1.2.30", False),
+        ("v1.2.3 で直った", "2.3", False),
+        ("acme/notes-app は、ノートの整理に使う", "app", True),
+        ("acme/notes-app は、ノートの整理に使う", "acme/notes", False),
+        ("24/7 で動く", "2/7", False),
+    ],
+)
+def test_a_name_or_a_version_is_found_by_itself(text: str, query: str, found: bool) -> None:
+    (term,) = search_terms(query)
+    assert (term in map(stem, index_tokens(text))) is found
+
+
 def test_version_query_does_not_share_a_token_with_another_version() -> None:
     assert not set(query_tokens("1.2.0")) & set(index_tokens("1.0.1"))
 
@@ -376,10 +476,39 @@ def test_words_that_only_look_inflected_are_left_alone(word: str) -> None:
         ("what is it", ["what", "is", "it"]),
         ("顧客の型は何か", ["顧客", "客の", "の型", "型は", "は何", "何か"]),
         ("1.2.0", ["1qdq2qdq0"]),
+        # URL と文書の番号は、頭（https・doc）の代わりに、それを書いた印の 1 語を数える
+        ("https://example.com/faq", ["qcqexampleqdqcomqlqfaq", "exampleqdqcomqlqfaq"]),
+        ("https://example.com/faq#top", ["qcqexampleqdqcomqlqfaq", "exampleqdqcomqlqfaqqsqtop"]),
+        ("ＨＴＴＰ：//example.com の料金", ["qcqexampleqdqcom", "exampleqdqcom", "の料", "料金"]),
+        ("doc:d12 の続き", ["qcqd12", "d12", "の続", "続き"]),
+        # URL や番号の形でなければ、ふつうの語
+        ("http:// と https:// の違い", ["http", "と", "https", "の違", "違い"]),
+        ("Streamable HTTP", ["streamabl", "http"]),
+        ("doc:deploy", ["doc", "deploy"]),
+        # 版の頭ではない v は落とさない
+        ("rev1.2.3", ["rev1qdq2qdq3"]),
     ],
 )
 def test_search_terms_drop_common_words_and_align_forms(query: str, terms: list[str]) -> None:
     assert search_terms(query) == terms
+
+
+def test_search_terms_split_a_url_without_the_parts_every_url_has() -> None:
+    # www と、ホスト名の最後の部品（jp）、末尾の .git は数えない。つないだ 1 語を残すのは、部品の半分では当たりにしないため
+    assert search_terms("https://www.example.co.jp/faq/v1.2 料金", parts=True) == [
+        *["wwwqdqexampleqdqcoqdqjpqlqfaqqlqv1qdq2", "exampl", "co", "faq", "v1", "2"],
+        "料金",
+    ]
+    assert search_terms("http://localhost/faq", parts=True) == [
+        "localhostqlqfaq",
+        "localhost",
+        "faq",
+    ]
+    assert search_terms("https://github.com/acme/tool.git", parts=True) == [
+        *["githubqdqcomqlqacmeqlqtoolqdqgit", "github", "acm", "tool"],
+    ]
+    # URL でなければ、部品だけにする
+    assert search_terms("www.example.com/faq", parts=True) == ["www", "exampl", "com", "faq"]
 
 
 def test_search_terms_can_split_a_joined_name() -> None:

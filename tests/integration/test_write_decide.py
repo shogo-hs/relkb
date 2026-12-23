@@ -9,7 +9,7 @@ from relkb.application.use_cases.decide_procedure import DecideRequest
 from relkb.application.use_cases.ingest import IngestRequest
 from relkb.application.use_cases.read_ops import ReadOpsRequest
 
-from .conftest import CALLER, FakeClock, fact, reason
+from .conftest import CALLER, FakeClock, content, fact, reason
 from .test_claude_code_record import result, use, write
 from .test_ingest import VOCAB
 
@@ -170,14 +170,32 @@ def test_adopt_keeps_given_interval_and_claims(ran: KnowledgeBase) -> None:
     assert (procedure.recheck_days, procedure.claims) == (30, (2, 1))
 
 
-def test_drop_does_not_set_an_interval(ran: KnowledgeBase) -> None:
+@pytest.mark.parametrize("days", [None, 30])
+def test_drop_does_not_set_an_interval(ran: KnowledgeBase, days: int | None) -> None:
     write_one(ran)
 
-    reply = ran.decide_procedure(DecideRequest(id="p1", state="dropped"))
+    reply = ran.decide_procedure(DecideRequest(id="p1", state="dropped", recheck_days=days))
 
     assert reply.text == "p1 を「捨てた」にした"
     (procedure,) = ran.ops.procedures([1])
+    # 間隔があるのは、一度は採った手順だけ（view=steps が、下書きと比べる版をこれで選ぶ）
     assert (procedure.state, procedure.recheck_days) == ("dropped", None)
+
+
+def test_dropping_again_keeps_the_time_it_was_dropped(ran: KnowledgeBase, clock: FakeClock) -> None:
+    write_one(ran)
+
+    def decided(day: int, state: str) -> str | None:
+        clock.now = datetime(2026, 11, day, 12, 0, tzinfo=UTC)
+        assert ran.decide_procedure(DecideRequest(id="p1", state=state, claims=[])).ok
+        return ran.ops.procedures([1])[0].decided_at
+
+    assert decided(26, "adopted") == "2026-11-26T12:00:00Z"
+    assert decided(27, "adopted") == "2026-11-27T12:00:00Z"
+    assert decided(28, "dropped") == "2026-11-28T12:00:00Z"
+    # 根拠を外すなどで捨て直しても、退いた時は変わらない（view=steps が、下書きとの前後をこれで見る）
+    assert decided(29, "dropped") == "2026-11-28T12:00:00Z"
+    assert decided(30, "adopted") == "2026-11-30T12:00:00Z"
 
 
 def test_fix_makes_an_adopted_replacement(ran: KnowledgeBase) -> None:
@@ -364,6 +382,47 @@ def test_fix_carries_over_claims_and_interval_unless_given(ran: KnowledgeBase) -
     assert (second.claims, second.recheck_days) == ((1,), 30)
     assert (third.claims, third.recheck_days) == ((2,), 7)
     assert 2 in ran.ops.search_procedures(["見積"], 5)
+
+
+@pytest.mark.parametrize(
+    ("change", "removed"),
+    [
+        # 1 件足すつもりで新しい根拠だけを渡すと、前の根拠が外れる
+        ({"claims": ["c3"]}, ["外した根拠: c1、c2"]),
+        ({"claims": ["c3", "c2"]}, ["外した根拠: c1"]),
+        ({"claims": ["c3", "c2"], "steps": STEPS[:1]}, ["外した根拠: c1"]),
+        ({"claims": [], "state": "dropped"}, ["外した根拠: c1、c2"]),
+        ({"claims": ["c3", "c2", "c1"]}, []),
+        ({}, []),
+        ({"steps": STEPS[:1]}, []),
+    ],
+)
+def test_the_reply_names_the_bases_that_were_removed(
+    ran: KnowledgeBase, change: dict[str, Any], removed: list[str]
+) -> None:
+    for text in ("決裁は部長", "締めは月末", "窓口は総務"):
+        ran.remember(CALLER, fact(text))
+    write_one(ran)
+    ran.decide_procedure(DecideRequest(id="p1", state="adopted", claims=["c1", "c2"]))
+
+    reply = ran.decide_procedure(DecideRequest(**{"id": "p1", "state": "adopted", **change}))
+
+    assert reply.ok, reply.text
+    # 状態の行（と、採ったときは今の根拠の行）のすぐ下に出す
+    above = 1 if change.get("state") == "dropped" else 2
+    assert reply.text.splitlines()[above:] == removed
+
+
+def test_adopted_shows_the_current_bases(ran: KnowledgeBase) -> None:
+    ran.remember(CALLER, fact("決裁は部長"))
+    ran.remember(CALLER, fact("締めは月末"))
+    write_one(ran)
+    ran.decide_procedure(DecideRequest(id="p1", state="adopted", claims=["c2", "c1"]))
+
+    lines = content(ran.read_ops(ReadOpsRequest(view="adopted")).text)
+
+    assert lines[0].startswith("p1 [採用] ")
+    assert lines[1:3] == ["   根拠: c2、c1", "   1. 探す / 元の操作 o1"]
 
 
 @pytest.fixture

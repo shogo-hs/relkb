@@ -9,6 +9,7 @@
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
+from relkb.application.services.quotes import Texts
 from relkb.application.services.replies import Caller, Clock, flat, headline, local_now
 from relkb.application.use_cases.documents import fetched_gone
 from relkb.application.use_cases.remember import SIMILAR, RememberClaim, RememberRequest
@@ -288,17 +289,19 @@ class MergeClaims:
         """URL の原文を、足す先の最新より新しくて中身の違うものだけ置く。
 
         足す先の最新より古い原文を置くと、最新の原文が古くなり、足す先の主張に「引用が今の文書に無い」の印が付く。
-        サーバーが取れた原文があるとき（消した原文の痕跡を含む）に渡された原文（given）を置かないのは、fetch_doc と同じ。
+        サーバーが取れた原文があるとき（消した原文の痕跡を含む）に渡された原文（given）を置かないのと、変換サービスが
+        返したエラーページなどを原文に数えないのは、fetch_doc と同じ。
 
         Args:
             url: 取得元。
             originals: 渡された文書。
         """
-        for number in reversed(originals.by_origin(url)):
+        texts = Texts(self._docs)
+        for number in reversed(list(Texts(originals).originals(url))):
             meta, body = originals.meta(number), originals.body(number)
             if meta is None or body is None:
                 continue
-            mine = [m for n in self._docs.by_origin(url) if (m := self._docs.meta(n)) is not None]
+            mine = [m for n in texts.originals(url) if (m := texts.meta(n)) is not None]
             if meta.via == "given" and (
                 any(m.via != "given" for m in mine) or fetched_gone(self._store, url)
             ):

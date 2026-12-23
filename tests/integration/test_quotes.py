@@ -10,7 +10,7 @@ from relkb.adapters.inbound.cli import main
 from relkb.application.services.replies import Reply
 from relkb.domain.services.documents import clean_origin
 
-from .conftest import CALLER, FakeClock, content, fact, git, ids, last_outcome, reason
+from .conftest import CALLER, ERROR_PAGE, FakeClock, content, fact, git, ids, last_outcome, reason
 
 URL = "https://example.com/page"
 LINE = "東京の担当は営業部の佐藤さん"
@@ -370,6 +370,16 @@ def test_a_url_is_checked_against_its_newest_original(kb: KnowledgeBase) -> None
     assert marks(kb, "佐藤") == [f"{OFF}: {URL}"]
 
 
+def test_a_quote_from_an_error_page_has_no_original(kb: KnowledgeBase) -> None:
+    """変換サービスが返したエラーページは、サーバーが取れた原文に数えない（ADR 0026）。"""
+    original(kb, ERROR_PAGE, checked="2026-11-25T00:00:00Z", via="reader")
+    source = cite(URL, "このページを見る権限がありません。")
+
+    refused = kb.remember(CALLER, fact("東京の担当は佐藤さん", sources=[source]))
+
+    assert reason(refused) == "rejected: no_original"
+
+
 def test_an_url_whose_originals_were_all_given_is_marked(kb: KnowledgeBase) -> None:
     original(kb, f"{LINE}\n", checked="2026-11-25T00:00:00Z", via="given")
     assert kb.remember(CALLER, fact("東京の担当は佐藤さん", sources=[cite(URL, LINE)])).ok
@@ -377,6 +387,11 @@ def test_an_url_whose_originals_were_all_given_is_marked(kb: KnowledgeBase) -> N
 
     # サーバーが自分で取れた原文が 1 つでもあれば消える
     original(kb, f"{LINE}\n", checked="2026-11-25T01:00:00Z")
+
+    assert marks(kb, "佐藤") == []
+
+    # その上に、渡された本文が重なっても付かない
+    original(kb, f"{LINE}\n", checked="2026-11-25T02:00:00Z", via="given")
 
     assert marks(kb, "佐藤") == []
 
@@ -695,6 +710,11 @@ def test_a_long_edit_of_long_lines_is_cut_at_the_reply_limit(kb: KnowledgeBase) 
         lines[-1]
         == f"…（返事の上限で省いた。続きは read_doc の from_line={numbers[-1] + 1} で読む）"
     )
+    # 切り出した行には、read_doc に渡す続きの位置を書く
+    cut = "あ" * 2_000 + "…（1〜2000 字目。全 3,000 字。続きは from_line=2, from_char=2001）"
+    assert lines[1] == f"2\t{cut}"
+    rest = kb.read_doc(CALLER, locator, from_line=2, from_char=2_001)
+    assert content(rest.text)[2] == "2\t…" + "あ" * 1_000 + "（2001〜3000 字目。全 3,000 字）"
 
 
 def test_edit_doc_lists_only_claims_that_this_edit_broke(kb: KnowledgeBase) -> None:
@@ -851,6 +871,7 @@ def test_read_doc_with_a_claim_says_when_the_quote_is_gone(kb: KnowledgeBase, ho
         ({"doc": "d1", "claim": "c1"}, "rejected: bad_value"),
         ({"claim": "c1", "find": "佐藤"}, "rejected: bad_value"),
         ({"claim": "c1", "from_line": 1}, "rejected: bad_value"),
+        ({"claim": "c1", "from_char": 1}, "rejected: bad_value"),
         ({"claim": "1"}, "rejected: bad_value"),
         ({"claim": "c9"}, "rejected: not_found"),
     ],
@@ -886,6 +907,22 @@ def test_read_doc_with_a_claim_looks_past_newer_originals_and_missing_bodies(
         f"{locator} の引用「{OTHER}」: {locator} の今の本文に無い"
         "（書き換わったか、ページが変わったか、本文が無い）",
     ]
+
+
+@pytest.mark.parametrize(("newer", "found"), [(4, True), (5, False)])
+def test_read_doc_with_a_claim_looks_at_five_originals_at_most(
+    kb: KnowledgeBase, newer: int, found: bool
+) -> None:
+    oldest = original(kb, f"{LINE}\n", checked="2026-11-25T00:00:00Z")
+    assert kb.remember(CALLER, fact("担当の主張", sources=[cite(URL, LINE)])).ok
+    for n in range(newer):
+        original(kb, f"{OTHER}{n}\n", checked=f"2026-11-25T0{n + 1}:00:00Z")
+
+    lines = content(kb.read_doc(CALLER, claim="c1").text)
+
+    (line,) = [line for line in lines if "の引用「" in line]
+    assert (f"→ {oldest} " in line) is found
+    assert ("の今の本文に無い" in line) is not found
 
 
 @pytest.mark.parametrize(("count", "footer"), [(5, False), (6, True)])
@@ -978,7 +1015,16 @@ def test_read_doc_with_a_claim_cuts_a_long_line_around_the_quote(kb: KnowledgeBa
 
     lines = content(kb.read_doc(CALLER, claim="c1").text)
 
-    assert [LINE in line for line in lines if "\t" in line] == [True]
+    (cut,) = (line for line in lines if "\t" in line)
+    start = 5_000 - (2_000 - len(LINE)) // 2
+    end = start + 2_000
+    assert LINE in cut
+    # 前後が足りなければ、見出しの文書の番号に、印の位置を足して読む
+    assert cut.endswith(
+        f"…（{start + 1}〜{end} 字目。全 10,014 字。続きは from_line=1, from_char={end + 1}）"
+    )
+    rest = kb.read_doc(CALLER, locator, from_line=1, from_char=end + 1)
+    assert content(rest.text)[2].startswith("1\t…" + "い" * (10_014 - end) + "（")
 
 
 def test_read_doc_with_a_claim_fills_the_reply_but_never_passes_the_limit(

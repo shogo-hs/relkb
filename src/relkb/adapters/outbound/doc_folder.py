@@ -103,7 +103,7 @@ def parse_head(number: int, line: str) -> DocMeta | None:
         return None
     try:
         values = json.loads(line[len(_HEAD) : len(line) - len(_TAIL)])
-    except ValueError:
+    except ValueError, RecursionError:
         return None
     if not isinstance(values, dict):
         return None
@@ -129,7 +129,7 @@ def split_text(number: int, text: str) -> tuple[DocMeta, str] | None:
     Returns:
         欄と本文（2 行目から。改行の無い 1 行目だけなら空）。1 行目が読めなければ None（本文が無い）。
     """
-    # 改行の無い 1 行目だけのファイルは、本文が空（DocFolder.body と同じ読み方）
+    # 改行の無い 1 行目だけのファイルは、本文が空（起動時の表と同じ読み方）
     head, _, body = text.partition("\n")
     meta = parse_head(number, head)
     return None if meta is None else (meta, body)
@@ -381,6 +381,18 @@ class DocFolder:
         except OSError, UnicodeDecodeError:
             return None
 
+    def read(self, number: int) -> tuple[DocMeta, str] | None:
+        """ファイルを読み直して、欄と本文を返す（DocStore.read）。
+
+        Args:
+            number: 文書の番号。
+
+        Returns:
+            欄と本文。無い・読めない・1 行目が壊れたときは None。
+        """
+        text = self.file_text(number)
+        return None if text is None else split_text(number, text)
+
     def body(self, number: int) -> str | None:
         """本文を返す（DocStore.body）。動いている間に開けなくなったファイルは、本文が無い扱いにする。
 
@@ -390,14 +402,8 @@ class DocFolder:
         Returns:
             本文。無い・読めない・1 行目が壊れたときは None。
         """
-        text = self.file_text(number)
-        if text is None:
-            return None
-        # 改行の無い 1 行目だけのファイルは、本文が空（起動時の表と同じ読み方）
-        head, _, body = text.partition("\n")
-        if parse_head(number, head) is None:
-            return None
-        return body
+        found = self.read(number)
+        return None if found is None else found[1]
 
     def create(
         self, *, kind: str, title: str, origin: str, via: str, at: str, body: str

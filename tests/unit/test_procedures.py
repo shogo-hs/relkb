@@ -1,5 +1,8 @@
 from dataclasses import replace
 from datetime import date
+from typing import Any
+
+import pytest
 
 from relkb.domain.entities.operations import NewStep, Procedure
 from relkb.domain.services.procedures import (
@@ -7,6 +10,7 @@ from relkb.domain.services.procedures import (
     is_overdue,
     procedure_index,
     recheck_due,
+    retired_since,
     step_overlap,
 )
 
@@ -41,6 +45,33 @@ def test_overlap_ignores_order_and_width_but_counts_repeats() -> None:
 def test_overlap_of_empty_lists() -> None:
     assert step_overlap([], []) == 1.0
     assert step_overlap(["A"], []) == 0.0
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ({"replaced_by": 3}, False),
+        ({"replaced_by": 5}, True),
+        ({"state": "pending", "recheck_days": None, "replaced_by": 5}, True),
+        ({"state": "dropped", "decided_at": "2026-11-15T00:00:00Z"}, False),
+        ({"state": "dropped", "decided_at": "2026-11-15T00:00:01Z"}, True),
+        ({"state": "dropped", "decided_at": "2026-11-16T00:00:00Z", "recheck_days": None}, False),
+        ({"decided_at": "2026-11-16T00:00:00Z"}, False),
+    ],
+    ids=[
+        "fixed-before",
+        "fixed-after",
+        "draft-fixed-after",
+        "dropped-in-the-same-second",
+        "dropped-after",
+        "dropped-undecided",
+        "adopted",
+    ],
+)
+def test_retired_since_the_draft_was_made(change: dict[str, Any], expected: bool) -> None:
+    draft = replace(PROCEDURE, id=4, state="pending", made_at="2026-11-15T00:00:00Z")
+
+    assert retired_since(replace(PROCEDURE, **change), draft) is expected
 
 
 def test_due_starts_from_last_pass_then_decision_then_creation() -> None:

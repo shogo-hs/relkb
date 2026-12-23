@@ -19,7 +19,7 @@ from relkb.application.services.replies import Reply
 from relkb.domain.entities.documents import DocMeta
 from relkb.ports.outbound.page_fetcher import FetchError, FetchFailure, Page
 
-from .conftest import CALLER, FakeClock, content, fact, reason
+from .conftest import CALLER, ERROR_PAGE, FakeClock, content, fact, original, reason
 from .test_server import WAIT, Running, call, calls, start, wait_until
 from .test_web_fetcher import Site, html, make, reply, serve
 
@@ -453,7 +453,10 @@ def test_given_is_refused_when_the_server_already_fetched_the_url(
     assert kb.store.snapshot(with_calls=True).calls[-1].outcome == "fetch_failed"
 
 
-@pytest.mark.parametrize(("via", "refused"), [("direct", True), ("reader", True), ("given", False)])
+@pytest.mark.parametrize(
+    ("via", "refused"),
+    [("direct", True), ("reader", True), ("given", False), ("failed", False)],
+)
 def test_given_is_refused_when_a_fetched_original_of_the_url_was_purged(
     via: str, refused: bool, kb: KnowledgeBase, fake: FakeFetcher
 ) -> None:
@@ -465,7 +468,7 @@ def test_given_is_refused_when_a_fetched_original_of_the_url_was_purged(
 
     placed = fetch(kb, given="自分で書いた本文")
 
-    # 消した原文が渡された本文（given）なら、サーバーが取れたことは無いので受ける
+    # 消した原文が渡された本文（given）か、取れていなかったもの（failed）なら、取れたことは無いので受ける
     assert placed.ok is not refused
     if refused:
         assert placed.text.splitlines()[1] == (
@@ -498,7 +501,7 @@ def test_a_bad_url_is_refused_even_with_given(kb: KnowledgeBase, fake: FakeFetch
         (
             FetchFailure.UNSUPPORTED,
             "fetch_failed",
-            "部品の文。変換サービス（RELKB_READER_URL）を設定すると取れることがある",
+            "部品の文。変換サービス（RELKB_READER_URL）を設定していなければ、設定すると取れることがある",
         ),
         (FetchFailure.TOO_SHORT, "fetch_failed", "部品の文"),
         (FetchFailure.TOO_LARGE, "too_long", "部品の文"),
@@ -742,6 +745,87 @@ def test_a_page_that_becomes_fetchable_gets_its_own_source_and_clears_the_mark(
     )
     assert fetched.text.splitlines()[-1] == "この取り直しで外れた引用は無い"
     assert marks(kb, "佐藤") == []
+
+
+# 取れていない原文（変換サービスが返したエラーページなど）
+
+
+def test_an_error_page_kept_as_an_original_is_fetched_again_without_refresh(
+    kb: KnowledgeBase, fake: FakeFetcher
+) -> None:
+    original(kb, URL, ERROR_PAGE, via="reader")
+    fake.pages[URL] = page(f"{LINE}\n")
+
+    fetched = fetch(kb)
+
+    assert fetched.text.splitlines()[0].startswith("原文を置いた（1 行・入り方 direct）")
+    # 取れていない原文は、消さずに残す
+    assert kb.docs.by_origin(URL) == [2, 1]
+    assert kb.docs.body(1) == ERROR_PAGE
+
+
+def test_given_is_taken_over_an_error_page_and_keeps_its_mark(
+    kb: KnowledgeBase, fake: FakeFetcher
+) -> None:
+    original(kb, URL, ERROR_PAGE, via="reader")
+    fake.pages[URL] = FetchError(
+        FetchFailure.HTTP_ERROR, "相手のサーバーがエラーを返した（403）", status=403
+    )
+    assert reason(fetch(kb)) == "rejected: fetch_failed"
+
+    placed = fetch(kb, given=f"{LINE}\n")
+
+    assert placed.text.splitlines()[0].startswith(
+        "サーバーは取得できなかったので、渡された本文を新しい原文として置いた（1 行・入り方 given）"
+    )
+    assert kb.remember(CALLER, fact("東京は佐藤さん", sources=[cite(LINE)])).ok
+    # 前に置いたエラーページを「サーバーが取れた原文」に数えて、印を消さない
+    assert marks(kb, "佐藤") == [f"{GIVEN_MARK}: {URL}"]
+
+
+def test_an_error_page_does_not_hide_the_original_fetched_before_it(
+    kb: KnowledgeBase, fake: FakeFetcher
+) -> None:
+    fake.pages[URL] = page(f"{LINE}\n")
+    fetch(kb)
+    assert kb.remember(CALLER, fact("東京は佐藤さん", sources=[cite(LINE)])).ok
+    # 取り直したときに、変換サービスがエラーページを返した
+    original(kb, URL, ERROR_PAGE, via="reader")
+    fake.urls.clear()
+
+    assert marks(kb, "佐藤") == []
+    assert content(fetch(kb).text)[0] == "doc:d1 [原文] ページの題"
+    assert fake.urls == []
+    assert content(kb.read_doc(CALLER, URL).text)[0] == "doc:d1 [原文] ページの題"
+    # 取れたら、エラーページではなく、取れていた原文と比べる
+    same = fetch(kb, refresh=True)
+    assert same.text.startswith("原文の中身は変わっていない。確かめた日時を進めた")
+    # 取れなくなっても、取れていた原文を渡された本文で置き換えない
+    fake.pages[URL] = FetchError(FetchFailure.UNREACHABLE, "x")
+    refused = fetch(kb, refresh=True, given="自分で書いた本文")
+    assert reason(refused) == "rejected: fetch_failed"
+    assert "サーバーが取れた原文（doc:d1）がある" in refused.text
+
+
+def test_an_original_whose_body_cannot_be_read_still_counts_as_fetched(
+    kb: KnowledgeBase, fake: FakeFetcher, home: Home
+) -> None:
+    original(kb, URL, ERROR_PAGE, via="reader")
+    path = home.docs / "d1.md"
+    path.write_bytes(path.read_bytes().split(b"\n", 1)[0] + b"\n\xff\xfe")
+    fake.pages[URL] = FetchError(FetchFailure.UNREACHABLE, "x")
+
+    refused = fetch(kb, refresh=True, given="自分で書いた本文")
+
+    # 取れていた原文かもしれないので、渡された本文で置き換えない
+    assert reason(refused) == "rejected: fetch_failed"
+
+
+def test_read_doc_still_shows_an_error_page_when_nothing_else_was_fetched(
+    kb: KnowledgeBase,
+) -> None:
+    original(kb, URL, ERROR_PAGE, via="reader")
+    assert content(kb.read_doc(CALLER, URL).text)[0] == "doc:d1 [原文] ページ"
 
 
 # 入力

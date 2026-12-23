@@ -10,6 +10,7 @@ from relkb.application.services.replies import (
     Reply,
     definition,
     detail,
+    flat,
     local_now,
     overdue_check,
     rejection,
@@ -110,30 +111,29 @@ class SearchClaims:
 
         limit, offset = max(1, min(limit, MAX_LIMIT)), max(0, offset)
 
-        def keep(claim: Claim) -> bool:
+        def keep(claim: Claim, within: str | None = scope) -> bool:
             return (
                 (include_closed or claim.closed_at is None)
-                and scope in (None, claim.scope)
+                and within in (None, claim.scope)
                 and kind in (None, claim.kind)
             )
 
         # ベクトルにするのは、渡された探す言葉そのまま。計算に失敗したら全文検索だけで探す
         vector = embed_one(self._embedder, query) if self._embedder is not None else None
-        # 「続きがあるか」を知るために、返す分より 1 件多く当てる
-        first = self._store.citing(normalize_locator(query))
         if vector is None:
-            page, strong, total = self._split_page(terms, first, keep, offset, limit)
-            # `GPT-5.2` で `gpt-5.2-mini` の主張が当たらないときのように、つながった語のせいで 1 件も無ければ、
-            # 部品に分けて探し直す。はじめから分けると、`1.2.0` が `1.0.1` にも当たる（ADR 0006）
-            if not total and (split := search_terms(query, parts=True)[:_MAX_TERMS]) != terms:
-                page, strong, total = self._split_page(split, first, keep, offset, limit)
+            page, strong, total = self._by_words(query, keep, offset, limit)
         else:
             # ponytail: 埋め込みの当たりは語が重ならないので、一致の割合で分けない。使うと決めたら測って決める
+            first = self._store.citing(normalize_locator(query))
             hits = self._hits(terms, vector, first, keep)
             page = [(claim, None) for claim in hits[offset : offset + limit]]
             strong, total = len(page), len(hits)
         self._log(caller, query, "ok", [claim.id for claim, _ in page])
         lines = self._render(query, page, strong, offset, total)
+        if scope is not None and not strong and not offset:
+            # 範囲が合わないだけのときに、前に調べた結果が「無い」と読ませない。1 行目のすぐ下（資料の外）に書く
+            _, outside, _ = self._by_words(query, lambda claim: keep(claim, None), 0, _ALL_HITS)
+            lines[1:1] = self._scope_note(scope, outside)
         if len(all_terms) > _MAX_TERMS:
             # 黙って切ると、後ろの語でしか当たらない主張を「無い」と読ませてしまう
             lines.append(
@@ -166,6 +166,51 @@ class SearchClaims:
         near = self._store.search_vector(vector, _ALL_HITS)
         ids = list(dict.fromkeys([*first, *fuse(text, near)]))
         return [claim for claim in self._store.claims(ids) if keep(claim)]
+
+    def _by_words(
+        self, query: str, keep: Callable[[Claim], bool], offset: int, limit: int
+    ) -> tuple[list[tuple[Claim, float | None]], int, int]:
+        """全文検索だけで探す。1 件も無ければ、つながった語を部品に分けて探し直す。
+
+        `GPT-5.2` で `gpt-5.2-mini` の主張が当たらないときのためで、はじめから分けると、`1.2.0` が `1.0.1` にも
+        当たる（ADR 0006）。
+
+        Args:
+            query: 探す言葉。
+            keep: 残す主張なら真を返す関数。
+            offset: 飛ばす件数。
+            limit: 返す件数の上限。
+
+        Returns:
+            `_split_page` と同じ。
+        """
+        first = self._store.citing(normalize_locator(query))
+        terms = search_terms(query)[:_MAX_TERMS]
+        page, strong, total = self._split_page(terms, first, keep, offset, limit)
+        if not total and (split := search_terms(query, parts=True)[:_MAX_TERMS]) != terms:
+            page, strong, total = self._split_page(split, first, keep, offset, limit)
+        return page, strong, total
+
+    def _scope_note(self, scope: str, outside: int) -> list[str]:
+        """範囲の中に当たりが無いときに、範囲のせいかどうかを知らせる行を作る。
+
+        Args:
+            scope: 絞った範囲。
+            outside: 範囲を外したときの、全文検索の当たりの件数。
+
+        Returns:
+            その範囲に有効な主張が無いことと、範囲を外したときの件数の行。
+        """
+        name = flat(scope)
+        lines = []
+        if not self._store.open_texts(scope):
+            lines.append(tr(t"範囲「{name}」に有効な主張は 1 件も無い"))
+        if outside:
+            lines.append(tr(t"範囲「{name}」を外すと {outside} 件当たる（scope を省いて探し直す）"))
+        elif self._embedder is None:
+            # 埋め込みを使うときは、範囲を外せば、語が重ならなくても意味の近い主張が返る
+            lines.append(tr(t"範囲「{name}」を外しても当たりは無い"))
+        return lines
 
     def _split_page(
         self,

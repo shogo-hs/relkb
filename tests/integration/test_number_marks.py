@@ -1,6 +1,9 @@
 """主張の本文の数値を出所の原文と照らす印と、remember の知らせ（ADR 0033）。"""
 
 import re
+from unittest.mock import Mock, call
+
+import pytest
 
 from relkb.adapters.home import Home, KnowledgeBase
 
@@ -71,6 +74,24 @@ def test_a_number_only_in_an_older_original_is_marked_apart(kb: KnowledgeBase) -
     assert notices(remembered.text) == [f"{NUMBERS}: 75", f"{OLD}: 30万"]
     assert marks(kb, "万円") == [f"{NUMBERS}: 75", f"{OLD}: 30万"]
     assert f"{OLD}: 30万{OLD_ADVICE}" in kb.search(CALLER, "万円").text
+
+
+def test_older_originals_are_not_read_when_the_newest_is_enough(
+    kb: KnowledgeBase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """版が増えても、検索と、取りに行かない fetch_doc に掛かる時間を増やさない。"""
+    body = f"{LINE}\n" + "本文の行です。\n" * 40
+    original(kb, URL, f"{body}旧版\n", checked="2026-11-24T00:00:00Z", via="reader")
+    original(kb, URL, body, checked="2026-11-25T00:00:00Z", via="reader")
+    assert kb.remember(CALLER, fact("上限は 12,800 円", sources=[cite(URL, LINE)])).ok
+    read = Mock(wraps=kb.docs.body)
+    monkeypatch.setattr(kb.docs, "body", read)
+
+    assert marks(kb, "上限") == []
+    assert read.call_args_list == [call(2)]
+
+    kb.fetch_doc.start(CALLER, URL)
+    assert read.call_args_list == [call(2), call(2)]
 
 
 def test_a_number_in_the_newest_original_of_any_url_raises_nothing(kb: KnowledgeBase) -> None:

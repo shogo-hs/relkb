@@ -5,8 +5,9 @@
 """
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from datetime import tzinfo
+from itertools import chain, islice
 
 from relkb.domain.entities.documents import DocMeta
 from relkb.domain.entities.records import Claim, NewCitation
@@ -15,6 +16,7 @@ from relkb.domain.services.documents import (
     doc_locator,
     doc_number,
     quote_in,
+    reader_missed,
     stray_numbers,
 )
 from relkb.domain.services.rules import Problem, Rejected, shown
@@ -73,16 +75,37 @@ class Texts:
             self._bodies[number] = self._docs.body(number)
         return self._bodies[number]
 
-    def originals(self, locator: str) -> list[int]:
-        """URL の出所の原文の番号を返す。
+    def missed(self, number: int) -> bool:
+        """変換サービスが返したエラーページなど、本文の取れていない原文かを返す（ADR 0026）。
+
+        文書の欄には書かず、読むたびに本文から決める。
+
+        Args:
+            number: 文書の番号。
+
+        Returns:
+            取れていなければ真。本文が読めなければ、取れていたかもしれないので偽。
+        """
+        meta = self.meta(number)
+        if meta is None or meta.via != "reader":
+            return False
+        body = self.body(number)
+        return body is not None and reader_missed(body)
+
+    def originals(self, locator: str) -> Iterator[int]:
+        """URL の出所の原文の番号を、新しい順に 1 つずつ返す。
+
+        取れていない原文かは本文を読んで決めるので、旧版の要らない呼び手には読ませない。
 
         Args:
             locator: そろえた出所の場所。
 
         Returns:
-            その URL を取得元に持つ原文の番号。新しい順。URL でない出所（ファイルのパスなど）は空。
+            その URL を取得元に持つ原文の番号。取れていない原文（missed）は数えない。URL でない出所（ファイルの
+            パスなど）は空。
         """
-        return self._docs.by_origin(locator) if is_url(locator) else []
+        numbers = self._docs.by_origin(locator) if is_url(locator) else []
+        return (n for n in numbers if not self.missed(n))
 
     def notes(self, locators: Mapping[int, str]) -> frozenset[int]:
         """出所のうち、確かめた日に数えない文書の id を返す（まとめと、欄の読めない文書）。
@@ -148,12 +171,12 @@ def doc_warnings(texts: Texts, claim: Claim, locators: Mapping[int, str]) -> lis
         number = doc_number(locator)
         if number is None:
             originals = texts.originals(locator)
-            if not originals:
+            number = next(originals, None)
+            if number is None:
                 continue
-            metas = [texts.meta(n) for n in originals]
+            metas = map(texts.meta, chain([number], originals))
             if all(meta is not None and meta.via == "given" for meta in metas):
                 given.append(locator)
-            number = originals[0]
         body = texts.body(number)
         if body is None or not all(quote_in(body, quote) for quote in quotes):
             off.append(locator)
@@ -192,13 +215,13 @@ def stray_in_originals(
         どの原文にも無い数値と、旧版の原文にしか無い数値の組。照らせる原文が 1 つも無ければ両方空。
     """
     newest: list[int] = []
-    older: list[int] = []
+    older: list[Iterator[int]] = []
     for locator in dict.fromkeys(locators):
         number = doc_number(locator)
         if number is None:
             originals = texts.originals(locator)
-            newest += originals[:1]
-            older += originals[1:]
+            newest += islice(originals, 1)
+            older.append(originals)
         elif (meta := texts.meta(number)) is not None and meta.kind == "source":
             newest.append(number)
     latest = [texts.body(n) for n in dict.fromkeys(newest)]
@@ -208,7 +231,8 @@ def stray_in_originals(
     missing = stray_numbers(text, readable)
     if not missing:
         return [], []
-    old = [body for n in dict.fromkeys(older) if (body := texts.body(n)) is not None]
+    rest = dict.fromkeys(chain.from_iterable(older))
+    old = [body for n in rest if (body := texts.body(n)) is not None]
     nowhere = stray_numbers(text, [*readable, *old]) if old else missing
     return nowhere, [n for n in missing if n not in nowhere]
 
@@ -250,7 +274,7 @@ def _check_one(texts: Texts, cite: NewCitation, zone: tzinfo | None) -> Problem 
         合わなければ不備。合うか、照合しない出所なら None。
     """
     number = doc_number(cite.locator)
-    numbers = [number] if number is not None else texts.originals(cite.locator)
+    numbers = [number] if number is not None else list(texts.originals(cite.locator))
     where = shown(" ".join(cite.locator.splitlines()))
     if not numbers:
         if not is_url(cite.locator):

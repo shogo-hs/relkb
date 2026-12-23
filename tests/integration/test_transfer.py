@@ -1324,7 +1324,11 @@ def test_a_document_cut_short_while_importing_is_not_left_behind(
 
 
 def test_import_keeps_the_documents_at_hand_and_does_not_bring_back_purged_ones(
-    kb: KnowledgeBase, home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    kb: KnowledgeBase,
+    home: Home,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     for number, text in enumerate(
         ["料金は月 100 円です。", "会場は横浜の本社です。", "窓口は佐藤さんです。"], start=1
@@ -1343,12 +1347,114 @@ def test_import_keeps_the_documents_at_hand_and_does_not_bring_back_purged_ones(
     assert (folder / "docs" / "d2.md").is_file()
     new = Home(tmp_path / "new")
     new.docs.mkdir(parents=True)
-    (new.docs / "d1.md").write_text("手元で直した d1", encoding="utf-8")
+    # 手元で直した d1。大きさも更新日時も書き出しと同じで、中身だけが違う
+    mine = (home.docs / "d1.md").read_text(encoding="utf-8").replace("100 円", "200 円")
+    (new.docs / "d1.md").write_text(mine, encoding="utf-8")
+    shutil.copystat(folder / "docs" / "d1.md", new.docs / "d1.md")
     monkeypatch.setenv("RELKB_HOME", str(new.root))
+    capsys.readouterr()
 
     assert main(["import", str(folder)]) == 0
 
     assert {path.name: path.read_text(encoding="utf-8") for path in new.docs.iterdir()} == {
-        "d1.md": "手元で直した d1",
+        "d1.md": mine,
         "d3.md": (home.docs / "d3.md").read_text(encoding="utf-8"),
     }
+    assert capsys.readouterr().err.splitlines()[1:] == [
+        f"文書 1 本を {new.docs} に写した",
+        "写さなかった文書 d1: 置き場に、中身の違う同じ番号の文書がある（置き場のほうを残した）",
+        "写さなかった文書 d2: 消した文書なので、戻さない",
+    ]
+
+
+def moved(home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Home]:
+    """書き出しのフォルダ（kb/）を別のマシンに写し、そこに空の置き場を用意した形にする。"""
+    folder = tmp_path / "moved"
+    shutil.copytree(home.kb, folder)
+    new = Home(tmp_path / "new")
+    monkeypatch.setenv("RELKB_HOME", str(new.root))
+    return folder, new
+
+
+def test_import_also_copies_the_documents_no_claim_cites(
+    kb: KnowledgeBase,
+    home: Home,
+    clock: FakeClock,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    line = "料金は月 100 円です。"
+    assert kb.write_doc(CALLER, "引かれているまとめ", f"{line}\n").ok
+    assert kb.write_doc(CALLER, "引かれていないまとめ", "まだ主張にしていない記録\n").ok
+    assert kb.remember(CALLER, fact(line, sources=[{"locator": "doc:d1", "quote": line}])).ok
+    kb.close()
+    folder, new = moved(home, tmp_path, monkeypatch)
+    capsys.readouterr()
+
+    assert main(["import", str(folder)]) == 0
+
+    assert capsys.readouterr().err.splitlines()[1:] == [f"文書 2 本を {new.docs} に写した"]
+    assert {path.name: path.read_bytes() for path in new.docs.iterdir()} == {
+        name: (home.docs / name).read_bytes() for name in ("d1.md", "d2.md")
+    }
+    kb = open_knowledge_base(new, clock)
+    try:
+        # 引かれていないまとめも読め、次の文書は写した番号の先に置く
+        assert "まだ主張にしていない記録" in kb.read_doc(CALLER, "d2").text
+        assert kb.write_doc(CALLER, "次のまとめ", "本文\n").text.startswith("doc:d3 を置いた")
+    finally:
+        kb.close()
+
+
+def test_import_copies_only_what_reads_as_a_document(
+    kb: KnowledgeBase,
+    home: Home,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for number in range(1, 7):
+        assert kb.write_doc(CALLER, f"まとめ {number}", "本文\n").ok
+    kb.close()
+    folder, new = moved(home, tmp_path, monkeypatch)
+    # 人から受け取ったフォルダには、壊れたものや、開くと終わらないものが混ざりうる
+    (folder / "docs" / "d1.md").write_text("1 行目に欄が無い\n", encoding="utf-8")
+    with (folder / "docs" / "d2.md").open("ab") as file:
+        file.write("文字コードの違う続き".encode("cp932"))
+    (folder / "docs" / "d3.md").write_text(f"<!-- relkb {'[' * 200_000} -->\n", encoding="utf-8")
+    (folder / "docs" / "d4.md").unlink()
+    os.mkfifo(folder / "docs" / "d4.md")
+    # d5 は、もう置き場に同じものがある
+    new.docs.mkdir(parents=True)
+    shutil.copyfile(folder / "docs" / "d5.md", new.docs / "d5.md")
+    capsys.readouterr()
+
+    assert main(["import", str(folder)]) == 0
+
+    assert sorted(path.name for path in new.docs.iterdir()) == ["d5.md", "d6.md"]
+    assert capsys.readouterr().err.splitlines()[1:] == [
+        f"文書 1 本を {new.docs} に写した",
+        "写さなかった文書 d1・d2・d3・d4: relkb の文書として読めない",
+    ]
+
+
+def test_import_from_the_own_export_tells_which_notes_are_missing(
+    kb: KnowledgeBase, home: Home, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for number in range(1, 4):
+        assert kb.write_doc(CALLER, f"まとめ {number}", "本文\n").ok
+    kb.close()
+    # 人が置き場から消したまとめは、写しがあっても戻さない。写しが古いだけの d3 は、次の起動でそろう
+    (home.docs / "d2.md").unlink()
+    (home.kb / "docs" / "d3.md").write_text("書き直す前の写し", encoding="utf-8")
+    home.store.rename(home.root / "store.old")
+    capsys.readouterr()
+
+    assert main(["import"]) == 0
+
+    assert sorted(path.name for path in home.docs.iterdir()) == ["d1.md", "d3.md"]
+    assert capsys.readouterr().err.splitlines()[1:] == [
+        "写さなかった文書 d2: 置き場に無い。人が消したものかもしれないので、自分の書き出しからは戻さない"
+        f"（戻すなら {home.kb / 'docs'} から {home.docs} に写す）"
+    ]

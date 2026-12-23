@@ -584,7 +584,8 @@ def _clean_up(docs: DocFolder, kb: KbFolder, gone: Mapping[int, Tombstone]) -> s
         head = docs.read_head(number)
         same = head is not None and (clean_origin(head.origin), head.via) == (
             tombstone.origin,
-            tombstone.via,
+            # 取れていなかった原文（failed）のファイルの 1 行目は、変換サービスで取ったまま
+            "reader" if tombstone.via == "failed" else tombstone.via,
         )
         (files if same else kept).append(number)
     lines = []

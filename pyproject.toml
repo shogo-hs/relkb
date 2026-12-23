@@ -1,6 +1,6 @@
 [project]
 name = "relkb"
-version = "0.5.3"
+version = "0.5.4"
 description = "A knowledge base for AI agents: sourced, dated claims that are flagged when they go stale"
 readme = "README.md"
 requires-python = ">=3.14"

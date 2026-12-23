@@ -156,7 +156,7 @@ cp -a "$backup" ops
 systemctl --user start relkb
 ```
 
-Rebuilding loses the call log, pending deletion proposals, and operation records made since the update. When everything works, delete `store.new` and `ops.new`.
+Rebuilding loses the call log, deletion proposals, and operation records made since the update. Pages that you kept on the approval page also start as selected for deletion again in the next cleanup. When everything works, delete `store.new` and `ops.new`.
 
 `uv tool upgrade` keeps a version that you installed with `@`. To follow new versions again, run `uv tool install git+https://github.com/shogo-hs/relkb`.
 
@@ -258,7 +258,9 @@ relkb export relkb-export-with-calls --calls
 
 `export` writes all claims as text to a folder. `--calls` adds the call log. Documents are not included. `export` without `--calls` refuses a folder that has the call log of an earlier export, so use a new folder each time.
 
-`relkb import` does the reverse. It builds a new store from `kb/`, or from a folder that you name. It works only when there is no `store/` in the data folder, so move the old one away first. If the folder you name contains documents, `import` copies the ones you do not have yet.
+`relkb import` does the reverse. It builds a new store from `kb/`, or from a folder that you name. It works only when there is no `store/` in the data folder, so move the old one away first. If the folder you name contains documents, `import` copies every one that you do not have yet, whether or not a claim cites it.
+
+`import` lists the documents it did not copy, with the reason: you deleted them, they cannot be read as relkb documents, or you already have a different document with the same number. When you rebuild from your own `kb/`, it copies no documents and lists the notes that are missing from `docs/`.
 
 ### Copy some claims to another relkb
 
@@ -367,7 +369,7 @@ The page shows:
 
 ### Choose what to delete
 
-Everything is selected at first. Clear the **Delete** checkbox of an item to keep it, or use **Keep all**. relkb saves your selection, so it is still there after you change pages or reload.
+Everything is selected at first, except pages that a cleanup [keeps from before](#clean-up-fetched-pages). Clear the **Delete** checkbox of an item to keep it, or use **Keep all**. relkb saves your selection, so it is still there after you change pages or reload.
 
 - Keeping an item needs no signature. Selecting it for deletion again does.
 - If an item you keep depends on another one, relkb keeps that too and shows why, for example "Also kept because d1 is cited by c3".
@@ -389,15 +391,18 @@ What happens next:
 
 **Propose a cleanup of uncited originals** on the front page creates a proposal with every fetched web page that no claim or note cites and that has not been used for 7 days. Review and approve it like any other. If there is nothing to clean up, or a cleanup is already pending, relkb does not create a new one.
 
+- If a page is read, fetched again, or cited while the cleanup is pending, relkb keeps it. The proposal lists these pages, and you can approve the rest.
+- Pages that you kept in an earlier proposal start as kept in every new cleanup, even if you rejected that proposal or it expired. The proposal lists these too. To delete one, select it again, which needs a signature. If the contents of a page you kept change later, the new copy starts as selected for deletion.
+
 ### If something goes wrong
 
 | What you see | What to do |
 |---|---|
-| "The contents have changed", and there is no approve button | Something changed after the proposal was made. Reject it and ask the agent for a new one |
-| "Not executed because the contents changed … or the items to keep changed" | Reload the page, check the selection, and approve again |
-| "This proposal expired" | Ask the agent for a new one |
+| "The contents have changed", and there is no approve button | Something changed after the proposal was made. Reject it and ask the agent for a new one, or create a new cleanup yourself |
+| "Not executed because the contents changed … or what would be deleted changed" | Reload the page, check the selection, and approve again |
+| "This proposal expired" | Ask the agent for a new one, or create a new cleanup yourself |
 | "Nothing is selected for deletion" | Select at least one item, or reject the proposal |
-| "Not executed because some of the originals are no longer candidates for cleanup" | Keep those items and approve the rest, or reject the proposal and create a new cleanup |
+| "There is nothing to delete (every original was either marked Keep or used …)" | Reject the proposal. If you still want a cleanup, create a new one |
 | "Invalid signature" | A signature request works once, for 2 minutes, and only until the server restarts. Reload the page and try again |
 | "Could not verify the signature" or "the registration" | Reload the page and try again. The log has the reason |
 | "Cannot read the passkey file" | relkb refuses everything until the file is fixed. Stop the server, then repair or delete `~/.local/share/relkb/admin/passkeys.json` |
@@ -431,7 +436,7 @@ When an agent calls `fetch_doc`, the relkb server fetches the page itself and ke
 
 When a page cannot be fetched, the agent can get the text some other way and pass it as `given`. relkb marks claims that cite such a page.
 
-**Reader service.** To read more pages, you can set `RELKB_READER_URL` to a service that takes a URL and returns the page as Markdown. relkb appends the page's URL to it. If the service fails or returns too little text, relkb fetches the page directly. Before you turn it on:
+**Reader service.** To read more pages, you can set `RELKB_READER_URL` to a service that takes a URL and returns the page as Markdown. relkb appends the page's URL to it. If the service fails, or returns an error page, a bot check, or too little text, relkb fetches the page directly. If the service reports a bot check, relkb also refuses a direct page with fewer than 2,000 characters, because it may be the same bot check. Before you turn it on:
 
 - The service sees every URL you fetch, including anything in the query string.
 - relkb's check for private addresses does not cover what the service does. Do not run the service where it can reach your private network ([ADR 0026](adr/0026-fetch-web-originals-on-the-server.md)).
@@ -577,7 +582,7 @@ Do not let the agent save its findings somewhere else in the meantime. They woul
 | Approve, reject, select a kept item for deletion again, add or remove a passkey | Required |
 | Read proposals and the list of passkeys, keep an item, create a cleanup proposal | Not required |
 
-Anyone who can reach the page, including an agent on the same machine, can therefore read the text of proposed claims and reduce what a proposal deletes. They cannot delete anything or make a proposal delete more. A signature is tied to one proposal, one action, and the contents you saw. The page refuses other host names (421), requests from other sites (403), and bodies over 64 KB (413), and logs them. It ignores both tokens, loads no scripts from elsewhere, cannot be embedded in another page, and is not cached.
+Anyone who can reach the page, including an agent on the same machine, can therefore read the text of proposed claims and reduce what a proposal deletes. Fetched pages that they keep also stay kept in later cleanups, until you sign to select them again. They cannot delete anything or make a proposal delete more. A signature is tied to one proposal, one action, and the contents you saw. The page refuses other host names (421), requests from other sites (403), and bodies over 64 KB (413), and logs them. It ignores both tokens, loads no scripts from elsewhere, cannot be embedded in another page, and is not cached.
 
 **Not protected.** Another process that runs as the same OS user, including your agent, can read or change the files directly, edit `passkeys.json`, or restart the service to open the 10-minute registration window again. If you need protection from that, run relkb as a different OS user. A hook can stop an agent from [reading the folder by accident](cli.md#keep-agents-out-of-the-data-folder).
 
@@ -612,7 +617,7 @@ The annotations on the tools, such as read-only, are hints for clients. They do 
 | `Entity` | `id` (3 for e3), `name`, `aliases` (list), `definition` |
 | `Source` | `id`, `locator` (a URL, `doc:d12`, a path, or `person:` and a name) |
 | `Call` (call log) | `id`, `client`, `tool`, `at`, `query`, `outcome` (`ok`, or the reason it was rejected). When a client reads a skill, `tool` is `read_resource`, and `query` is the skill's location and the start of its SHA-256 ([ADR 0028](adr/0028-record-skill-reads.md)) |
-| `Proposal` | `id` (3 for x3), `kind` (`bundle` or `sweep`), `reason`, `claims`, `docs`, `state` (`pending`, `executed`, or `rejected`), `created_at`, `expires_at`, `by`, `decided_at`, `decided_by`, `kept_claims`, `kept_docs`, `digest` |
+| `Proposal` | `id` (3 for x3), `kind` (`bundle` or `sweep`), `reason`, `claims`, `docs`, `state` (`pending`, `executed`, or `rejected`), `created_at`, `expires_at`, `by`, `decided_at`, `decided_by`, `kept_claims`, `kept_docs`, `carried_docs` (kept from the start because you kept them in an earlier proposal), `digest` |
 | `Tombstone` | `kind` (`claim` or `doc`), `id`, `at`, `proposal`, `reason`. For claims, also `closed_at` and `cites` (number of citations). For documents, `origin` and `via` |
 | `Meta` (one node) | `relate_version`, `embed_model`, `terms_version` (how the search terms were split; relkb rebuilds them when this changes) |
 | `(:Claim)-[:ABOUT {pos}]->(:Entity)` | `pos` is the order in which the entities were given |

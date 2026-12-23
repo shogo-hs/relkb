@@ -11,7 +11,13 @@ from relkb.adapters.home import Home, KnowledgeBase, open_knowledge_base
 from relkb.adapters.inbound.cli import main
 from relkb.adapters.outbound.kb_folder import KbFolder
 from relkb.application.services.replies import Caller, Reply
-from relkb.application.use_cases.disposal import ProposalView, _fingerprint, sweep_reason
+from relkb.application.use_cases.disposal import (
+    ProposalView,
+    Selection,
+    _fingerprint,
+    sweep_reason,
+)
+from relkb.application.use_cases.documents import Fetching
 from relkb.domain.entities.operations import NewProcedure
 from relkb.domain.entities.records import (
     Call,
@@ -21,8 +27,9 @@ from relkb.domain.entities.records import (
     Proposal,
     Tombstone,
 )
+from relkb.ports.outbound.page_fetcher import Page
 
-from .conftest import CALLER, FakeClock, content, fact, git, original, reason
+from .conftest import CALLER, ERROR_PAGE, FakeClock, content, fact, git, original, reason
 
 WEATHER = "https://example.com/weather"
 NOTE = "今日の東京の天気は晴れで、最高気温は 15 度だった。\n"
@@ -426,7 +433,12 @@ def test_execute_refuses_a_digest_other_than_the_one_seen(kb: KnowledgeBase, hom
 
     reply = kb.execute(ADMIN, 1, "0" * 64, "passkey:abc")
 
-    assert reason(reply) == "rejected: changed"
+    assert reply == Reply(
+        False,
+        "rejected: changed\n"
+        "changed: x1 の中身か消すものが、提案したときか承認画面で見たときと違うので消さない。"
+        "承認画面を開き直して確かめる（中身が変わっていれば、提案を出し直す）",
+    )
     assert state(kb, home) == before
     assert proposal(kb) == made
 
@@ -613,6 +625,32 @@ def test_a_sweep_fixes_the_candidates_into_one_proposal(
     ]
 
 
+def test_an_error_page_is_deleted_as_one_that_was_never_fetched(
+    home: Home, clock: FakeClock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """変換サービスが返したエラーページの痕跡は、あとで渡された本文を断る理由にしない（ADR 0038）。"""
+    kb = open_knowledge_base(home, clock)
+    original(kb, "https://example.com/a", ERROR_PAGE, via="reader")
+    original(kb, "https://example.com/b", "本文の行です。\n" * 40, via="reader")
+    clock.now += 7 * DAY
+    assert kb.sweep(ADMIN).ok
+    left = (home.docs / "d1.md").read_bytes()
+    assert kb.execute(ADMIN, 1, proposal(kb).digest, "passkey:abc").ok
+    assert [(t.id, t.origin, t.via) for t in kb.store.tombstones()] == [
+        (1, "https://example.com/a", "failed"),
+        (2, "https://example.com/b", "reader"),
+    ]
+    kb.close()
+
+    # ファイルを消す前に落ちていても、次の起動で消す（ファイルの 1 行目の入り方は reader のまま）
+    (home.docs / "d1.md").write_bytes(left)
+    capsys.readouterr()
+    open_knowledge_base(home, clock).close()
+
+    assert "消した文書のファイルが 1 本・写しが 0 本残っていたので消した" in capsys.readouterr().err
+    assert sorted(path.name for path in home.docs.iterdir()) == []
+
+
 def test_startup_cleans_up_files_left_by_an_interrupted_execution(
     home: Home, clock: FakeClock, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -668,7 +706,7 @@ def test_a_bundle_takes_only_documents_its_claims_cite(kb: KnowledgeBase) -> Non
     assert kb.store.proposals([1]) == []
 
 
-def test_a_sweep_is_not_executed_after_a_newer_version_arrives(
+def test_an_original_with_a_newer_version_drops_out_of_a_sweep(
     kb: KnowledgeBase, home: Home, clock: FakeClock
 ) -> None:
     fetched(kb, "https://example.com/a")
@@ -678,10 +716,13 @@ def test_a_sweep_is_not_executed_after_a_newer_version_arrives(
     fetched(kb, "https://example.com/a", at="2026-12-05T12:00:00Z")
     before = state(kb, home)
 
-    reply = kb.execute(ADMIN, 1, made.digest, "passkey:abc")
-
-    assert reason(reply) == "rejected: not_candidate"
-    assert "d1" in reply.text
+    # 新しい版が来る前の画面での署名では、消さない
+    assert reason(kb.execute(ADMIN, 1, made.digest, "passkey:abc")) == "rejected: changed"
+    # 開き直すと、消すものが 1 つも無い
+    view = shown(kb)
+    assert (view.changed, view.chosen.docs, list(view.chosen.held)) == (False, (), ["d1"])
+    reply = kb.execute(ADMIN, 1, view.digest, "passkey:abc")
+    assert reason(reply) == "rejected: nothing_selected"
     assert state(kb, home) == before
     assert proposal(kb).state == "pending"
 
@@ -701,7 +742,7 @@ def test_a_sweep_skips_originals_read_or_fetched_in_the_last_seven_days(
     made = proposal(kb)
     kb.read_doc(CALLER, "d3")
 
-    assert reason(kb.execute(ADMIN, 1, made.digest, "passkey:abc")) == "rejected: not_candidate"
+    assert reason(kb.execute(ADMIN, 1, made.digest, "passkey:abc")) == "rejected: changed"
     clock.now += 7 * DAY + timedelta(seconds=1)
     assert kb.sweep(ADMIN) == Reply(True, "提案 x2 を作った（原文 3 本）")
 
@@ -1153,9 +1194,9 @@ def test_kept_items_and_what_they_cite_are_not_deleted(kb: KnowledgeBase, home: 
     assert sorted(path.name for path in home.docs.iterdir()) == ["d1.md"]
     assert kb.docs.meta(1) is not None and kb.docs.meta(2) is None
     assert (home.kb / "docs" / "d1.md").exists()
-    # 残したものは、依存で残したものも含めて、提案と呼び出しの記録に残す
+    # 提案には人が残すにしたものだけを、呼び出しの記録には依存で残したものも含めて残す
     done = proposal(kb)
-    assert (done.state, done.kept_claims, done.kept_docs) == ("executed", (3,), (1,))
+    assert (done.state, done.kept_claims, done.kept_docs) == ("executed", (3,), ())
     (call,) = [c for c in calls(kb) if c.client == "admin"]
     assert (call.tool, call.query, call.outcome) == (
         "execute_proposal",
@@ -1336,28 +1377,258 @@ def test_a_rejection_records_what_was_kept(kb: KnowledgeBase) -> None:
     assert (done.state, done.kept_claims, done.kept_docs) == ("rejected", (3,), (2,))
 
 
-def test_a_sweep_deletes_only_the_originals_that_were_not_kept(
-    kb: KnowledgeBase, home: Home, clock: FakeClock
-) -> None:
-    for name in ("a", "b", "c"):
+def swept(kb: KnowledgeBase, clock: FakeClock, count: int = 3) -> None:
+    """引かれていない原文を count 本置き、10 日後に掃除の提案 x1 を作る。"""
+    for name in "abcdef"[:count]:
         fetched(kb, f"https://example.com/{name}")
     clock.now += 10 * DAY
-    assert kb.sweep(ADMIN) == Reply(True, "提案 x1 を作った（原文 3 本）")
-    made = proposal(kb)
-    # 提案のあとで読まれた d2 は、もう掃除の候補でない
-    kb.read_doc(CALLER, "d2")
-    assert reason(kb.execute(ADMIN, 1, made.digest, "passkey:abc")) == "rejected: not_candidate"
+    assert kb.sweep(ADMIN) == Reply(True, f"提案 x1 を作った（原文 {count} 本）")
 
-    # 候補でなくなったものを残せば、残りは消せる
-    assert kb.keep(1, [], [2], keep=True).ok
+
+def refreshed(kb: KnowledgeBase, url: str, body: str = "本文\n") -> None:
+    """fetch_doc の refresh で取り直し、前と同じ中身が取れた（Web に出る段だけを飛ばす）。"""
+    started = kb.fetch_doc.start(CALLER, url, refresh=True)
+    assert isinstance(started, Fetching)
+    reply = kb.fetch_doc.finish(started, Page(url, "ページ", body, "direct"))
+    assert "原文の中身は変わっていない。確かめた日時を進めた" in reply.text
+
+
+def test_originals_used_after_a_sweep_was_proposed_are_kept_and_the_rest_is_deleted(
+    kb: KnowledgeBase, home: Home, clock: FakeClock
+) -> None:
+    assert kb.remember(CALLER, fact("東京の担当は佐藤さん")).ok
+    swept(kb, clock, count=6)
+    assert kb.keep(1, [], [6], keep=True).ok
+    seen = shown(kb).digest
+    # 提案のあとで、d2 を同じ中身で取り直し、d3 を読み、d4 を主張が引いた。人が残すにした d6 も読んだ
+    refreshed(kb, "https://example.com/b")
+    assert kb.read_doc(CALLER, "d3").ok and kb.read_doc(CALLER, "d6").ok
+    cite(kb, 1, "https://example.com/d")
+
     view = shown(kb)
-    assert (view.chosen.docs, dict(view.chosen.held)) == ((1, 3), {})
+
+    # 中身は変わっていないので、残りの d1・d5 を消せる。残すものには番号と理由が付く
+    assert (view.changed, view.chosen.docs) == (False, (1, 5))
+    assert dict(view.chosen.held) == {
+        f"d{n}": f"d{n} は提案のあとで使われた（読まれた・取り直された・引かれたのどれか）"
+        for n in (2, 3, 4)
+    }
+    # 使われる前の画面での署名では、何も消さない
+    assert reason(kb.execute(ADMIN, 1, seen, "passkey:abc")) == "rejected: changed"
+    assert len(list(home.docs.iterdir())) == 6
 
     assert kb.execute(ADMIN, 1, view.digest, "passkey:abc") == Reply(
         True,
         "提案 x1 を実行した（主張 0 件・文書 2 本を消し、痕跡を残した）\n"
-        "残した: 主張 0 件・文書 1 本",
+        "残した: 主張 0 件・文書 4 本",
     )
+    assert sorted(path.name for path in home.docs.iterdir()) == ["d2.md", "d3.md", "d4.md", "d6.md"]
+    assert [(t.kind, t.id) for t in kb.store.tombstones()] == [("doc", 1), ("doc", 5)]
+    done = [c.query for c in calls(kb) if c.tool == "execute_proposal" and c.outcome == "ok"]
+    assert done == ["x1 残した: 主張 0 件・文書 4 本（d2、d3、d4、d6）"]
+    # 自動で残ったものは、人が残すにしたのではないので、次の掃除では「消す」で入る（引かれた d4 は候補でない）
+    assert proposal(kb).kept_docs == (6,)
+    clock.now += 10 * DAY
+    assert kb.sweep(ADMIN).ok
+    assert shown(kb, 2).chosen == Selection(docs=(2, 3))
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("本文\n", "本分\n"),
+        ('"title": "ページ"', '"title": "ページ 2"'),
+        # 文字として書けない符号（片割れのサロゲート）でも、落ちずに気づく
+        ('"title": "ページ"', '"title": "\\ud83d"'),
+        ("https://example.com/a", "https://example.com/z"),
+        ('"via": "direct"', '"via": "reader"'),
+        ('"created_at": "2026-11-25', '"created_at": "2026-11-24'),
+        ('"rev": 1', '"rev": 2'),
+    ],
+)
+def test_a_sweep_is_refused_when_an_original_changed_on_disk(
+    home: Home, clock: FakeClock, old: str, new: str
+) -> None:
+    kb = open_knowledge_base(home, clock)
+    swept(kb, clock)
+    digest = shown(kb).digest
+    path = home.docs / "d1.md"
+    path.write_text(path.read_text(encoding="utf-8").replace(old, new, 1), encoding="utf-8")
+
+    # 動いているあいだも、起動し直したあとも、気づく
+    for _ in range(2):
+        assert shown(kb).changed is True
+        assert reason(kb.execute(ADMIN, 1, digest, "passkey:abc")) == "rejected: changed"
+        assert len(list(home.docs.iterdir())) == 3
+        kb.close()
+        kb = open_knowledge_base(home, clock)
+    kb.close()
+
+
+def test_refreshing_an_original_placed_before_versions_does_not_stop_a_sweep(
+    home: Home, clock: FakeClock
+) -> None:
+    kb = open_knowledge_base(home, clock)
+    fetched(kb, "https://example.com/a")
+    kb.close()
+    # 版の欄を持つ前に置いたファイル。取り直すと欄が書き足され、中身が同じでも大きさが変わる
+    path = home.docs / "d1.md"
+    path.write_text(path.read_text(encoding="utf-8").replace(', "rev": 1', ""), encoding="utf-8")
+    size = path.stat().st_size
+    kb = open_knowledge_base(home, clock)
+    try:
+        clock.now += 10 * DAY
+        assert kb.sweep(ADMIN).ok
+        refreshed(kb, "https://example.com/a")
+        assert path.stat().st_size > size
+        assert shown(kb).changed is False
+    finally:
+        kb.close()
+
+
+def test_refreshing_an_original_with_the_same_contents_does_not_stop_a_bundle(
+    kb: KnowledgeBase, home: Home, clock: FakeClock
+) -> None:
+    made = bundle_proposed(kb)
+    clock.now += timedelta(hours=1)
+    refreshed(kb, WEATHER, PAGE)
+
+    assert kb.execute(ADMIN, 1, made.digest, "passkey:abc").ok
+    assert sorted(home.docs.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("broken", "later"),
+    [
+        # 1 行目が読めない。大きさが同じでも、ファイルの中身で気づく
+        (b"broken\n15", b"broken\n16"),
+        # 文字として読めない。大きさで気づく
+        (b"\xff", b"\xff\xff"),
+    ],
+)
+def test_a_change_in_an_original_that_broke_while_running_is_caught(
+    kb: KnowledgeBase, home: Home, broken: bytes, later: bytes
+) -> None:
+    bundle(kb)
+    path = home.docs / "d2.md"
+    path.write_bytes(broken)
+    assert number(propose(kb)) == 1
+    assert shown(kb).changed is False
+    made = proposal(kb)
+    path.write_bytes(later)
+
+    assert reason(kb.execute(ADMIN, 1, made.digest, "passkey:abc")) == "rejected: changed"
+
+
+def test_a_sweep_opens_but_is_not_executed_while_a_note_is_unreadable(
+    kb: KnowledgeBase, home: Home, clock: FakeClock
+) -> None:
+    swept(kb, clock)
+    assert kb.write_doc(CALLER, "まとめ", "関係の無い本文\n").ok
+    path = home.docs / "d4.md"
+    path.write_bytes(path.read_bytes().split(b"\n", 1)[0] + b"\n\xff\xfe")
+
+    view = shown(kb)
+
+    assert view.chosen.docs == (1, 2, 3)
+    reply = kb.execute(ADMIN, 1, view.digest, "passkey:abc")
+    assert reason(reply) == "rejected: unreadable_note"
+    assert kb.store.tombstones() == []
+
+
+def resweep(kb: KnowledgeBase, clock: FakeClock) -> Proposal:
+    """前の提案の期限が切れてから、掃除の提案を作り直す。"""
+    clock.now += 8 * DAY
+    assert kb.sweep(ADMIN).ok
+    return kb.store.proposals()[-1]
+
+
+def test_what_a_person_kept_starts_as_kept_in_the_next_sweeps(
+    kb: KnowledgeBase, home: Home, clock: FakeClock
+) -> None:
+    swept(kb, clock)
+    assert proposal(kb).carried_docs == ()
+    assert kb.keep(1, [], [1, 3], keep=True).ok
+    clock.now += 8 * DAY
+
+    # 承認しないまま期限が切れたあとに作り直しても、残すにしたものは初めから残す
+    assert kb.sweep(ADMIN) == Reply(
+        True,
+        "提案 x2 を作った（原文 3 本）\nうち 2 本は、前の提案で「残す」にしたので、初めから「残す」にした",
+    )
+    second = proposal(kb, 2)
+    assert (second.docs, second.carried_docs, second.kept_docs) == ((1, 2, 3), (1, 3), (1, 3))
+    view = shown(kb, 2)
+    assert (view.chosen.docs, dict(view.chosen.held)) == ((2,), {})
+    # 人が署名して「残す」から外した d3 は、次の掃除で「残す」に戻さない。却下しても、外したことは残る
+    assert kb.keep(2, [], [3], keep=False).ok
+    assert kb.reject(ADMIN, 2, "passkey:abc").ok
+    third = resweep(kb, clock)
+    assert (third.docs, third.carried_docs, third.kept_docs) == ((1, 2, 3), (1,), (1,))
+    # 実行したあとの掃除にも引き継ぐ
+    view = shown(kb, 3)
+    assert kb.execute(ADMIN, 3, view.digest, "passkey:abc").ok
+    assert sorted(path.name for path in home.docs.iterdir()) == ["d1.md"]
+    fourth = resweep(kb, clock)
+    assert (fourth.docs, fourth.kept_docs) == ((1,), (1,))
+
+
+def test_what_a_person_kept_is_remembered_while_it_is_not_in_a_sweep(
+    kb: KnowledgeBase, clock: FakeClock
+) -> None:
+    swept(kb, clock)
+    assert kb.keep(1, [], [1], keep=True).ok
+    # 作り直すときに d1 が候補でない（読まれたばかり）と、x2 には入らない
+    clock.now += 8 * DAY
+    assert kb.read_doc(CALLER, "d1").ok
+    assert kb.sweep(ADMIN) == Reply(True, "提案 x2 を作った（原文 2 本）")
+
+    third = resweep(kb, clock)
+
+    assert (third.docs, third.kept_docs) == ((1, 2, 3), (1,))
+
+
+def test_a_sweep_made_before_keeps_were_carried_does_not_undo_them(
+    kb: KnowledgeBase, clock: FakeClock
+) -> None:
+    swept(kb, clock)
+    first = proposal(kb)
+    assert kb.keep(1, [], [1], keep=True).ok
+    # 前の版が作り直した提案は、何も引き継いでいない。d1 が入っていないのは、人が外したからではない
+    again = NewProposal(
+        first.created_at, first.expires_at, "admin", "sweep", "掃除", (), (1, 2, 3), first.digest
+    )
+    assert kb.store.add_proposal(again, None) == 2
+    assert kb.keep(2, [], [2], keep=True).ok
+
+    assert resweep(kb, clock).kept_docs == (1, 2)
+
+
+def test_an_original_kept_in_a_bundle_starts_as_kept_in_a_sweep(
+    kb: KnowledgeBase, home: Home, clock: FakeClock
+) -> None:
+    bundle_proposed(kb)
+    # c2 を残すと、c2 が引く d2 も残る（人が選んだのは c2 だけ）
+    assert kb.keep(1, [2], [], keep=True).ok
+    assert kb.execute(ADMIN, 1, shown(kb).digest, "passkey:abc").ok
     assert sorted(path.name for path in home.docs.iterdir()) == ["d2.md"]
-    assert [(t.kind, t.id) for t in kb.store.tombstones()] == [("doc", 1), ("doc", 3)]
-    assert proposal(kb).kept_docs == (2,)
+    assert number(propose(kb, ("c2",), ("d2",))) == 2
+    # 今度は、c2 だけを消して d2 は残すと、人が選んだ
+    assert kb.keep(2, [], [2], keep=True).ok
+    assert kb.execute(ADMIN, 2, shown(kb, 2).digest, "passkey:abc").ok
+
+    assert resweep(kb, clock).kept_docs == (2,)
+
+
+def test_what_a_kept_claim_held_is_not_taken_as_kept_by_a_person(
+    kb: KnowledgeBase, home: Home, clock: FakeClock
+) -> None:
+    bundle_proposed(kb)
+    assert kb.keep(1, [2], [], keep=True).ok
+    assert kb.execute(ADMIN, 1, shown(kb).digest, "passkey:abc").ok
+    assert number(propose(kb, ("c2",), ())) == 2
+    assert kb.execute(ADMIN, 2, shown(kb, 2).digest, "passkey:abc").ok
+
+    made = resweep(kb, clock)
+
+    assert (made.docs, made.kept_docs) == ((2,), ())

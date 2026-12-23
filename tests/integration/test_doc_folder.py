@@ -104,6 +104,19 @@ def test_a_file_gone_while_running_has_no_body(tmp_path: Path) -> None:
     assert folder.meta(1) is not None
     assert folder.body(1) is None
     assert folder.file_text(1) is None
+    assert folder.read(1) is None
+
+
+def test_read_returns_what_is_on_disk_now(tmp_path: Path) -> None:
+    folder = DocFolder(tmp_path / "docs")
+    meta = note(folder)
+    path = tmp_path / "docs" / "d1.md"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace('"題"', '"直した題"').replace("本文", "直した"), encoding="utf-8")
+
+    # 表は、最後に書いたときの欄のまま
+    assert folder.read(1) == (replace(meta, title="直した題"), "直した\n")
+    assert folder.meta(1) == meta
 
 
 def test_a_head_broken_while_running_has_no_body(tmp_path: Path) -> None:
@@ -113,8 +126,8 @@ def test_a_head_broken_while_running_has_no_body(tmp_path: Path) -> None:
     (tmp_path / "docs" / "d1.md").write_text("1 行目だけで改行が無い", encoding="utf-8")
     (tmp_path / "docs" / "d2.md").write_text("<!-- relkb {} -->\n本文", encoding="utf-8")
 
-    assert folder.body(1) is None
-    assert folder.body(2) is None
+    assert folder.body(1) is None and folder.read(1) is None
+    assert folder.body(2) is None and folder.read(2) is None
 
 
 def test_replace_swaps_the_whole_file_and_the_table(tmp_path: Path) -> None:
