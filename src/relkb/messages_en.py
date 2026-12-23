@@ -178,6 +178,7 @@ MESSAGES: dict[str, str] = {
     'names のキーは記録の中の順番（"12" の形）にする（受け取った値: {0}）': 'Keys in names must be positions in the log, like "12" (got: {0})',
     "new に、末尾に足す文字列を渡す": "new is empty. Pass the text to add to the end",
     "old が {0} の今の本文に無い（ほかのエージェントが先に直したかもしれない）。read_doc で読み直してから呼び直す": "old is not in the current body of {0} (another agent may have edited it first). Read it again with read_doc, then call again",
+    "old が {0} の本文の字の途中（合字の ﬁ の中や、重ねる印の手前）で始まるか終わる。前後の文字を足して、字を丸ごと含める": "old starts or ends in the middle of a letter in the body of {0} (inside a ligature such as ﬁ, or before a combining mark). Include more of the surrounding text so that it covers whole letters",
     "old が {0} の本文に 2 か所以上ある。前後の文字を足して 1 か所に絞る": "old appears more than once in the body of {0}. Include more of the surrounding text so that it matches only one place",
     "old と append は一緒に渡さない（替えるか、末尾に足すかの一方）": "Do not pass old and append together (either replace text or add to the end)",
     "old に、今の本文にある替える文字列を渡す": "old is empty. Pass the text to replace, as it appears in the current body",

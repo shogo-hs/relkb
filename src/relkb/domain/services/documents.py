@@ -2,6 +2,7 @@
 
 import functools
 import re
+import unicodedata
 from collections.abc import Iterable
 from decimal import Decimal
 
@@ -33,27 +34,22 @@ MAX_BODY_BYTES = 1024 * 1024
 # 本文と照合する引用の下限の字数（ADR 0025）。短い引用は、どの文書のどこにでも当たる。仮の値で、使って決める
 MIN_QUOTE = 10
 # 本文と比べるときに見分けない字（ADR 0025）。空白の仲間のうち改行でないもの（U+00A0・U+2009・U+3000 など）と、
-# 幅の無い書式文字（U+00AD・U+200B〜U+200F・向きの指定・U+2060〜U+2064・U+FEFF）
+# 幅の無い書式文字（U+00AD・U+061C・U+200B〜U+200F・向きの指定・U+2060〜U+2064・U+FEFF）
 _BLANK = r"[^\S\n]"
-_HIDDEN = "[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]"
-# 字に重ねる印（アクセントと、ばらに書いた濁点・半濁点）
-_MARK = r"[\u0300-\u036f\u3099\u309a]"
-# 比べる文字列を、空白の仲間の続きと、合字になりうるつづりと、それ以外の 1 字（重ねる印を含む）に分ける
-_TOKEN = re.compile(rf"{_BLANK}+|(?:ff[il]?|f[il])(?!{_MARK})|.{_MARK}*", re.DOTALL)
-# 向きや長さだけが違う引用符とダッシュ。英語のページは曲がった引用符が普通で、エージェントは ' と " と - に直して写す
-_SAME = {char: f"[{re.escape(group)}]" for group in ("'‘’ʼ", '"“”', "-‐‑‒–—―−") for char in group}
-# 合字（PDF から取り出した本文に多い）を、ばらの字に直す表と、どちらの字でも当たる形（~ は幅の無い書式文字）
-_LIGATURES = str.maketrans({"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl"})
-_SPELLED = {
-    letters: f"(?:{forms.replace('~', f'{_HIDDEN}*')})"
-    for letters, forms in {
-        "ff": "ﬀ|f~f",
-        "fi": "ﬁ|f~i",
-        "fl": "ﬂ|f~l",
-        "ffi": "ﬃ|ﬀ~i|f~ﬁ|f~f~i",
-        "ffl": "ﬄ|ﬀ~l|f~ﬂ|f~f~l",
-    }.items()
+_HIDDEN = "[\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]"
+# 前の字とまとまって 1 字になる字のうち、分類が印（M）でないもの。ハングルの字母、タイ・ラオ・キラト・ライの各文字の
+# 母音、半角の濁点、絵文字の肌の色
+_JOINING = re.compile(
+    r"[\u0e33\u0eb3\u1161-\u1175\u11a8-\u11c2\U00016d67\U00016d68\uff9e\uff9f\U0001f3fb-\U0001f3ff]"
+)
+# 絵文字や漢字の見た目を選ぶだけの、見えない字（異体字セレクタ）。分類は印だが、字の一部とは数えない
+_SELECTOR = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef]")
+# 合字（PDF から取り出した本文に多い）をばらの字に、向きや長さだけが違う引用符とダッシュを ' と " と - に直す表。英語の
+# ページは曲がった引用符が普通で、エージェントは ' と " と - に直して写す
+_PLAIN = {"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl"} | {
+    char: group[0] for group in ("'‘’ʼ", '"“”', "-‐‑‒–—―−") for char in group[1:]
 }
+_FANCY = re.compile(f"[{''.join(_PLAIN)}]")
 
 
 def doc_locator(number: int) -> str:
@@ -255,53 +251,110 @@ def body_lines(body: str) -> list[str]:
     return body.removesuffix("\n").split("\n")
 
 
-def _piece(part: str) -> str:
-    """探す文字列の 1 区切り（_TOKEN）を、見分けのつかない字のどれにも当たる形にする。"""
-    if part.isspace() and part != "\n":
-        return rf"{_BLANK}(?:{_BLANK}|{_HIDDEN})*+"
-    if known := _SPELLED.get(part) or _SAME.get(part):
-        return known
-    # é や が は、1 字でも、字と印の 2 字でも書ける（macOS のファイル名や PDF から来た文は 2 字のことがある）
-    forms = dict.fromkeys([part, unify(part, "NFC"), unify(part, "NFD")])
-    return re.escape(part) if len(forms) == 1 else f"(?:{'|'.join(map(re.escape, forms))})"
+def _joins(char: str) -> bool:
+    """前の字とまとまって 1 字に見える字（重ねる印など）かを返す。"""
+    if unicodedata.category(char)[0] == "M":
+        return not _SELECTOR.match(char)
+    return bool(_JOINING.match(char))
 
 
-@functools.lru_cache(maxsize=64)
-def _needle(needle: str) -> re.Pattern[str] | None:
-    """探す文字列を、見分けのつかない字の違いを許して探す形にする。幅の無い書式文字だけなら None。"""
-    pieces = [
-        _piece(part) for part in _TOKEN.findall(re.sub(_HIDDEN, "", needle).translate(_LIGATURES))
-    ]
-    if not pieces:
-        return None
-    # 空白で始まるなら、空白の続きの頭からだけ比べる（途中からも比べると、長い空白で長さの 2 乗の時間がかかる）
-    head = f"(?<!{_BLANK})" if needle[:1].isspace() and needle[0] != "\n" else ""
-    return re.compile(head + f"{_HIDDEN}*".join(pieces))
+@functools.cache
+def _letters() -> re.Pattern[str]:
+    """本文を字のまとまりに分ける形を作る。
+
+    組に入るのは、そろえても 1 字のままの字の続き（まとめて数えるため）。ほかは、幅の無い書式文字の続きか、空白の仲間の
+    続きか 1 字と、それに付く印。まとまりごとにそろえてつなぐと、全体をそろえたものと同じになる。
+    """
+    joining = "".join(filter(_joins, map(chr, range(0x300, 0x10000))))
+    # U+10000 以上の字を 1 つの表に混ぜると、re は表を引かずに順に比べるので、分けて置く（1 字あたり 10 倍遅くなる）
+    far = "\U00010000-\U0010ffff"
+    far_joining = "".join(filter(_joins, map(chr, range(0x10000, 0x20000))))
+    mark = f"(?:[{joining}]|(?=[{far}])[{far_joining}])"
+    longer = "".join(
+        char
+        for char in map(chr, range(0x300, 0x10000))
+        if len(unicodedata.normalize("NFC", _PLAIN.get(char, char))) > 1
+    )
+    return re.compile(
+        rf"([^\s{_HIDDEN[1:-1]}{joining}{longer}{far}]+)(?!{_HIDDEN}|{mark})"
+        rf"|{_HIDDEN}++|(?:{_BLANK}(?:{_HIDDEN}*+{_BLANK})*+|.)(?:{_HIDDEN}*+{mark})*+",
+        re.DOTALL,
+    )
 
 
-def locate(text: str, needle: str, start: int = 0) -> tuple[int, int] | None:
+def _fold(text: str) -> str:
+    """見分けのつかない字どうしが同じになる形にそろえる（ADR 0025）。時間は長さに比例する。"""
+    if not text.isascii():
+        text = _FANCY.sub(lambda char: _PLAIN[char[0]], re.sub(_HIDDEN, "", text))
+        text = unify(text, "NFC")
+    # 普通の空白 1 つだけの所は、そのままでよいので当てない（ほとんどの空白がこれで、当てると遅い）
+    return re.sub(rf"[^\S\n ]{_BLANK}*| {_BLANK}+", " ", text)
+
+
+# 引用は、同じものを 1 行ずつに当てることがあるので、直前の 1 つだけ覚えておく
+_key = functools.lru_cache(maxsize=1)(_fold)
+
+
+def _hidden_head(text: str) -> int:
+    """頭に続く、幅の無い書式文字の数を返す。"""
+    return len(text) - len(re.sub(rf"\A{_HIDDEN}+", "", text))
+
+
+def alike(text: str, other: str) -> bool:
+    """2 つの文字列が、見分けのつかない字の違いを除いて同じかを返す（比べ方は locate）。"""
+    return _fold(text) == _fold(other)
+
+
+def locate(text: str, needle: str) -> tuple[int, int] | None:
     """探す文字列が本文の中にある最初の範囲を、見分けのつかない字の違いを許して返す（ADR 0025）。
 
     エージェントは、本文の U+00A0 を普通の空白と見分けて書き写せない。そこで、空白の仲間（改行を除く）の続きは
     どれも 1 つの空白と同じとみなし、幅の無い書式文字は needle と text の両方で飛ばす。向きや長さだけが違う引用符と
-    ダッシュ（’ と '・— と -）、合字とばらの字（ﬁ と fi）、1 字の é と、e に印を重ねた 2 字の é も同じとみなす。
-    ほかの字（改行を含む）は 1 字ずつ同じであること。
+    ダッシュ（’ と '・— と -）、合字とばらの字（ﬁ と fi）、Unicode の NFC で同じになる字（1 字の é と、e に印を重ねた
+    2 字の é など）も同じとみなす。ほかの字（改行を含む）は 1 字ずつ同じであること。
 
     Args:
         text: 探す先（本文か、本文の 1 行）。
         needle: 探す文字列（エージェントが書いた引用・find・old）。
-        start: 探し始める位置（字の数）。
 
     Returns:
-        当たった範囲の始まりと終わり（text の中の字の位置）。無ければ None。needle が幅の無い書式文字だけなら、
-        そのままの一致で探す（飛ばすと空になり、どこにでも当たるため）。
+        当たった範囲の始まりと終わり（text の中の字の位置）。無ければ None。合字の途中や、重ねる印の手前で始まるか
+        終わるときは、その字を丸ごと含む（範囲が needle と同じかは alike で確かめる）。needle が幅の無い書式文字だけ
+        なら、そのままの一致で探す（飛ばすと空になり、どこにでも当たるため）。
     """
-    form = _needle(needle)
-    if form is None:
-        found = text.find(needle, start)
+    key = _fold(needle)
+    if not key:
+        found = text.find(needle)
         return None if found < 0 else (found, found + len(needle))
-    match = form.search(text, start)
-    return None if match is None else match.span()
+    found = _fold(text).find(key)
+    if found < 0:
+        return None
+    # そろえた字数を頭から足していき、当たった所を元の位置に戻す
+    first = end = seen = 0
+    for letter in _letters().finditer(text):
+        start, end = letter.span()
+        width = end - start if letter[1] else 1 if letter[0] in " \n" else len(_fold(letter[0]))
+        if seen <= found:
+            first = start + found - seen if letter[1] else start
+        seen += width
+        if seen >= found + len(key):
+            end -= seen - found - len(key) if letter[1] else 0
+            break
+    # needle の端にある幅の無い字が、本文にもそのままあれば範囲に入れる（本文から写した old の一部だけを替えないように）
+    head, tail = needle[: _hidden_head(needle)], needle[len(needle) - _hidden_head(needle[::-1]) :]
+    if text.endswith(head, 0, first):
+        first -= len(head)
+    if text.startswith(tail, end):
+        end += len(tail)
+    return first, end
+
+
+def is_repeated(text: str, needle: str) -> bool:
+    """探す文字列が本文の 2 か所以上にあるかを返す（比べ方は locate）。重なる所も、合字の途中に当たる所も数える。"""
+    key = _fold(needle)
+    text, key = (_fold(text), key) if key else (text, needle)
+    found = text.find(key)
+    return found >= 0 and text.find(key, found + 1) >= 0
 
 
 def quote_in(body: str, quote: str, *, new: bool = False) -> bool:
@@ -319,11 +372,21 @@ def quote_in(body: str, quote: str, *, new: bool = False) -> bool:
     Returns:
         どれかの行が引用を含めば真（比べ方は locate）。行は改行（LF）だけで切るので、改行を含む引用は当たらない。
     """
-    return "\n" not in quote and (
-        quote in body
-        or locate(body, quote) is not None
-        or (not new and quote in body.replace("\t", ""))
+    key = _key(quote)
+    if not key:
+        return quote in body
+    # そのままで当たり、両端が字の切れ目なら、本文をそろえずに済む（本文の全体をそろえるのは遅い）
+    at = body.find(quote)
+    end = at + len(quote)
+    edges = quote[0] + body[end : end + 1]
+    whole = at >= 0 and not any(_joins(char) or re.match(_HIDDEN, char) for char in edges)
+    found = (
+        whole
+        or key in _fold(body)
+        or (not new and "\t" in body and key in _fold(body.replace("\t", "")))
     )
+    # 先に見ると、長い引用を 1 行ずつに当てるとき、行ごとに引用の長さの時間がかかる
+    return found and "\n" not in key
 
 
 def unify_newlines(text: str) -> str:

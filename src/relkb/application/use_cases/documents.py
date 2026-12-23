@@ -20,12 +20,14 @@ from relkb.domain.entities.records import Claim, NewCall
 from relkb.domain.services.documents import (
     MAX_BODY_BYTES,
     MAX_TITLE,
+    alike,
     body_lines,
     clean_line,
     clean_origin,
     doc_locator,
     doc_number,
     doc_problems,
+    is_repeated,
     locate,
     parse_doc_id,
     quote_in,
@@ -921,7 +923,7 @@ def _edited(number: int, body: str, new: str, old: str | None) -> tuple[str, int
         書き換えたあとの本文と、new が始まる位置（字の数）。
 
     Raises:
-        Rejected: old が本文に無い（not_found）か、2 か所以上ある（ambiguous）とき。
+        Rejected: old が本文に無いか字の途中で切れる（not_found）か、2 か所以上ある（ambiguous）とき。
     """
     if old is None:
         joint = "\n" if body and not body.endswith("\n") else ""
@@ -935,7 +937,7 @@ def _edited(number: int, body: str, new: str, old: str | None) -> tuple[str, int
                 "read_doc で読み直してから呼び直す",
             ),
         )
-    if locate(body, old, span[0] + 1) is not None:
+    if is_repeated(body, old):
         raise refuse(
             "ambiguous",
             tr(
@@ -943,6 +945,14 @@ def _edited(number: int, body: str, new: str, old: str | None) -> tuple[str, int
             ),
         )
     first, last = span
+    if not alike(body[first:last], old):
+        raise refuse(
+            "not_found",
+            tr(
+                t"old が {doc_locator(number)} の本文の字の途中（合字の ﬁ の中や、重ねる印の手前）で始まるか終わる。",
+                "前後の文字を足して、字を丸ごと含める",
+            ),
+        )
     return body[:first] + new + body[last:], first
 
 
