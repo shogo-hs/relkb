@@ -26,10 +26,10 @@ _HEADED = re.compile(r"(?P<head>https?://|doc:(?=d\d))?" + _SEGMENT.pattern)
 # 索引でも問いでも落とす、版の頭の v。数が 2 つだけの版（v0.5）は、小数（0.5 秒）と見分けがつかないので落とさない
 _LONG_VERSION = re.compile(rf"(?<!{_LETTER})v(?=\d+\.\d+\.\d)")
 # 索引に足す、語の中の版（`tool-1.2.3` の `1.2.3`・`v0.5` の `0.5`）。数が 2 つだけなら、v の付いたものだけを版とみなす。
-# 字が続くもの（`3.14.0rc2`）は、途中で切らずに外す
-_VERSIONS = re.compile(rf"(?<!{_LETTER})(?:v|(?=\d+\.\d+\.\d))(\d+(?:\.\d+)++)(?!{_LETTER})")
-# 名前の後ろに付くもの。リポジトリの `.git` と、`#` から後ろの見出し・行・Issue の番号
-_TAIL = re.compile(rf"(?<={_LETTER})(?:\.git)?(?:#{_LETTER}.*)?$")
+# 前か後ろに字が続くもの（`rev1.2.3.4`・`3.14.0rc2`）は、途中で切らずに外す
+_VERSIONS = re.compile(
+    rf"(?<!{_LETTER})(?<!\d\.)(?:v|(?=\d+\.\d+\.\d))(\d+(?:\.\d+)++)(?!{_LETTER})"
+)
 # 字に付くアクセント（é・ü・й の印）。日本語の濁点はこの範囲に無い
 _ACCENTS = re.compile(r"[\u0300-\u036f]")
 # 問いから外す、英語のよくある語（冠詞・前置詞・代名詞・助動詞・疑問詞）。どの主張にも出てくるので、当たりの割合を乱す
@@ -161,15 +161,18 @@ def _names(word: str, *, url: bool) -> list[str]:
         url: 真なら、`https://` を除いた URL。ホスト名は、同じサイトのどのページにもあるので、名前に数えない。
 
     Returns:
-        全体と、後ろの `.git` や `#12` を外したもの、`/` で区切った一部（`acme/notes-app` の `notes-app`）、
-        隣り合う 2 つの続き（`github.com/acme/notes` の `acme/notes`）、版（`tool-v1.2.3` の `1.2.3`）。
-        記号の無いものは、部品と同じなので入れない。
+        全体と、`/` で区切った一部（`acme/notes-app` の `notes-app`）、隣り合う 2 つの続き
+        （`github.com/acme/notes` の `acme/notes`）。後ろに `.git` や `#12` があれば、外したものも同じように分ける。
+        ほかに、語の中の版（`tool-v1.2.3` の `1.2.3`）。記号の無いものは、部品と同じなので入れない。
     """
     word = _LONG_VERSION.sub("", word)
-    base = _TAIL.sub("", word)
-    path = base.partition("/")[2] if url else base
-    pieces = [match["word"] for match in _SEGMENT.finditer(path.replace("/", " "))]
-    names = [word, base, *pieces, *map("/".join, pairwise(pieces)), *_VERSIONS.findall(word)]
+    base = word.partition("#")[0].rstrip("/").removesuffix(".git")
+    names: list[str] = []
+    for whole in (word, base):
+        path = whole.partition("/")[2] if url else whole
+        pieces = [match["word"] for match in _SEGMENT.finditer(path.replace("/", " "))]
+        names += [whole, *pieces, *map("/".join, pairwise(pieces))]
+    names += _VERSIONS.findall(word)
     return [_joined(name) for name in dict.fromkeys(names) if not _PART.fullmatch(name)]
 
 
