@@ -865,6 +865,7 @@ MESSAGES: dict[str, str] = {
     "返す件数の上限（整数。既定 8、最大 20）。当たりの続きに出す当たりでない主張は 3 件まで": "Maximum number of claims to return (integer; default 8, max 20). When the matches run out, up to 3 claims that are not matches follow",
     "返す件数（整数。既定 20、最大 200）": "Number of items to return (integer; default 20, max 200)",
     "返事の上限で、ここから先を省いた。read_doc に文書の番号と find を渡して読む": "Cut off here at the reply limit. To read more, pass the document number and find to read_doc",
+    "返事の上限に収めるため、当たった行の前後を {0} 行ずつに減らした。ほかの行は doc と from_line を渡して読む": "To fit the reply limit, only {0} lines are shown before and after each match. Read the others by passing doc and from_line",
     "返事の上限で、ここから先を省いた。続きは from_line={0} で読む": "Cut off here at the reply limit. Read the rest with from_line={0}",
     "送ったあとで失敗した（{0}: {1}）。画面を開き直して、もう済んでいるかを確かめる": "Something failed after your signature was sent ({0}: {1}). Reload the page and check whether it already went through",
     "送信元不明": "unknown address",
