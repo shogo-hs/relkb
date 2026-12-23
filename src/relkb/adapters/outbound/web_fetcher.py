@@ -25,13 +25,18 @@ from typing import ClassVar
 from urllib.parse import quote, urljoin, urlsplit
 from xml.etree import ElementTree
 
+from relkb.domain.services.documents import (
+    MIN_CHARS,
+    MIN_WARNED_CHARS,
+    reader_missed,
+    reader_warnings,
+)
 from relkb.i18n import tr
 from relkb.ports.outbound.page_fetcher import FetchError, FetchFailure, Page
 
 MAX_BYTES = 5 * 1024 * 1024
 TIMEOUT_SECONDS = 30.0
 MAX_REDIRECTS = 5
-MIN_CHARS = 200
 # スキームごとの既定のポート。つないでよいポートもこの 2 つだけ
 _PORTS = {"http": 80, "https": 443}
 _REDIRECTS = {301, 302, 303, 307, 308}
@@ -593,17 +598,17 @@ def _ensure_ok(reply: _Reply) -> None:
         )
 
 
-def _long_enough(text: str) -> str:
+def _long_enough(text: str, least: int = MIN_CHARS) -> str:
     """中身が短すぎれば断る。
 
     Raises:
-        FetchError: 本文が MIN_CHARS 字未満（TOO_SHORT）。
+        FetchError: 本文が least 字未満（TOO_SHORT）。
     """
-    if len(text.strip()) < MIN_CHARS:
+    if len(text.strip()) < least:
         raise FetchError(
             FetchFailure.TOO_SHORT,
             tr(
-                t"取れた中身が {MIN_CHARS} 字未満（同意画面や機械よけのページかもしれない。",
+                t"取れた中身が {least:,} 字未満（同意画面や機械よけのページかもしれない。",
                 "もともと短いページなら、本文を given で渡す）",
             ),
             remote=text[:_REMOTE_CHARS],
@@ -725,7 +730,7 @@ class WebFetcher:
         """ページを取り、本文のテキストにする。
 
         arXiv の URL は版つきの ID で HTML 版（無ければ LaTeX のソース）を取る。変換サービスを
-        設定していれば先に通し、返りが短い・エラーなら直接取得に落ちる。
+        設定していれば先に通し、返りがページの本文でなければ直接取得に落ちる。
 
         Args:
             url: 取るページの URL。
@@ -744,25 +749,30 @@ class WebFetcher:
                     tr("arXiv の ID の形（2401.00001 や hep-th/9901001。版つきでもよい）にする")
                 )
             return self._arxiv(found.group(1), found.group(2), deadline)
+        least = MIN_CHARS
         if self._reader_url is not None:
             self._addresses(target, deadline)
             if page := self._via_reader(url, deadline):
-                return page
-        return self._direct(url, deadline)
+                if not reader_missed(page.text):
+                    return page
+                if reader_warnings(page.text):
+                    # 相手が変換サービスを断った URL では、直接取っても機械よけの画面が 200 で返ることがある
+                    least = MIN_WARNED_CHARS
+        return self._direct(url, deadline, least)
 
-    def _direct(self, url: str, deadline: float) -> Page:
+    def _direct(self, url: str, deadline: float, least: int) -> Page:
         reply = self._follow(url, deadline)
         _ensure_ok(reply)
         title, text = _convert(reply, lambda: self._left(deadline))
-        return Page(url, title, _long_enough(text), "direct")
+        return Page(url, title, _long_enough(text, least), "direct")
 
     def _via_reader(self, url: str, deadline: float) -> Page | None:
-        """変換サービスを通して取る。使えない返りなら None（直接取得に落ちる）。"""
+        """変換サービスを通して取る。読めない返りなら None。ページの本文かは、呼ぶ側が reader_missed で見る。"""
         try:
             reply = self._request(f"{self._reader_url}{url}", deadline, guard=False)
             _ensure_ok(reply)
             raw = _decode(reply.body, reply.headers.get_content_charset(), html=False)
-            text = _long_enough(_lines(_readable(raw)))
+            text = _lines(_readable(raw))
         except FetchError:
             return None
         # 変換サービスが文字コードを読み違えると置換文字が並ぶ。エラーを本文として返すこともある

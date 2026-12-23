@@ -676,9 +676,9 @@ def _originals(docs: DocStore, origin: str) -> list[DocMeta]:
         origin: そろえた URL。
 
     Returns:
-        欄の読める原文。新しい順。
+        欄の読める原文。新しい順。変換サービスが返したエラーページなど、取れていないものは除く。
     """
-    metas = (docs.meta(n) for n in docs.by_origin(origin))
+    metas = (docs.meta(n) for n in Texts(docs).originals(origin))
     return [meta for meta in metas if meta is not None and meta.kind == "source"]
 
 
@@ -822,7 +822,9 @@ def _find(docs: DocStore, doc: str) -> DocMeta:
     """
     number = parse_doc_id(doc)
     if number is None:
-        found = docs.by_origin(clean_origin(doc))
+        origin = clean_origin(doc)
+        # 取れた原文があれば、あとから重なった取れていない原文（エラーページなど）より先に返す
+        found = Texts(docs).originals(origin) or docs.by_origin(origin)
         number = found[0] if found else None
     meta = docs.meta(number) if number is not None else None
     if meta is None and number is not None and docs.has_file(number):

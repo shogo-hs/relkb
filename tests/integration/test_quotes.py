@@ -10,7 +10,7 @@ from relkb.adapters.inbound.cli import main
 from relkb.application.services.replies import Reply
 from relkb.domain.services.documents import clean_origin
 
-from .conftest import CALLER, FakeClock, content, fact, git, ids, last_outcome, reason
+from .conftest import CALLER, ERROR_PAGE, FakeClock, content, fact, git, ids, last_outcome, reason
 
 URL = "https://example.com/page"
 LINE = "東京の担当は営業部の佐藤さん"
@@ -368,6 +368,16 @@ def test_a_url_is_checked_against_its_newest_original(kb: KnowledgeBase) -> None
     original(kb, f"{OTHER}\n", checked="2026-11-25T01:00:00Z")
 
     assert marks(kb, "佐藤") == [f"{OFF}: {URL}"]
+
+
+def test_a_quote_from_an_error_page_has_no_original(kb: KnowledgeBase) -> None:
+    """変換サービスが返したエラーページは、サーバーが取れた原文に数えない（ADR 0026）。"""
+    original(kb, ERROR_PAGE, checked="2026-11-25T00:00:00Z", via="reader")
+    source = cite(URL, "このページを見る権限がありません。")
+
+    refused = kb.remember(CALLER, fact("東京の担当は佐藤さん", sources=[source]))
+
+    assert reason(refused) == "rejected: no_original"
 
 
 def test_an_url_whose_originals_were_all_given_is_marked(kb: KnowledgeBase) -> None:

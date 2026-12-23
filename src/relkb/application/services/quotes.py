@@ -15,6 +15,7 @@ from relkb.domain.services.documents import (
     doc_locator,
     doc_number,
     quote_in,
+    reader_missed,
     stray_numbers,
 )
 from relkb.domain.services.rules import Problem, Rejected, shown
@@ -73,6 +74,23 @@ class Texts:
             self._bodies[number] = self._docs.body(number)
         return self._bodies[number]
 
+    def missed(self, number: int) -> bool:
+        """変換サービスが返したエラーページなど、本文の取れていない原文かを返す（ADR 0026）。
+
+        文書の欄には書かず、読むたびに本文から決める。
+
+        Args:
+            number: 文書の番号。
+
+        Returns:
+            取れていなければ真。本文が読めなければ、取れていたかもしれないので偽。
+        """
+        meta = self.meta(number)
+        if meta is None or meta.via != "reader":
+            return False
+        body = self.body(number)
+        return body is not None and reader_missed(body)
+
     def originals(self, locator: str) -> list[int]:
         """URL の出所の原文の番号を返す。
 
@@ -80,9 +98,12 @@ class Texts:
             locator: そろえた出所の場所。
 
         Returns:
-            その URL を取得元に持つ原文の番号。新しい順。URL でない出所（ファイルのパスなど）は空。
+            その URL を取得元に持つ原文の番号。新しい順。取れていない原文（missed）は数えない。URL でない出所
+            （ファイルのパスなど）は空。
         """
-        return self._docs.by_origin(locator) if is_url(locator) else []
+        if not is_url(locator):
+            return []
+        return [n for n in self._docs.by_origin(locator) if not self.missed(n)]
 
     def notes(self, locators: Mapping[int, str]) -> frozenset[int]:
         """出所のうち、確かめた日に数えない文書の id を返す（まとめと、欄の読めない文書）。

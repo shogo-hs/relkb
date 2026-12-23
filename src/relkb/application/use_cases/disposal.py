@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 
 from relkb.application.services.checks import Reader, record_rejection
+from relkb.application.services.quotes import Texts
 from relkb.application.services.replies import Caller, Clock, Reply, local_now, rejection
 from relkb.application.use_cases.documents import FETCHED
 from relkb.application.use_cases.transfer import cited_by
@@ -269,8 +270,14 @@ class ExecuteProposal:
             return record_rejection(self._store, call, rejected)
         kept = chosen.kept(proposal)
         left = _left(*kept)
-        # 消す文書の欄は、呼ぶ側から受け取らず、今の置き場から取る
-        metas = [meta for n in chosen.docs if (meta := self._docs.meta(n)) is not None]
+        # 消す文書の欄は、呼ぶ側から受け取らず、今の置き場から取る。取れていない原文（変換サービスが返したエラーページ
+        # など）は、消すと本文から見分けられなくなるので、痕跡の入り方に残す
+        texts = Texts(self._docs)
+        metas = [
+            replace(meta, via="failed") if texts.missed(n) else meta
+            for n in chosen.docs
+            if (meta := self._docs.meta(n)) is not None
+        ]
         try:
             self._store.purge(
                 chosen.claims,

@@ -1,6 +1,7 @@
 """文書（まとめと原文）が守る決まりと、出所の `doc:d12` の読み方（ADR 0024）。"""
 
 import functools
+import json
 import re
 import unicodedata
 from collections.abc import Iterable
@@ -33,6 +34,15 @@ MAX_TITLE = MAX_NAME
 MAX_BODY_BYTES = 1024 * 1024
 # 本文と照合する引用の下限の字数（ADR 0025）。短い引用は、どの文書のどこにでも当たる。仮の値で、使って決める
 MIN_QUOTE = 10
+# サーバーが取れたとみなす本文の下限の字数（ADR 0026）。同意画面や機械よけのページは短い
+MIN_CHARS = 200
+# 変換サービスが、相手のエラーか機械よけの警告を付けたページの下限（どう数えて決めたかは ADR 0026）
+MIN_WARNED_CHARS = 2_000
+# 変換サービスの返りの、頭の欄（題・URL・警告）と中身の境目
+_READER_BODY = "\nMarkdown Content:"
+_READER_WARNING = re.compile(
+    r"^Warning: (?:Target URL returned error (\d+)|.*CAPTCHA)", re.MULTILINE
+)
 # 本文と比べるときに見分けない字（ADR 0025）。空白の仲間のうち改行でないもの（U+00A0・U+2009・U+3000 など）と、
 # 幅の無い書式文字（U+00AD・U+061C・U+200B〜U+200F・向きの指定・U+2060〜U+2064・U+FEFF）
 _BLANK = r"[^\S\n]"
@@ -50,6 +60,59 @@ _PLAIN = {"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl"} | {
     char: group[0] for group in ("'‘’ʼ", '"“”', "-‐‑‒–—―−") for char in group[1:]
 }
 _FANCY = re.compile(f"[{''.join(_PLAIN)}]")
+
+
+def reader_warnings(text: str) -> list[str]:
+    """変換サービスの返りの頭の欄から、相手のエラーと機械よけの警告を読む（ADR 0026）。
+
+    変換サービスは、相手がエラーを返しても自分は 200 で返し、頭の欄に警告の行を書く。
+
+    Args:
+        text: 変換サービスの返り。
+
+    Returns:
+        警告ごとに、相手の状態コード（機械よけの警告なら空文字）。警告か頭の欄が無ければ空。
+    """
+    head, marked, _ = text.partition(_READER_BODY)
+    return _READER_WARNING.findall(head) if marked else []
+
+
+def reader_missed(text: str) -> bool:
+    """変換サービスの返りが、ページの本文でない（エラーページ・機械よけ・空）かを返す（ADR 0026）。
+
+    取ったときと、置いてある原文を見るときの両方で使う。決まりを変えると、置いてある原文の扱いも変わる。
+
+    Args:
+        text: 変換サービスの返り。
+
+    Returns:
+        全体が MIN_CHARS 字に届かないか、相手が 404・410 を返したか、頭の欄を除いた中身が下限（警告があれば
+        MIN_WARNED_CHARS 字、無ければ MIN_CHARS 字）に届かなければ真。警告の無い短い JSON は、それで全部なので偽。
+    """
+    if len(text.strip()) < MIN_CHARS:
+        return True
+    _, marked, content = text.partition(_READER_BODY)
+    if not marked:
+        return False
+    size = len(content.strip())
+    if warnings := reader_warnings(text):
+        return size < MIN_WARNED_CHARS or not {"404", "410"}.isdisjoint(warnings)
+    return size < MIN_CHARS and not _is_json(content)
+
+
+def _is_json(text: str) -> bool:
+    """JSON のオブジェクトか配列として読めるかを返す。
+
+    Args:
+        text: 本文。
+
+    Returns:
+        読めれば真。数や文字列だけのものは偽。
+    """
+    try:
+        return isinstance(json.loads(text), (dict, list))
+    except ValueError:
+        return False
 
 
 def doc_locator(number: int) -> str:

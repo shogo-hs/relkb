@@ -29,12 +29,12 @@ from relkb.adapters.outbound.web_fetcher import (
     MAX_BYTES,
     MAX_REDIRECTS,
     MAX_TITLE,
-    MIN_CHARS,
     WebFetcher,
     is_public,
     open_socket,
     resolve_host,
 )
+from relkb.domain.services.documents import MIN_CHARS
 from relkb.ports.outbound.page_fetcher import FetchError, FetchFailure
 
 PUBLIC = "93.184.215.14"
@@ -1245,6 +1245,71 @@ def test_keeps_a_reader_answer_with_few_replacement_characters(site: Site) -> No
     site.routes[READ_PATH] = reply(TEXT + "\ufffd" * 9)
     fetcher, _ = make(site, reader=READER)
     assert fetcher.fetch("http://example.org/page").via == "reader"
+
+
+def answer(content: str, *warnings: str) -> Route:
+    """変換サービスの返り。相手がエラーを返しても、変換サービスは 200 で返し、頭の欄に警告を書く。"""
+    lines = "".join(f"Warning: {warning}\n" for warning in warnings)
+    head = f"Title: 題\n\nURL Source: http://example.org/page\n\n{lines}"
+    return reply(f"{head}\nMarkdown Content:\n{content}")
+
+
+NOT_FOUND = "Target URL returned error 404: Not Found"
+FORBIDDEN = "Target URL returned error 403: Forbidden"
+CAPTCHA = (
+    "This page maybe requiring CAPTCHA, please make sure you are authorized to access this page."
+)
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        answer("あ" * 5000, NOT_FOUND),
+        answer("アクセスできません。" * 30, FORBIDDEN),
+        answer("人間であることを確かめます。" * 30, CAPTCHA),
+        answer("![Image 1](blob:http://localhost/1)"),
+    ],
+    ids=["404", "403", "captcha", "tracking-image"],
+)
+def test_falls_back_to_direct_when_the_reader_did_not_get_the_page(
+    site: Site, route: Route
+) -> None:
+    site.routes[READ_PATH] = route
+    site.routes["/page"] = reply("あ" * 2000)
+    fetcher, _ = make(site, reader=READER)
+    page = fetcher.fetch("http://example.org/page")
+    assert (page.title, page.text, page.via) == ("", "あ" * 2000, "direct")
+
+
+@pytest.mark.parametrize("warning", [NOT_FOUND, FORBIDDEN, CAPTCHA])
+def test_a_page_that_refused_the_reader_needs_a_longer_body(site: Site, warning: str) -> None:
+    """相手が断っている URL では、直接取っても機械よけの画面が 200 で返ることがある。"""
+    site.routes[READ_PATH] = answer("アクセスできません。", warning)
+    site.routes["/page"] = reply("人間であることを確かめます。" * 30)
+    fetcher, _ = make(site, reader=READER)
+    error = failure(fetcher, "http://example.org/page")
+    assert error.failure is FetchFailure.TOO_SHORT
+    assert "取れた中身が 2,000 字未満" in str(error)
+
+
+def test_a_page_the_reader_read_as_empty_keeps_the_usual_limit(site: Site) -> None:
+    site.routes[READ_PATH] = answer("")
+    site.routes["/page"] = reply(TEXT)
+    fetcher, _ = make(site, reader=READER)
+    assert fetcher.fetch("http://example.org/page").via == "direct"
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["あ" * 2000, '{"status": "ok", "note": "' + "a" * 150 + '"}'],
+    ids=["long-enough", "short-json"],
+)
+def test_keeps_a_reader_answer_that_has_the_body(site: Site, content: str) -> None:
+    site.routes[READ_PATH] = answer(content, *([FORBIDDEN] if len(content) >= 2000 else []))
+    fetcher, _ = make(site, reader=READER)
+    page = fetcher.fetch("http://example.org/page")
+    assert (page.title, page.via) == ("題", "reader")
+    assert page.text.endswith(content)
 
 
 def test_falls_back_when_the_reader_is_unreachable(site: Site) -> None:

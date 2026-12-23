@@ -19,6 +19,7 @@ from relkb.domain.services.documents import (
     mentioned_urls,
     parse_doc_id,
     quote_in,
+    reader_missed,
     stray_numbers,
 )
 from relkb.domain.services.rules import Problem
@@ -614,3 +615,59 @@ def test_found_never_drops_a_hit_while_it_shows_lines_around_the_others() -> Non
         if any("x" in line for line in shown):
             assert sum("HIT" in line for line in shown) == 5, budget
             assert not any("省いた" in line for line in footer)
+
+
+# 変換サービスの返り（ADR 0026）
+
+NOT_FOUND = "Target URL returned error 404: Not Found"
+FORBIDDEN = "Target URL returned error 403: Forbidden"
+CAPTCHA = (
+    "This page maybe requiring CAPTCHA, please make sure you are authorized to access this page."
+)
+LOADING = "This page maybe not yet fully loaded, consider explicitly specify a timeout."
+
+
+def answer(content: str, *warnings: str) -> str:
+    """変換サービスの返りの形にする。頭の欄（題・URL・警告）だけで 200 字を超える。"""
+    lines = "".join(f"Warning: {warning}\n" for warning in warnings)
+    url = "https://example.com/" + "a" * 200
+    return f"Title: 窓口の案内\n\nURL Source: {url}\n\n{lines}\nMarkdown Content:\n{content}"
+
+
+@pytest.mark.parametrize(
+    ("text", "missed"),
+    [
+        # 相手が 404・410 を返したページは、長くても本文ではない（案内や一覧の付いた「見つかりません」）
+        (answer("あ" * 5000, NOT_FOUND), True),
+        (answer("あ" * 5000, "Target URL returned error 410: Gone"), True),
+        (answer("あ" * 5000, CAPTCHA, NOT_FOUND), True),
+        # ほかのエラーと機械よけの警告は、中身が取れていることもあるので長さで決める
+        (answer("あ" * 1999, FORBIDDEN), True),
+        (answer("あ" * 2000, FORBIDDEN), False),
+        (answer("あ" * 1999, CAPTCHA), True),
+        (answer("あ" * 2000, CAPTCHA), False),
+        (answer("あ" * 2000, FORBIDDEN, CAPTCHA), False),
+        (answer('{"error": "forbidden"}', FORBIDDEN), True),
+        # 警告が無ければ、頭の欄と前後の空白を除いた中身だけを 200 字と比べる
+        (answer(""), True),
+        (answer("\n " + "あ" * 199 + " \n"), True),
+        (answer("あ" * 200), False),
+        (answer("あ" * 199, LOADING), True),
+        (answer("あ" * 200, LOADING), False),
+        # 短い JSON は、それで全部
+        (answer('{"status": "ok"}'), False),
+        (answer("[1, 2]"), False),
+        (answer("404"), True),
+        (answer('"ok"'), True),
+        # 頭の欄を入れても 200 字に届かない返りは、JSON でも断る
+        ("Title: x\n\nMarkdown Content:\n{}", True),
+        # 中身に写された警告は、このページの警告ではない
+        (answer("あ" * 200 + f"\nWarning: {NOT_FOUND}\n"), False),
+        # 頭の欄の無い返り（別の変換サービス）
+        ("あ" * 199, True),
+        ("あ" * 200, False),
+        (f"Warning: {NOT_FOUND}\n" + "あ" * 200, False),
+    ],
+)
+def test_a_reader_answer_without_the_body_of_the_page_is_missed(text: str, missed: bool) -> None:
+    assert reader_missed(text) is missed
