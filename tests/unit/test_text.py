@@ -1,3 +1,5 @@
+import sys
+import unicodedata
 from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
@@ -6,7 +8,6 @@ from relkb.application.use_cases.remember import SIMILAR
 from relkb.domain.services.ranking import (
     dice,
     fuse,
-    match_rate,
     name_likeness,
     split_by_match,
     word_dice,
@@ -245,9 +246,14 @@ def test_fuse_uses_sixty_plus_a_rank_counted_from_one() -> None:
     assert fuse([1, *fillers, 2], [*range(300, 361), 2])[:2] == [1, 2]
 
 
-def test_match_rate_is_the_share_of_query_terms_in_the_claim() -> None:
-    assert match_rate(["顧客", "移行"], {"顧客", "窓口"}) == 0.5
-    assert match_rate([], {"顧客"}) == 0.0
+def test_accents_are_dropped_from_every_letter_that_has_one() -> None:
+    def marks(text: str) -> list[str]:
+        return [c for c in unicodedata.normalize("NFD", text) if "\u0300" <= c <= "\u036f"]
+
+    # Unicode の版が上がって、アクセントの付く字が増えても気づけるように、全部の字で確かめる
+    accented = [char for char in map(chr, range(sys.maxunicode + 1)) if marks(char)]
+    assert len(accented) > 900
+    assert [char for char in accented if marks("".join(index_tokens(f"か{char}")))] == []
 
 
 def test_split_by_match_keeps_the_order_and_counts_sure_claims_as_hits() -> None:

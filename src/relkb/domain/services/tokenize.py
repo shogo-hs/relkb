@@ -1,6 +1,8 @@
 """本文と問いを、全文検索の語に区切る（ADR 0006）。"""
 
+import functools
 import re
+import unicodedata
 from collections.abc import Iterable
 
 from relkb.domain.entities.records import Entity, NewEntity
@@ -8,13 +10,14 @@ from relkb.domain.value_objects.names import normalize_name, unify
 
 # 英数字をつなぐ記号は、決まった英数字の並びに置き換えて 1 語にする（`1.2.0` で `1.0.1` に当たらないように）
 _JOINERS = {".": "qdq", "-": "qhq", "_": "quq", "+": "qpq", "#": "qsq", "/": "qlq"}
-# 空白で語を分ける文字（英数字と、ラテン・ギリシャ・キリル・ヘブライ・アラビアなどの字）の 1 字
-_LETTER = r"(?:(?=[^\W_])[0-9a-z\u00df-\u07ff])"
+# 空白で語を分ける文字（英数字と、ラテン・ギリシャ・キリル・ヘブライ・アラビアなどの字）の 1 字。
+# 1 字ごとに先読みで記号を外すと 2 倍以上遅いので、記号を除いた字を並べておく
+_LETTER = f"[0-9a-z{''.join(char for char in map(chr, range(0xDF, 0x800)) if char.isalnum())}]"
 # word: その文字の語。記号は、字の間にあるものと、末尾の + と #（c++・c#）だけを語に入れる
 #       （文末の . や / まで入れると、`1.2.0.` と書かれた本文が `1.2.0` で当たらなくなる）
 # run:  ほかの文字のひと続き（日本語など、空白で語を分けないもの）
 _SEGMENT = re.compile(
-    rf"(?P<word>{_LETTER}+(?:[.\-_+#/]+{_LETTER}+)*[+#]*)|(?P<run>(?:(?!{_LETTER})[^\W_])+)"
+    rf"(?P<word>{_LETTER}+(?:[.\-_+#/]+{_LETTER}+)*[+#]*)|(?P<run>[^\W_0-9a-z\u00df-\u07ff]+)"
 )
 _PART = re.compile(rf"{_LETTER}+")
 # 字に付くアクセント（é・ü・й の印）。日本語の濁点はこの範囲に無い
@@ -262,8 +265,22 @@ def _folded(text: str) -> str:
     Returns:
         そろえた文字列。日本語の濁点とハングルは変わらない。
     """
-    spread = unify(normalize_name(text), "NFD")
-    return unify(_ACCENTS.sub("", spread), "NFC")
+    name = normalize_name(text)
+    # 日本語の濁点まで分けて戻すのは遅いので、落とす印が無ければ分けない
+    if _accented().search(name):
+        name = _ACCENTS.sub("", unify(name, "NFD"))
+    return unify(name, "NFC")
+
+
+@functools.cache
+def _accented() -> re.Pattern[str]:
+    """分けるとアクセントが出てくる字（é・ü・й など）と、アクセントの印に当たる形を作る。"""
+    chars = (
+        char
+        for char in map(chr, range(0x1F000))
+        if _ACCENTS.search(unicodedata.normalize("NFD", char))
+    )
+    return re.compile(f"[{''.join(chars)}]")
 
 
 def _pairs(run: str) -> list[str]:

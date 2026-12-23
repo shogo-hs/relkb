@@ -44,19 +44,6 @@ def word_dice(left: Set[str], right: Set[str]) -> float:
     return 2 * len(left & right) / total if total else 0.0
 
 
-def match_rate(terms: Sequence[str], tokens: Collection[str]) -> float:
-    """問いの語のうち、主張の語に入っているものの割合を返す（ADR 0023）。
-
-    Args:
-        terms: 問いの語（`query_tokens` の結果）。
-        tokens: 主張の索引の語（本文と対象の名前・別名を区切ったもの）。
-
-    Returns:
-        0〜1。1 なら問いの語が全部入っている。問いの語が無ければ 0。
-    """
-    return sum(term in tokens for term in terms) / len(terms) if terms else 0.0
-
-
 def split_by_match(
     ids: Sequence[int], rates: Mapping[int, float], sure: Collection[int]
 ) -> tuple[list[int], list[int]]:

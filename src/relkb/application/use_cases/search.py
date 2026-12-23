@@ -18,9 +18,9 @@ from relkb.application.services.replies import (
 )
 from relkb.domain.entities.records import KINDS, Claim, Entity, NewCall
 from relkb.domain.services.freshness import StaleBases, stale_bases
-from relkb.domain.services.ranking import fuse, match_rate, split_by_match
+from relkb.domain.services.ranking import fuse, split_by_match
 from relkb.domain.services.rules import MAX_QUERY, Problem, Rejected, length_problems
-from relkb.domain.services.tokenize import search_terms, stem
+from relkb.domain.services.tokenize import search_terms
 from relkb.domain.value_objects.dates import to_stamp
 from relkb.domain.value_objects.names import mentions, normalize_locator, normalize_name
 from relkb.i18n import tr
@@ -192,8 +192,8 @@ class SearchClaims:
         """
         ids = list(dict.fromkeys([*first, *self._store.search_text(terms, _ALL_HITS)]))
         hits = {claim.id: claim for claim in self._store.claims(ids) if keep(claim)}
-        index = self._store.text_indexes(list(hits))
-        rates = {i: match_rate(terms, set(map(stem, index[i].split()))) for i in hits}
+        counts = self._store.count_terms(terms, list(hits))
+        rates = {i: counts[i] / len(terms) for i in hits}
         strong, weak = split_by_match(list(hits), rates, set(first))
         end = offset + limit
         if offset <= len(strong):

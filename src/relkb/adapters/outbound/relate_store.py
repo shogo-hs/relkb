@@ -398,20 +398,27 @@ class RelateStore(RelateConnection):
         )
         return [int(row["id"]) for row in sorted(rows, key=lambda r: (-r["score"], r["id"]))]
 
-    def text_indexes(self, ids: Sequence[int]) -> dict[int, str]:
-        """主張の、全文検索用のコピーを返す。
+    def count_terms(self, terms: Sequence[str], ids: Sequence[int]) -> dict[int, int]:
+        """問いの語のうち、主張に入っているものの数を返す。
+
+        語形をそろえ終えた欄（terms）を relate の中で数える。語の並びを取り出して Python で語形をそろえると、
+        当たりが数千件のときに 0.5 秒かかる。
 
         Args:
+            terms: 問いの語。
             ids: 主張の id。
 
         Returns:
-            主張の id から全文検索用のコピーへの対応。無い id は入らない。
+            主張の id から数への対応。無い id は入らない。
         """
         rows = self._rows(
-            "MATCH (c:Claim) WHERE c.id IN $ids RETURN c.id AS id, c.text_index AS text",
+            "MATCH (c:Claim) WHERE c.id IN $ids WITH c.id AS id, ' ' + c.terms + ' ' AS words "
+            "RETURN id, size([term IN $terms WHERE words CONTAINS term]) AS count",
             ids=list(ids),
+            # 語の途中に当たらないように、両側の空白まで含めて比べる
+            terms=[f" {term} " for term in relate_terms(" ".join(terms)).split()],
         )
-        return {int(row["id"]): str(row["text"]) for row in rows}
+        return {int(row["id"]): int(row["count"]) for row in rows}
 
     def search_vector(self, vector: Sequence[float], limit: int) -> list[int]:
         """問いのベクトルに近い主張の id を、近い順に返す。

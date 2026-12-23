@@ -377,3 +377,14 @@ def test_a_version_does_not_match_another_one_that_shares_its_digits(kb: Knowled
     kb.remember(CALLER, fact("relkb は relate 1.2.0 を使う"))
 
     assert ids(kb.search(CALLER, "1.2.0").text) == ["c2"]
+
+
+def test_count_terms_counts_whole_words_in_the_text_and_the_names(kb: KnowledgeBase) -> None:
+    about = [{"name": "Müller", "definition": "A person"}]
+    assert kb.remember(CALLER, fact("Redis evicts keys. 安定版を出した", about=about)).ok
+    assert kb.remember(CALLER, fact("別の主張")).ok
+
+    # 語形をそろえた語で数え、語の途中（key の ke、evict の vict）には当てない。渡していない主張と無い主張は返さない
+    terms = ["evict", "key", "muller", "安定", "ke", "vict", "定安"]
+    assert kb.store.count_terms(terms, [1, 9]) == {1: 4}
+    assert kb.store.count_terms(["evict"], [2, 1]) == {1: 1, 2: 0}
