@@ -625,6 +625,7 @@ CAPTCHA = (
     "This page maybe requiring CAPTCHA, please make sure you are authorized to access this page."
 )
 LOADING = "This page maybe not yet fully loaded, consider explicitly specify a timeout."
+LINK = f"[次へ](https://example.com/{'a' * 300})"
 
 
 def answer(content: str, *warnings: str) -> str:
@@ -647,11 +648,14 @@ def answer(content: str, *warnings: str) -> str:
         (answer("あ" * 1999, CAPTCHA), True),
         (answer("あ" * 2000, CAPTCHA), False),
         (answer("あ" * 2000, FORBIDDEN, CAPTCHA), False),
+        (answer("あ" * 1995 + LINK, FORBIDDEN), True),
+        (answer("あ" * 1996 + LINK, FORBIDDEN), False),
         (answer('{"error": "forbidden"}', FORBIDDEN), True),
-        # 警告が無ければ、頭の欄と前後の空白を除いた中身だけを 200 字と比べる
+        # 警告が無ければ、頭の欄・リンク先・前後の空白を除いた中身だけを 200 字と比べる
         (answer(""), True),
         (answer("\n " + "あ" * 199 + " \n"), True),
         (answer("あ" * 200), False),
+        (answer(f"!{LINK}"), True),
         (answer("あ" * 199, LOADING), True),
         (answer("あ" * 200, LOADING), False),
         # 短い JSON は、それで全部
@@ -667,6 +671,7 @@ def answer(content: str, *warnings: str) -> str:
         ("あ" * 199, True),
         ("あ" * 200, False),
         (f"Warning: {NOT_FOUND}\n" + "あ" * 200, False),
+        ("返りの例を載せたページ\n" + answer("", NOT_FOUND), False),
     ],
 )
 def test_a_reader_answer_without_the_body_of_the_page_is_missed(text: str, missed: bool) -> None:

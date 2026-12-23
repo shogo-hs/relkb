@@ -272,9 +272,8 @@ class ExecuteProposal:
         left = _left(*kept)
         # 消す文書の欄は、呼ぶ側から受け取らず、今の置き場から取る。取れていない原文（変換サービスが返したエラーページ
         # など）は、消すと本文から見分けられなくなるので、痕跡の入り方に残す
-        texts = Texts(self._docs)
         metas = [
-            replace(meta, via="failed") if texts.missed(n) else meta
+            replace(meta, via="failed") if Texts(self._docs).missed(n) else meta
             for n in chosen.docs
             if (meta := self._docs.meta(n)) is not None
         ]

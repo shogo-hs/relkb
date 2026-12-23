@@ -601,6 +601,13 @@ def _ensure_ok(reply: _Reply) -> None:
 def _long_enough(text: str, least: int = MIN_CHARS) -> str:
     """中身が短すぎれば断る。
 
+    Args:
+        text: 本文。
+        least: 下限の字数。
+
+    Returns:
+        渡された本文。
+
     Raises:
         FetchError: 本文が least 字未満（TOO_SHORT）。
     """
@@ -755,8 +762,8 @@ class WebFetcher:
             if page := self._via_reader(url, deadline):
                 if not reader_missed(page.text):
                     return page
-                if reader_warnings(page.text):
-                    # 相手が変換サービスを断った URL では、直接取っても機械よけの画面が 200 で返ることがある
+                if "CAPTCHA" in reader_warnings(page.text):
+                    # 機械よけの画面は、直接取っても 200 で返ることがあり、状態コードでは分からない
                     least = MIN_WARNED_CHARS
         return self._direct(url, deadline, least)
 

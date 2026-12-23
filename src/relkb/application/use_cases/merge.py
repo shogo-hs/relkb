@@ -297,7 +297,7 @@ class MergeClaims:
             originals: 渡された文書。
         """
         texts = Texts(self._docs)
-        for number in reversed(Texts(originals).originals(url)):
+        for number in reversed(list(Texts(originals).originals(url))):
             meta, body = originals.meta(number), originals.body(number)
             if meta is None or body is None:
                 continue

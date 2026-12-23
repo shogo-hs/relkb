@@ -501,7 +501,7 @@ def test_a_bad_url_is_refused_even_with_given(kb: KnowledgeBase, fake: FakeFetch
         (
             FetchFailure.UNSUPPORTED,
             "fetch_failed",
-            "部品の文。変換サービス（RELKB_READER_URL）を設定すると取れることがある",
+            "部品の文。変換サービス（RELKB_READER_URL）を設定していなければ、設定すると取れることがある",
         ),
         (FetchFailure.TOO_SHORT, "fetch_failed", "部品の文"),
         (FetchFailure.TOO_LARGE, "too_long", "部品の文"),

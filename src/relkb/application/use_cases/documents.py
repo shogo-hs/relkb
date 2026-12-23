@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from itertools import chain, islice
 
 from relkb.application.services.checks import Reader, record_rejection
 from relkb.application.services.quotes import Texts, newest_quotes
@@ -344,7 +345,7 @@ class EditDoc:
 # サーバーが自分で取った原文の入り方（given はエージェントが本文を渡した）
 FETCHED = ("direct", "reader")
 # 読めない形式のときに、部品の理由の文のあとに足す案内
-_READER_HINT = "。変換サービス（RELKB_READER_URL）を設定すると取れることがある"
+_READER_HINT = "。変換サービス（RELKB_READER_URL）を設定していなければ、設定すると取れることがある"
 
 
 @dataclass(frozen=True)
@@ -824,8 +825,7 @@ def _find(docs: DocStore, doc: str) -> DocMeta:
     if number is None:
         origin = clean_origin(doc)
         # 取れた原文があれば、あとから重なった取れていない原文（エラーページなど）より先に返す
-        found = Texts(docs).originals(origin) or docs.by_origin(origin)
-        number = found[0] if found else None
+        number = next(chain(Texts(docs).originals(origin), docs.by_origin(origin)), None)
     meta = docs.meta(number) if number is not None else None
     if meta is None and number is not None and docs.has_file(number):
         # ファイルはあるが 1 行目が読めない。番号の書き間違いに見せない
@@ -869,7 +869,7 @@ def _place(texts: Texts, locator: str, quote: str) -> list[tuple[int, str]]:
     """
     where = tr(t"{flat(locator)} の引用「{flat(quote)}」")
     number = doc_number(locator)
-    numbers = [number] if number is not None else texts.originals(locator)[:MAX_HITS]
+    numbers = [number] if number is not None else [*islice(texts.originals(locator), MAX_HITS)]
     if not numbers:
         return [(0, tr(t"{where}: サーバーに本文が無い"))]
     for candidate in numbers:

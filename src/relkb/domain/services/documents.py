@@ -38,11 +38,11 @@ MIN_QUOTE = 10
 MIN_CHARS = 200
 # 変換サービスが、相手のエラーか機械よけの警告を付けたページの下限（どう数えて決めたかは ADR 0026）
 MIN_WARNED_CHARS = 2_000
-# 変換サービスの返りの、頭の欄（題・URL・警告）と中身の境目
-_READER_BODY = "\nMarkdown Content:"
-_READER_WARNING = re.compile(
-    r"^Warning: (?:Target URL returned error (\d+)|.*CAPTCHA)", re.MULTILINE
-)
+# 変換サービスの返りの、頭の欄（題・URL・警告）
+_READER_HEAD = re.compile(r"Title:.*?\nMarkdown Content:", re.DOTALL)
+_READER_WARNING = re.compile(r"^Warning: .*?(error \d+|CAPTCHA)", re.MULTILINE)
+# Markdown のリンクと画像の、リンク先（`(` で止め、`](` の並ぶ長い本文でも時間を伸ばさない）
+_LINK_TARGET = re.compile(r"\]\([^()]*\)")
 # 本文と比べるときに見分けない字（ADR 0025）。空白の仲間のうち改行でないもの（U+00A0・U+2009・U+3000 など）と、
 # 幅の無い書式文字（U+00AD・U+061C・U+200B〜U+200F・向きの指定・U+2060〜U+2064・U+FEFF）
 _BLANK = r"[^\S\n]"
@@ -71,10 +71,10 @@ def reader_warnings(text: str) -> list[str]:
         text: 変換サービスの返り。
 
     Returns:
-        警告ごとに、相手の状態コード（機械よけの警告なら空文字）。警告か頭の欄が無ければ空。
+        警告ごとに `error 403` か `CAPTCHA`。警告か頭の欄が無ければ空。
     """
-    head, marked, _ = text.partition(_READER_BODY)
-    return _READER_WARNING.findall(head) if marked else []
+    head = _READER_HEAD.match(text)
+    return _READER_WARNING.findall(head[0]) if head else []
 
 
 def reader_missed(text: str) -> bool:
@@ -86,18 +86,20 @@ def reader_missed(text: str) -> bool:
         text: 変換サービスの返り。
 
     Returns:
-        全体が MIN_CHARS 字に届かないか、相手が 404・410 を返したか、頭の欄を除いた中身が下限（警告があれば
-        MIN_WARNED_CHARS 字、無ければ MIN_CHARS 字）に届かなければ真。警告の無い短い JSON は、それで全部なので偽。
+        全体が MIN_CHARS 字に届かないか、相手が 404・410 を返したか、頭の欄とリンク先を除いた中身が下限（警告が
+        あれば MIN_WARNED_CHARS 字、無ければ MIN_CHARS 字）に届かなければ真。警告の無い短い JSON は、それで
+        全部なので偽。
     """
     if len(text.strip()) < MIN_CHARS:
         return True
-    _, marked, content = text.partition(_READER_BODY)
-    if not marked:
+    head = _READER_HEAD.match(text)
+    if head is None:
         return False
-    size = len(content.strip())
+    content = _LINK_TARGET.sub("]", text[head.end() :]).strip()
     if warnings := reader_warnings(text):
-        return size < MIN_WARNED_CHARS or not {"404", "410"}.isdisjoint(warnings)
-    return size < MIN_CHARS and not _is_json(content)
+        gone = not {"error 404", "error 410"}.isdisjoint(warnings)
+        return gone or len(content) < MIN_WARNED_CHARS
+    return len(content) < MIN_CHARS and not _is_json(content)
 
 
 def _is_json(text: str) -> bool:
