@@ -398,7 +398,7 @@ def test_read_doc_says_where_a_line_was_cut_and_how_to_go_on(kb: KnowledgeBase) 
     assert place["from_line"] == 2
     assert reply.text.splitlines()[-1] == f"続きは from_line=2, from_char={end + 1}（全 3 行）"
     assert body_of(reply.text)[1:] == [
-        f"2\t{line[:end]}…（1〜{end} 字目。全 24,000 字。続きは from_char={end + 1}）"
+        f"2\t{line[:end]}…（1〜{end} 字目。全 24,000 字。続きは from_line=2, from_char={end + 1}）"
     ]
     assert MAX_REPLY - 500 < len(reply.text) <= MAX_REPLY
     (_, rest), *_ = pieces(kb.read_doc(CALLER, "d1", **place).text)
@@ -442,14 +442,20 @@ def test_read_doc_find_returns_five_hits_and_says_there_are_more(kb: KnowledgeBa
     hits = [line for line in body_of(reply.text) if line.endswith("当たり")]
     assert [int(line.split("\t")[0]) for line in hits] == [100, 200, 300, 400, 500]
     assert reply.text.splitlines()[-1] == (
-        "当たる行は 10 行あり、まだ返していない当たりがある。続きは、同じ find に from_line=600 を足して読む。"
+        "まだ返していない当たりが 5 か所ある。続きは、同じ find に from_line=580 を足して読む。"
         "多ければ find を長くして絞る"
     )
 
-    rest = kb.read_doc(CALLER, "d1", find="当たり", from_line=600)
-    hits = [line for line in body_of(rest.text) if line.endswith("当たり")]
-    assert [int(line.split("\t")[0]) for line in hits] == [600, 700, 800, 900, 1000]
-    assert rest.text.splitlines()[-1].startswith("</kb_content id=")
+    # 次の当たりの前の 20 行も、続きの返事に入る
+    rest = body_of(kb.read_doc(CALLER, "d1", find="当たり", from_line=580).text)
+    assert rest[0] == "580\tx"
+    assert [int(line.split("\t")[0]) for line in rest if line.endswith("当たり")] == [
+        600,
+        700,
+        800,
+        900,
+        1000,
+    ]
 
 
 def test_read_doc_find_does_not_say_there_are_more_when_the_rest_is_shown_around(
@@ -464,6 +470,37 @@ def test_read_doc_find_does_not_say_there_are_more_when_the_rest_is_shown_around
 
     written(kb, body="\n".join(["当たり"] * 26))
     assert onward(kb.read_doc(CALLER, "d2", find="当たり").text) == {"from_line": 26}
+
+
+def test_read_doc_find_from_a_place_returns_only_what_follows_it(kb: KnowledgeBase) -> None:
+    lines = [f"{'x' * 2_600}当たり{n}{'y' * 1_500}" for n in range(5)]
+    written(kb, "長い行", "\n".join(lines))
+    first = kb.read_doc(CALLER, "d1", find="当たり")
+    assert [number for number, _ in pieces(first.text)] == [1, 2, 3, 4]
+
+    # 案内のとおりに読めば、返した行はくり返さない
+    rest = pieces(kb.read_doc(CALLER, "d1", find="当たり", **onward(first.text)).text)
+    assert [number for number, _ in rest] == [5]
+    assert "当たり4" in rest[0][1]
+
+    # 4 行目の印の位置を足したら、その行も、切った所から先だけを返す
+    marked = re.search(r"続きは from_line=4, from_char=(\d+)）", first.text)
+    assert marked is not None
+    start = int(marked[1])
+    rest = pieces(kb.read_doc(CALLER, "d1", find="当たり", from_line=4, from_char=start).text)
+    assert [number for number, _ in rest] == [4, 5]
+    assert rest[0][1] == lines[3][start - 1 :]
+
+
+def test_read_doc_find_goes_on_from_the_line_after_what_was_shown(kb: KnowledgeBase) -> None:
+    # 6 か所目の前の 20 行のうち、10 行は 5 か所目の後ろの行として返っている
+    hits = (100, 200, 300, 400, 500, 530)
+    written(kb, body="\n".join("当たり" if n in hits else f"行 {n}" for n in range(1, 561)))
+
+    first, second = read_through(kb, find="当たり")
+
+    assert [number for number, _ in first][-1] == 520
+    assert [number for number, _ in second] == list(range(521, 551))
 
 
 def test_read_doc_find_from_a_place_says_when_nothing_is_left(kb: KnowledgeBase) -> None:
@@ -560,8 +597,8 @@ def test_read_doc_find_goes_on_from_the_hit_that_did_not_fit(kb: KnowledgeBase) 
     # 入らなかった 50 行目のほかは、前後の行も返す
     assert [number for number, _ in found] == [n for n in range(1, 60) if n != 50]
     assert reply.text.splitlines()[-2:] == [
-        "当たる行は 6 行あり、まだ返していない当たりがある。"
-        "続きは、同じ find に from_line=50, from_char=2003 を足して読む。多ければ find を長くして絞る",
+        "まだ返していない当たりが 2 か所ある。続きは、同じ find に from_line=50, from_char=2003 を足して読む。"
+        "多ければ find を長くして絞る",
         "返事の上限に収めるため、当たった行の前後を 19 行までに減らした。"
         "ほかの行は doc と from_line を渡して読む",
     ]
@@ -589,11 +626,16 @@ def test_read_doc_find_cuts_a_long_line_around_the_hit(kb: KnowledgeBase) -> Non
     start = 5000 - (LONG_LINE - 2) // 2
     end = start + LONG_LINE
     assert hit == (
-        f"1\t…{line[start:end]}…（{start + 1}〜{end} 字目。全 10,002 字。続きは from_char={end + 1}）"
+        f"1\t…{line[start:end]}…（{start + 1}〜{end} 字目。全 10,002 字。"
+        f"続きは from_line=1, from_char={end + 1}）"
     )
     # 前後の行も、上限の長さまでは切らず、超えたら先頭だけにする
     assert exact == "2\t" + "c" * LONG_LINE
-    assert over == "3\t" + "d" * LONG_LINE + "…（1〜2000 字目。全 2,001 字。続きは from_char=2001）"
+    assert over == (
+        "3\t"
+        + "d" * LONG_LINE
+        + "…（1〜2000 字目。全 2,001 字。続きは from_line=3, from_char=2001）"
+    )
     # 印にある位置から読めば、切った所から続く
     (_, rest), *_ = pieces(kb.read_doc(CALLER, "d1", from_line=1, from_char=end + 1).text)
     assert rest == line[end:]
@@ -756,7 +798,9 @@ def test_a_docs_folder_that_cannot_be_opened_closes_the_stores(
             "目印" + "a" * 3000 + "目印",
             "目印",
             [
-                "1\t目印" + "a" * 1998 + "…（1〜2000 字目。全 3,004 字。続きは from_char=2001）",
+                "1\t目印"
+                + "a" * 1998
+                + "…（1〜2000 字目。全 3,004 字。続きは from_line=1, from_char=2001）",
                 "1\t…" + "a" * 999 + "目印（2004〜3004 字目。全 3,004 字）",
             ],
         ),
@@ -767,7 +811,7 @@ def test_a_docs_folder_that_cannot_be_opened_closes_the_stores(
             [
                 "1\t目印"
                 + "a" * 1996
-                + "目印…（1〜2000 字目。全 2,100 字。続きは from_char=2001）",
+                + "目印…（1〜2000 字目。全 2,100 字。続きは from_line=1, from_char=2001）",
             ],
         ),
         # 1 つ目の範囲の終わりをまたぐ 2 か所目は、丸ごと入るように切り出す
@@ -775,7 +819,9 @@ def test_a_docs_folder_that_cannot_be_opened_closes_the_stores(
             "目印" + "a" * 1997 + "目印" + "b" * 100,
             "目印",
             [
-                "1\t目印" + "a" * 1997 + "目…（1〜2000 字目。全 2,101 字。続きは from_char=2001）",
+                "1\t目印"
+                + "a" * 1997
+                + "目…（1〜2000 字目。全 2,101 字。続きは from_line=1, from_char=2001）",
                 "1\t…目印" + "b" * 100 + "（2000〜2101 字目。全 2,101 字）",
             ],
         ),
@@ -784,7 +830,9 @@ def test_a_docs_folder_that_cannot_be_opened_closes_the_stores(
             "目印" + "a" * 2098 + "目印" + "b" * 100,
             "目印",
             [
-                "1\t目印" + "a" * 1998 + "…（1〜2000 字目。全 2,202 字。続きは from_char=2001）",
+                "1\t目印"
+                + "a" * 1998
+                + "…（1〜2000 字目。全 2,202 字。続きは from_line=1, from_char=2001）",
                 "1\t…" + "a" * 100 + "目印" + "b" * 100 + "（2001〜2202 字目。全 2,202 字）",
             ],
         ),
@@ -795,7 +843,7 @@ def test_a_docs_folder_that_cannot_be_opened_closes_the_stores(
             [
                 "1\t…"
                 + ("x" * 1000 + "目印" + "y" * 1500)[1:2001]
-                + "…（2〜2001 字目。全 2,502 字。続きは from_char=2002）",
+                + "…（2〜2001 字目。全 2,502 字。続きは from_line=1, from_char=2002）",
             ],
         ),
         # 行の終わりまで入れば、尻に … を付けない

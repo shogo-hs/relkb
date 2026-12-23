@@ -296,8 +296,8 @@ def test_a_long_run_of_marks_does_not_stop_the_server(
 def test_finding_in_one_long_line_takes_time_in_proportion_to_its_length(
     kb: KnowledgeBase,
 ) -> None:
-    # 当たりごとに行の残りへ当て直すと、行の長さ×当たりの数の時間がかかる
-    kb.write_doc(CALLER, "長い 1 行", "当たり。" * 80_000)
+    # 当たりごとに行の残りを見直すと、行の長さ×当たりの数の時間がかかる
+    kb.write_doc(CALLER, "長い 1 行", "当たり。" * 80_000 + "  終わり")
 
     started = time.process_time()
     replies = [

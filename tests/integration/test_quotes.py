@@ -696,7 +696,7 @@ def test_a_long_edit_of_long_lines_is_cut_at_the_reply_limit(kb: KnowledgeBase) 
         == f"…（返事の上限で省いた。続きは read_doc の from_line={numbers[-1] + 1} で読む）"
     )
     # 切り出した行には、read_doc に渡す続きの位置を書く
-    cut = "あ" * 2_000 + "…（1〜2000 字目。全 3,000 字。続きは from_char=2001）"
+    cut = "あ" * 2_000 + "…（1〜2000 字目。全 3,000 字。続きは from_line=2, from_char=2001）"
     assert lines[1] == f"2\t{cut}"
     rest = kb.read_doc(CALLER, locator, from_line=2, from_char=2_001)
     assert content(rest.text)[2] == "2\t…" + "あ" * 1_000 + "（2001〜3000 字目。全 3,000 字）"
@@ -988,8 +988,10 @@ def test_read_doc_with_a_claim_cuts_a_long_line_around_the_quote(kb: KnowledgeBa
     start = 5_000 - (2_000 - len(LINE)) // 2
     end = start + 2_000
     assert LINE in cut
-    # 前後が足りなければ、見出しの文書と行の番号に、印の from_char を足して読む
-    assert cut.endswith(f"…（{start + 1}〜{end} 字目。全 10,014 字。続きは from_char={end + 1}）")
+    # 前後が足りなければ、見出しの文書の番号に、印の位置を足して読む
+    assert cut.endswith(
+        f"…（{start + 1}〜{end} 字目。全 10,014 字。続きは from_line=1, from_char={end + 1}）"
+    )
     rest = kb.read_doc(CALLER, locator, from_line=1, from_char=end + 1)
     assert content(rest.text)[2].startswith("1\t…" + "い" * (10_014 - end) + "（")
 

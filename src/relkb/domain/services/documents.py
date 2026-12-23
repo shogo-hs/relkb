@@ -349,19 +349,21 @@ def locate_all(text: str, needle: str) -> Iterator[tuple[int, int]]:
     first = last = seen = 0
     for letter in _letters().finditer(text):
         start, end = letter.span()
-        width = end - start if letter[1] else 1 if letter[0] in " \n" else len(_fold(letter[0]))
+        # 組は取り出さない（取り出すたびに、字の続きを丸ごと写す）
+        run = letter.lastindex is not None
+        width = end - start if run else 1 if letter[0] in " \n" else len(_fold(letter[0]))
         while found >= 0:
             if seen <= found:
-                first = start + found - seen if letter[1] else start
+                first = start + found - seen if run else start
             beyond = seen + width - found - len(key)
             if beyond < 0:
                 break
             # 前の当たりに入れた字までは広げない
             begin = first - len(head) if text.endswith(head, last, first) else first
-            last = end - beyond if letter[1] else end
+            last = end - beyond if run else end
             last += len(tail) if text.startswith(tail, last) else 0
             yield begin, last
-            found = folded.find(key, found + len(key) if letter[1] else seen + width)
+            found = folded.find(key, found + len(key) if run else seen + width)
         if found < 0:
             return
         seen += width

@@ -1032,8 +1032,8 @@ def _doc_tools(kb: KnowledgeBase, fetches: Fetches) -> list[tuple[_Tool, dict[st
         find: Annotated[
             str | None,
             Field(
-                description="探す文字列。含む行の前後 20 行までを 5 か所まで返す。"
-                "from_line も渡すと、そこから先を探す"
+                description="探す文字列。当たる所を 5 か所まで、前後 20 行までと一緒に返す。"
+                "from_line・from_char も渡すと、そこから先だけを探す"
             ),
         ] = None,
         from_line: Annotated[

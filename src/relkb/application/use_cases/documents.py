@@ -2,7 +2,6 @@
 
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
-from itertools import islice
 
 from relkb.application.services.checks import Reader, record_rejection
 from relkb.application.services.quotes import Texts, newest_quotes
@@ -53,10 +52,10 @@ LONG_LINE = 2_000  # これより長い 1 行は切り出して返す（頭か�
 EDIT_AROUND = 3  # edit_doc の返事に出す、直した箇所の前後の行数
 PREVIEW_LINES = 10  # fetch_doc の返事に出す、中身の先頭の行数
 PREVIEW_CHARS = 1_000  # その字数の上限
-# 囲みの後ろに付ける続きの案内の分。案内は 3 行までで、find の言葉は 100 字に切って入れる
+# 囲みの後ろに付ける続きの案内の分。案内は 2 行までで、find の言葉は 100 字に切って入れる
 _FOOTER_ROOM = 300
 # 切り出した行に付ける、行番号・…・続きの位置の分
-_CUT_ROOM = 100
+_CUT_ROOM = 120
 
 
 class WriteDoc:
@@ -161,9 +160,10 @@ class ReadDoc:
             caller: 呼んだ相手。
             doc: `doc:d12`・`d12`・原文の URL（最も新しい原文）・取得元の文字列。claim と一緒には渡さない。
             find: 探す文字列。当たる行の前後 20 行ずつを 5 か所まで返す。全部で上限を超えるなら、前後の行を減らす。
-                from_line か from_char も渡されたら、そこから先を探す。
+                from_line か from_char も渡されたら、そこから先だけを探して返す。
             from_line: 読み始める行（1 から）。省くと 1。
-            claim: 主張の id（`c40`）。その主張が文書と URL に付けた引用の前後 20 行ずつを 5 か所まで、find と同じ決まりで返す。
+            claim: 主張の id（`c40`）。その主張が文書と URL に付けた引用ごとに、最初に当たる行の前後 20 行ずつを 5 か所まで返す。
+                上限を超えるときの減らし方は find と同じ。
             from_char: from_line の行の何字目から読むか（1 から）。省くと 1。
 
         Returns:
@@ -1201,16 +1201,16 @@ def _numbered(number: int, line: str, start: int = 0, end: int = LONG_LINE) -> s
         end: 返す範囲の終わり。行の長さを超えてよい。
 
     Returns:
-        `行番号<TAB>中身`。一部だけなら、続けて `（1〜2000 字目。全 10,002 字。続きは from_char=2001）` の形。
+        `行番号<TAB>中身`。一部だけなら、続けて `（1〜2000 字目。全 10,002 字。続きは from_line=1, from_char=2001）`
+        の形。
     """
     size = len(line)
     if start == 0 and end >= size:
         return f"{number}\t{line}"
     piece = ("…" if start else "") + line[start:end] + ("…" if end < size else "")
     if end < size:
-        return tr(
-            t"{number}\t{piece}（{start + 1}〜{end} 字目。全 {size:,} 字。続きは from_char={end + 1}）"
-        )
+        onward = _onward(number - 1, end)
+        return tr(t"{number}\t{piece}（{start + 1}〜{end} 字目。全 {size:,} 字。続きは {onward}）")
     return tr(t"{number}\t{piece}（{start + 1}〜{size} 字目。全 {size:,} 字）")
 
 
@@ -1240,7 +1240,15 @@ def _cuts(line: str, find: str, start: int = 0) -> Iterator[tuple[int, int]]:
 
 
 def _onward(index: int, start: int) -> str:
-    """続きの位置（どちらも 0 から）を、read_doc に渡す引数の形で書く。行の頭からなら、行だけを書く。"""
+    """続きの位置を、read_doc に渡す引数の形で書く。
+
+    Args:
+        index: 行（0 から）。
+        start: その行の字の位置（0 から）。
+
+    Returns:
+        `from_line=6, from_char=9001` の形。行の頭からなら `from_line=6` だけ。
+    """
     return f"from_line={index + 1}" + (f", from_char={start + 1}" if start else "")
 
 
@@ -1310,10 +1318,13 @@ def _from(lines: Sequence[str], since: tuple[int, int], budget: int) -> tuple[li
     shown_lines: list[str] = []
     index, start = since
     while index < min(len(lines), since[0] + DEFAULT_LINES):
-        # LONG_LINE 字までの行は途中で切らない。残りの枠がそれより狭ければ、長い行も次の返事に送る
-        room = budget - sum(len(item) + 1 for item in shown_lines) - _CUT_ROOM
-        end = start + max(LONG_LINE, room)
+        end = len(lines[index])
         line = _numbered(index + 1, lines[index], start, end)
+        if not _fits(shown_lines, line, budget):
+            # LONG_LINE 字までの行は途中で切らない。残りの枠がそれより狭ければ、長い行も次の返事に送る
+            room = budget - sum(len(item) + 1 for item in shown_lines) - _CUT_ROOM
+            end = start + max(LONG_LINE, room)
+            line = _numbered(index + 1, lines[index], start, end)
         if not _fits(shown_lines, line, budget):
             break
         shown_lines.append(line)
@@ -1336,10 +1347,10 @@ def _found(
         lines: 本文の行。
         find: 探す文字列。
         budget: 枠（字数）。
-        since: 探し始める行と、その行の字の位置（どちらも 0 から）。None なら頭から。
+        since: 探し始める行と、その行の字の位置（どちらも 0 から）。ここより前は返さない。None なら頭から。
 
     Returns:
-        囲みの中に入れる行と、囲みの後ろに付ける案内（当たりが無い・まだ返していない当たりの位置・枠で減らした）。
+        囲みの中に入れる行と、囲みの後ろに付ける案内（当たりが無い・まだ返していない当たりの数と位置・枠で減らした）。
     """
     matched = [index for index, line in enumerate(lines) if quote_in(line, find)]
     if not matched:
@@ -1357,43 +1368,44 @@ def _found(
                 t"（当たる行は {len(matched)} 行）",
             )
         ]
-    # 1 行につき、今回返しうる分と、その次の 1 つまで切り出す
-    cuts = {
-        index: list(islice(_cuts(lines[index], find, start if index == top else 0), MAX_HITS + 1))
-        for index in hits[:MAX_HITS]
-    }
-    spots = [(index, *cut) for index in cuts for cut in cuts[index]]
-    if since is None:
-        # どの行も 1 か所目を先に入れる。頭から順に入れると、前の長い行だけで埋まり、後ろの行の当たりが返らない
-        firsts = [(index, *cuts[index][0]) for index in cuts]
-        spots = [*firsts, *(spot for spot in spots if spot not in firsts)]
-    rows, footer = _surrounded(lines, find, spots[:MAX_HITS], budget)
+    # 当たる所の全部。行ごとの 1 か所目には False を付ける
+    spots = [
+        (order > 0, index, *cut)
+        for index in hits
+        for order, cut in enumerate(_cuts(lines[index], find, start if index == top else 0))
+    ]
+    # 頭から探すときは、どの行も 1 か所目を先に入れる。順に入れると、前の長い行だけで埋まり、後ろの行の当たりが返らない
+    ranked = sorted(spots) if since is None else spots
+    rows, footer = _surrounded(
+        lines, find, [spot[1:] for spot in ranked[:MAX_HITS]], budget, (top, start)
+    )
     inside: list[str] = []
     last = top
     for index, low, high in rows:
         inside += ["…"] if inside and index > last + 1 else []
         inside.append(_numbered(index + 1, lines[index], low, high))
         last = index
-    rest = next(
-        (
-            _onward(index, low)
-            for index in hits
-            for low, high in cuts.get(index) or _cuts(lines[index], find)
-            if (index, low, high) not in rows
-        ),
-        None,
-    )
-    if rest is None:
+    returned = set(rows)
+    rest = [spot[1:3] for spot in spots if spot[1:] not in returned]
+    if not rest:
         return inside, footer
+    index, low = rest[0]
+    # 次の当たりの前の行も、まだ返していなければ続きに入れる
+    before = max(index - AROUND, 1 + max(row for row, _, _ in rows if row <= index))
+    place = _onward(before, 0) if before < index else _onward(index, low)
     more = tr(
-        t"当たる行は {len(matched)} 行あり、まだ返していない当たりがある。",
-        t"続きは、同じ find に {rest} を足して読む。多ければ find を長くして絞る",
+        t"まだ返していない当たりが {len(rest):,} か所ある。続きは、同じ find に {place} を足して読む。",
+        t"多ければ find を長くして絞る",
     )
     return inside, [more, *footer]
 
 
 def _surrounded(
-    lines: Sequence[str], find: str, spots: Sequence[tuple[int, int, int]], budget: int
+    lines: Sequence[str],
+    find: str,
+    spots: Sequence[tuple[int, int, int]],
+    budget: int,
+    since: tuple[int, int],
 ) -> tuple[list[tuple[int, int, int]], list[str]]:
     """当たった所を枠に収まるだけ順に入れ、残りの枠に収まるだけ前後の行を足す。
 
@@ -1402,6 +1414,7 @@ def _surrounded(
         find: 探す文字列。
         spots: 当たった所の、行（0 から）と返す範囲。入れる順に並べたもの。
         budget: 枠（字数）。
+        since: 探し始めた行と、その行の字の位置（どちらも 0 から）。前の行は、ここより先だけを足す。
 
     Returns:
         返す行と範囲（頭から順）と、前後の行を減らしたときの案内。
@@ -1414,18 +1427,22 @@ def _surrounded(
         if not _fits(picked, line, budget):
             break
         picked.append(line)
+    top, start = since
     places = {index for index, _, _ in spots[: len(picked)]}
     near = {
         index
         for hit in places
-        for index in range(max(0, hit - AROUND), min(len(lines), hit + AROUND + 1))
+        for index in range(max(top, hit - AROUND), min(len(lines), hit + AROUND + 1))
     }
     # 当たった行のうち、枠に入らなかったものは、前後の行としても入らない
     near -= {index for index, _, _ in spots}
     rows = sorted(
         [
             *spots[: len(picked)],
-            *((index, *next(_cuts(lines[index], find))) for index in near),
+            *(
+                (index, *next(_cuts(lines[index], find, start if index == top else 0)))
+                for index in near
+            ),
         ]
     )
     sized = [

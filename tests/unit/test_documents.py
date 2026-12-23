@@ -147,6 +147,24 @@ def test_numbers_have_at_most_nine_digits() -> None:
     assert [p.reason for p in locator_problems(["doc:d1000000000"])] == ["bad_value"]
 
 
+@pytest.mark.parametrize("start", [0, 7])
+def test_a_long_line_is_cut_only_when_the_rest_does_not_fit(start: int) -> None:
+    mark = "（8〜{0} 字目。全 {0:,} 字）" if start else ""
+    whole = 0
+    for size in range(9_300, 9_600):
+        rows, footer = _from(["x" * size, "次の行"], (0, start), 9_500)
+        expected = f"1\t{'…' if start else ''}{'x' * (size - start)}{mark.format(size)}"
+        # 改行の 1 字も入れて枠に収まるなら、切らずに返す
+        if len(expected) + 1 <= 9_500:
+            assert rows[0] == expected
+            whole += 1
+        else:
+            # 同じ行を、1 つの返事の中で 2 つに分けない
+            assert len(rows) == 1
+            assert footer[0].startswith("続きは from_line=1, from_char=")
+    assert 0 < whole < 300
+
+
 def test_no_continuation_when_not_one_line_fits() -> None:
     assert _from(["x" * 10], (0, 0), 3) == ([], [])
 
@@ -579,14 +597,15 @@ def test_a_match_at_the_end_of_a_long_run_is_quick_to_find() -> None:
 
 @pytest.mark.parametrize("gap", ["x", " ", "ﬁ"])
 def test_every_place_in_a_long_line_is_found_in_one_pass(gap: str) -> None:
-    # 当たりごとに行の残りへ当て直すと、行の長さ×当たりの数の時間がかかる
-    line = f"当たり{gap}" * 100_000
+    # 当たりごとに、行の残りへ当て直したり、同じ字の続きを写したりすると、行の長さ×当たりの数の時間がかかる
+    # （頭の空白 2 つが無いと、行の全部が 1 つの続きになり、写しは起きない）
+    line = "  " + f"検索{gap}" * 100_000
     started = time.process_time()
 
-    places = list(locate_all(line, "当たり"))
+    places = list(locate_all(line, "検索"))
 
     assert time.process_time() - started < 2
-    assert (len(places), places[-1]) == (100_000, (399_996, 399_999))
+    assert (len(places), places[-1]) == (100_000, (299_999, 300_001))
 
 
 def test_many_quotes_from_one_long_line_are_quick_to_check() -> None:
