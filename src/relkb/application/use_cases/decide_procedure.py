@@ -30,6 +30,7 @@ class DecideRequest:
     steps: Sequence[Mapping[str, object]] | None = None
     # 根拠にした主張の id（c12）。None なら変えない
     claims: Sequence[str] | None = None
+    # 再確認の間隔（日数）。採るときだけ使う
     recheck_days: int | None = None
 
 
@@ -82,9 +83,15 @@ class DecideProcedure:
         except Rejected as rejected:
             return rejection(rejected)
         days = request.recheck_days
-        if request.state == "adopted" and days is None and old.recheck_days is None:
-            days = PROCEDURE_RECHECK_DAYS
         at = to_stamp(now)
+        if request.state == "dropped":
+            # view=steps は、一度は採った版かを間隔の有無で、いつ退いたかを決めた日時で見る（retired_since）。
+            # 捨てるときは間隔を入れず、捨て直しても日時を進めない
+            days = None
+            if old.state == "dropped":
+                at = old.decided_at or at
+        elif days is None and old.recheck_days is None:
+            days = PROCEDURE_RECHECK_DAYS
         if steps is None:
             self._store.decide(old.id, state=request.state, at=at, claims=claims, recheck_days=days)
             return Reply(ok=True, text="\n".join(self._decided(old, old.id, request.state)))

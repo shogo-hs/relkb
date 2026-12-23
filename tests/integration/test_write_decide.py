@@ -170,14 +170,32 @@ def test_adopt_keeps_given_interval_and_claims(ran: KnowledgeBase) -> None:
     assert (procedure.recheck_days, procedure.claims) == (30, (2, 1))
 
 
-def test_drop_does_not_set_an_interval(ran: KnowledgeBase) -> None:
+@pytest.mark.parametrize("days", [None, 30])
+def test_drop_does_not_set_an_interval(ran: KnowledgeBase, days: int | None) -> None:
     write_one(ran)
 
-    reply = ran.decide_procedure(DecideRequest(id="p1", state="dropped"))
+    reply = ran.decide_procedure(DecideRequest(id="p1", state="dropped", recheck_days=days))
 
     assert reply.text == "p1 を「捨てた」にした"
     (procedure,) = ran.ops.procedures([1])
+    # 間隔があるのは、一度は採った手順だけ（view=steps が、下書きと比べる版をこれで選ぶ）
     assert (procedure.state, procedure.recheck_days) == ("dropped", None)
+
+
+def test_dropping_again_keeps_the_time_it_was_dropped(ran: KnowledgeBase, clock: FakeClock) -> None:
+    write_one(ran)
+
+    def decided(day: int, state: str) -> str | None:
+        clock.now = datetime(2026, 11, day, 12, 0, tzinfo=UTC)
+        assert ran.decide_procedure(DecideRequest(id="p1", state=state, claims=[])).ok
+        return ran.ops.procedures([1])[0].decided_at
+
+    assert decided(26, "adopted") == "2026-11-26T12:00:00Z"
+    assert decided(27, "adopted") == "2026-11-27T12:00:00Z"
+    assert decided(28, "dropped") == "2026-11-28T12:00:00Z"
+    # 根拠を外すなどで捨て直しても、退いた時は変わらない（view=steps が、下書きとの前後をこれで見る）
+    assert decided(29, "dropped") == "2026-11-28T12:00:00Z"
+    assert decided(30, "adopted") == "2026-11-30T12:00:00Z"
 
 
 def test_fix_makes_an_adopted_replacement(ran: KnowledgeBase) -> None:
