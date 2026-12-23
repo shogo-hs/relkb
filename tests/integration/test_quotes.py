@@ -950,6 +950,52 @@ def test_read_doc_with_a_claim_is_cut_when_the_quotes_alone_do_not_fit(
     ]
 
 
+def test_read_doc_with_a_claim_keeps_every_heading_when_no_lines_fit_around(
+    kb: KnowledgeBase,
+) -> None:
+    rows = [f"{n} 番目の担当は営業部の佐藤さん" + "あ" * 3_000 for n in range(1, 8)]
+    locator, changed = note(kb, "\n".join(rows)), note(kb)
+    sources = [
+        *(cite(locator, rows[n][:17]) for n in (1, 3, 5)),
+        cite("person:山田", "そう言った"),
+        cite(changed, LINE),
+    ]
+    assert kb.remember(CALLER, fact("担当の主張", sources=sources)).ok
+    assert edit(kb, changed, old=LINE, new="消した").ok
+
+    reply = kb.read_doc(CALLER, claim="c1")
+
+    lines = content(reply.text)
+    assert lines[0] == "c1 [事実] 担当の主張"
+    assert sum("の引用「" in line for line in lines) == 5
+    assert [line.split("\t")[0] for line in lines if "\t" in line] == ["2", "4", "6"]
+    assert "前後を 0 行までに減らした" in reply.text
+
+
+def test_read_doc_with_a_claim_cuts_a_long_line_around_the_quote(kb: KnowledgeBase) -> None:
+    locator = note(kb, "あ" * 5_000 + LINE + "い" * 5_000)
+    assert kb.remember(CALLER, fact("担当の主張", sources=[cite(locator, LINE)])).ok
+
+    lines = content(kb.read_doc(CALLER, claim="c1").text)
+
+    assert [LINE in line for line in lines if "\t" in line] == [True]
+
+
+def test_read_doc_with_a_claim_fills_the_reply_but_never_passes_the_limit(
+    kb: KnowledgeBase,
+) -> None:
+    lengths = []
+    for n, width in enumerate(range(225, 250), 1):
+        rows = ["あ" * width for _ in range(41)]
+        rows[20] = LINE + "あ" * (width - len(LINE))
+        # 似た主張と言われないように、主張ごとに違う字を並べる
+        text = "".join(chr(0x4E00 + n * 20 + k) for k in range(10))
+        assert kb.remember(CALLER, fact(text, sources=[cite(note(kb, "\n".join(rows)), LINE)])).ok
+        lengths.append(len(kb.read_doc(CALLER, claim=f"c{n}").text))
+
+    assert 9_600 < max(lengths) <= 10_000
+
+
 def test_edit_doc_reports_the_lines_of_a_new_text_ending_with_a_newline(
     kb: KnowledgeBase,
 ) -> None:

@@ -1297,13 +1297,12 @@ def _found(lines: Sequence[str], find: str, budget: int) -> tuple[list[str], lis
     for index, (distance, line) in zip(near, rows, strict=True):
         if distance > around:
             continue
-        if not _fits(shown_lines, line, budget):
+        gap = ["…"] if shown_lines and index != last + 1 else []
+        if not _fits([*shown_lines, *gap], line, budget):
             footer.append(
                 tr(t"返事の上限で、ここから先を省いた。続きは from_line={index + 1} で読む")
             )
             return shown_lines, footer
-        if shown_lines and index != last + 1:
-            shown_lines.append("…")
-        shown_lines.append(line)
+        shown_lines += [*gap, line]
         last = index
     return shown_lines, footer

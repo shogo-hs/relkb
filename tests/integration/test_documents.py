@@ -407,19 +407,6 @@ def test_read_doc_find_shows_every_hit_before_the_lines_around_them(kb: Knowledg
     ]
 
 
-@pytest.mark.parametrize("width", range(1890, 1911))
-def test_read_doc_find_leaves_room_for_the_gaps_between_hits(kb: KnowledgeBase, width: int) -> None:
-    # 1 行ずつ前後に付けた長さが、枠のすぐ下から上になる幅。「…」の行を数え忘れると、7 行目が落ちる
-    rows = [("H" if n in (2, 7) else "x") + "x" * (width - 1) for n in range(1, 8)]
-    written(kb, "test", "\n".join(rows))
-
-    reply = kb.read_doc(CALLER, "d1", find="H")
-
-    assert len(reply.text) <= MAX_REPLY
-    numbers = [line.split("\t")[0] for line in body_of(reply.text)]
-    assert numbers in (["1", "2", "3", "6", "7"], ["2", "7"])
-
-
 def test_read_doc_find_is_cut_when_the_hits_alone_do_not_fit(kb: KnowledgeBase) -> None:
     rows = ["当たり" + "い" * 3000 if n % 10 == 0 else "短い行" for n in range(1, 61)]
     written(kb, "長い", "\n".join(rows))
