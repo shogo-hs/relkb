@@ -25,8 +25,11 @@ _PART = re.compile(rf"{_LETTER}+")
 _HEADED = re.compile(r"(?P<head>https?://|doc:(?=d\d))?" + _SEGMENT.pattern)
 # 索引でも問いでも落とす、版の頭の v。数が 2 つだけの版（v0.5）は、小数（0.5 秒）と見分けがつかないので落とさない
 _LONG_VERSION = re.compile(rf"(?<!{_LETTER})v(?=\d+\.\d+\.\d)")
-# 索引に足す、語の中の版（`tool-1.2.3` の `1.2.3`・`v0.5` の `0.5`）。数が 2 つだけなら、v の付いたものだけを版とみなす
-_VERSIONS = re.compile(rf"(?<!{_LETTER})(?:v|(?=\d+\.\d+\.))(\d+(?:\.\d+)+)(?!{_LETTER})")
+# 索引に足す、語の中の版（`tool-1.2.3` の `1.2.3`・`v0.5` の `0.5`）。数が 2 つだけなら、v の付いたものだけを版とみなす。
+# 字が続くもの（`3.14.0rc2`）は、途中で切らずに外す
+_VERSIONS = re.compile(rf"(?<!{_LETTER})(?:v|(?=\d+\.\d+\.\d))(\d+(?:\.\d+)++)(?!{_LETTER})")
+# 名前の後ろに付くもの。リポジトリの `.git` と、`#` から後ろの見出し・行・Issue の番号
+_TAIL = re.compile(rf"(?<={_LETTER})(?:\.git)?(?:#{_LETTER}.*)?$")
 # 字に付くアクセント（é・ü・й の印）。日本語の濁点はこの範囲に無い
 _ACCENTS = re.compile(r"[\u0300-\u036f]")
 # 問いから外す、英語のよくある語（冠詞・前置詞・代名詞・助動詞・疑問詞）。どの主張にも出てくるので、当たりの割合を乱す
@@ -158,13 +161,14 @@ def _names(word: str) -> list[str]:
         word: 記号でつながった英数字。
 
     Returns:
-        全体と、`/` で区切った一部（`acme/notes-app` の `notes-app`）、隣り合う 2 つの続き
-        （`github.com/acme/notes` の `acme/notes`）、版（`tool-v1.2.3` の `1.2.3`）。
+        全体と、後ろの `.git` や `#12` を外したもの、`/` で区切った一部（`acme/notes-app` の `notes-app`）、
+        隣り合う 2 つの続き（`github.com/acme/notes` の `acme/notes`）、版（`tool-v1.2.3` の `1.2.3`）。
         記号の無いものは、部品と同じなので入れない。
     """
     word = _LONG_VERSION.sub("", word)
-    pieces = [match["word"] for match in _SEGMENT.finditer(word.replace("/", " "))]
-    names = [word, *pieces, *map("/".join, pairwise(pieces)), *_VERSIONS.findall(word)]
+    base = _TAIL.sub("", word)
+    pieces = [match["word"] for match in _SEGMENT.finditer(base.replace("/", " "))]
+    names = [word, base, *pieces, *map("/".join, pairwise(pieces)), *_VERSIONS.findall(word)]
     return [_joined(name) for name in dict.fromkeys(names) if not _PART.fullmatch(name)]
 
 

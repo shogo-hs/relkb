@@ -426,8 +426,10 @@ def test_a_name_or_a_version_finds_every_claim_that_writes_it(kb: KnowledgeBase)
     kb.remember(CALLER, fact("sample-tool の v0.11.4 で、起動が 2 倍速くなった"))
     kb.remember(CALLER, fact("other-tool の 0.11.4 は、設定の読み方が変わった"))
     kb.remember(CALLER, fact("third-tool-v0.11.4 というタグを付けた"))
+    kb.remember(CALLER, fact("acme/notes-app#123 で、同期の不具合を直した"))
 
-    assert sorted(ids(kb.search(CALLER, "notes-app").text)) == ["c1", "c2"]
+    assert sorted(ids(kb.search(CALLER, "notes-app").text)) == ["c1", "c2", "c6"]
+    assert sorted(ids(kb.search(CALLER, "acme/notes-app").text)) == ["c1", "c6"]
     for version in ("0.11.4", "v0.11.4"):
         assert sorted(ids(kb.search(CALLER, version).text)) == ["c3", "c4", "c5"]
 

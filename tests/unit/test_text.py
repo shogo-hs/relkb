@@ -96,6 +96,12 @@ def test_a_version_is_indexed_without_the_leading_v() -> None:
         ("acme/notes-app は、ノートの整理に使う", "notes-app", True),
         ("https://github.com/acme/notes を読む", "acme/notes", True),
         ("src/app/home.py を直した", "home.py", True),
+        # # の後ろ（行・見出し・Issue の番号）が付いていても、名前だけで当たる
+        ("src/app/home.py#L12 を直した", "app/home.py", True),
+        ("acme/notes-app#123 で直った", "notes-app", True),
+        ("https://github.com/acme/notes#readme を読む", "github.com/acme/notes", True),
+        ("git clone https://github.com/acme/notes-app.git で取る", "notes-app", True),
+        ("c#/net を使う", "c#", True),
         ("acme/tool/releases/tag/v1.2.3", "1.2.3", True),
         # 版は、どちらの側に v が付いていても同じ版
         ("v1.2.3 で直った", "1.2.3", True),
@@ -111,7 +117,9 @@ def test_a_version_is_indexed_without_the_leading_v() -> None:
         ("v0.5 で直った", "v0.5", True),
         # 数が 2 つだけの版は、小数と見分けがつかないので、v の無い数には当てない
         ("0.5 秒で返る", "v0.5", False),
-        ("ubuntu-24.04 で動く", "24.04", False),
+        ("ubuntu-24.04.iso で動く", "24.04", False),
+        # 版の途中で切らない
+        ("tool-3.14.0rc2 で動く", "3.14", False),
         ("rev1.2.3 を使う", "1.2.3", False),
         ("v1.2.3 で直った", "1.2.30", False),
         ("v1.2.3 で直った", "2.3", False),
