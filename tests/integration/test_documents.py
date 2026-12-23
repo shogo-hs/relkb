@@ -1,6 +1,7 @@
 import re
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -27,6 +28,35 @@ def written(
 def body_of(text: str) -> list[str]:
     """返事の囲みの中の、行番号つきの本文の行を返す。"""
     return [line for line in content(text) if re.match(r"\d+\t", line)]
+
+
+def pieces(text: str) -> list[tuple[int, str]]:
+    """本文の行を、行番号と、切り出した印を外した中身に分ける。"""
+    found = []
+    for row in body_of(text):
+        number, piece = row.split("\t", 1)
+        found.append((int(number), re.sub(r"^…|…?（\d+〜\d+ 字目。[^）]*）$", "", piece)))
+    return found
+
+
+def onward(text: str) -> dict[str, Any]:
+    """囲みの後ろの案内にある、次に渡す from_line と from_char を返す（無ければ空）。"""
+    footer = text[text.rindex("</kb_content id=") :]
+    return {name: int(value) for name, value in re.findall(r"(from_line|from_char)=(\d+)", footer)}
+
+
+def read_through(kb: KnowledgeBase, find: str | None = None) -> list[list[tuple[int, str]]]:
+    """文書 d1 を、返事の案内のとおりに終わりまで読み、返事ごとの中身を返す。"""
+    replies: list[list[tuple[int, str]]] = []
+    place: dict[str, Any] = {}
+    while place or not replies:
+        reply = kb.read_doc(CALLER, "d1", find=find, **place)
+        assert reply.ok, reply.text
+        assert len(reply.text) <= MAX_REPLY
+        replies.append(pieces(reply.text))
+        assert len(replies) < 50, "案内が終わらない"
+        place = onward(reply.text)
+    return replies
 
 
 def test_write_doc_places_a_note_and_copies_it_into_the_export(
@@ -296,9 +326,13 @@ def test_read_doc_refuses_what_does_not_point_to_a_document(kb: KnowledgeBase, d
     [
         ({"find": ""}, "rejected: bad_value"),
         ({"find": "x" * 2001}, "rejected: too_long"),
-        ({"find": "行", "from_line": 1}, "rejected: bad_value"),
         ({"from_line": 0}, "rejected: bad_value"),
         ({"from_line": 3}, "rejected: bad_value"),
+        ({"from_char": 0}, "rejected: bad_value"),
+        # どの行も 4 字
+        ({"from_char": 5}, "rejected: bad_value"),
+        ({"from_line": 2, "from_char": 5}, "rejected: bad_value"),
+        ({"find": "行", "from_line": 3}, "rejected: bad_value"),
     ],
 )
 def test_read_doc_refuses_bad_ranges(
@@ -313,6 +347,76 @@ def test_read_doc_accepts_the_last_line_and_a_find_of_the_longest_length(kb: Kno
     written(kb, body="a\nb")
     assert body_of(kb.read_doc(CALLER, "d1", from_line=2).text) == ["2\tb"]
     assert kb.read_doc(CALLER, "d1", find="x" * 2000).ok
+
+
+def test_read_doc_starts_in_the_middle_of_a_line(kb: KnowledgeBase) -> None:
+    written(kb, body="abcdef\n\nxyz")
+
+    assert body_of(kb.read_doc(CALLER, "d1", from_char=3).text) == [
+        "1\t…cdef（3〜6 字目。全 6 字）",
+        "2\t",
+        "3\txyz",
+    ]
+    assert body_of(kb.read_doc(CALLER, "d1", from_line=3, from_char=3).text) == [
+        "3\t…z（3〜3 字目。全 3 字）"
+    ]
+    # 頭からなら、空の行でも渡せる
+    assert body_of(kb.read_doc(CALLER, "d1", from_line=2, from_char=1).text) == ["2\t", "3\txyz"]
+    refused = kb.read_doc(CALLER, "d1", from_line=2, from_char=2)
+    assert reason(refused) == "rejected: bad_value"
+    assert "from_char は 1〜1 にする（2 行目は全 0 字）" in refused.text
+
+
+def test_read_doc_reaches_every_character_of_long_lines_by_following_the_reply(
+    kb: KnowledgeBase,
+) -> None:
+    lines = [
+        "前の行",
+        "".join(f"{n:05}," for n in range(4_000)),
+        "",
+        "x" * LONG_LINE,
+        "".join(f"{n:05};" for n in range(1_000)),
+        "終わりの行",
+    ]
+    written(kb, "長い行", "\n".join(lines))
+
+    replies = read_through(kb)
+
+    read = [""] * len(lines)
+    for number, piece in (row for reply in replies for row in reply):
+        read[number - 1] += piece
+    assert read == lines
+    # 上限の近くまで返すので、32,000 字を 4 回で読み終える
+    assert len(replies) == 4
+
+
+def test_read_doc_says_where_a_line_was_cut_and_how_to_go_on(kb: KnowledgeBase) -> None:
+    line = "".join(f"{n:05}," for n in range(4_000))
+    written(kb, "長い行", f"前の行\n{line}\n後ろの行")
+
+    reply = kb.read_doc(CALLER, "d1")
+
+    place = onward(reply.text)
+    end = place["from_char"] - 1
+    assert place["from_line"] == 2
+    assert reply.text.splitlines()[-1] == f"続きは from_line=2, from_char={end + 1}（全 3 行）"
+    assert body_of(reply.text)[1:] == [
+        f"2\t{line[:end]}…（1〜{end} 字目。全 24,000 字。続きは from_line=2, from_char={end + 1}）"
+    ]
+    assert MAX_REPLY - 500 < len(reply.text) <= MAX_REPLY
+    (_, rest), *_ = pieces(kb.read_doc(CALLER, "d1", **place).text)
+    assert line[end:].startswith(rest)
+
+
+def test_read_doc_does_not_split_a_line_that_the_next_reply_can_hold(kb: KnowledgeBase) -> None:
+    # 残りの枠が狭いときは、長い行も途中で切らずに次の返事へ送る
+    lines = ["あ" * 1_000] * 8 + ["い" * LONG_LINE, "う" * (LONG_LINE + 1)]
+    written(kb, "長い行", "\n".join(lines))
+
+    first, second = read_through(kb)
+
+    assert first == [(n, "あ" * 1_000) for n in range(1, 9)]
+    assert second == [(9, lines[8]), (10, lines[9])]
 
 
 def test_read_doc_find_returns_twenty_lines_around_each_hit(kb: KnowledgeBase) -> None:
@@ -341,8 +445,95 @@ def test_read_doc_find_returns_five_hits_and_says_there_are_more(kb: KnowledgeBa
     hits = [line for line in body_of(reply.text) if line.endswith("当たり")]
     assert [int(line.split("\t")[0]) for line in hits] == [100, 200, 300, 400, 500]
     assert reply.text.splitlines()[-1] == (
-        "当たる行は 10 行あり、先の 5 か所までを返した。find を長くして絞る"
+        "ほかに当たる所が 5 か所ある。続きは、同じ find に from_line=580 を足して読む。"
+        "多ければ find を長くして絞る"
     )
+
+    # 次の当たりの前の 20 行も、続きの返事に入る
+    rest = body_of(kb.read_doc(CALLER, "d1", find="当たり", from_line=580).text)
+    assert rest[0] == "580\tx"
+    assert [int(line.split("\t")[0]) for line in rest if line.endswith("当たり")] == [
+        600,
+        700,
+        800,
+        900,
+        1000,
+    ]
+
+
+def test_read_doc_find_does_not_say_there_are_more_when_the_rest_is_shown_around(
+    kb: KnowledgeBase,
+) -> None:
+    written(kb, body="\n".join(["当たり"] * 25))
+    reply = kb.read_doc(CALLER, "d1", find="当たり")
+
+    # 6 行目からも、当たった行の前後として返っている
+    assert len(body_of(reply.text)) == 25
+    assert reply.text.splitlines()[-1].startswith("</kb_content id=")
+
+    written(kb, body="\n".join(["当たり"] * 26))
+    assert onward(kb.read_doc(CALLER, "d2", find="当たり").text) == {"from_line": 26}
+
+
+def test_read_doc_find_from_a_place_returns_only_what_follows_it(kb: KnowledgeBase) -> None:
+    lines = [f"{'x' * 2_600}当たり{n}{'y' * 1_500}" for n in range(5)]
+    written(kb, "長い行", "\n".join(lines))
+    first = kb.read_doc(CALLER, "d1", find="当たり")
+    assert [number for number, _ in pieces(first.text)] == [1, 2, 3, 4]
+
+    # 案内のとおりに読めば、返した行はくり返さない
+    rest = pieces(kb.read_doc(CALLER, "d1", find="当たり", **onward(first.text)).text)
+    assert [number for number, _ in rest] == [5]
+    assert "当たり4" in rest[0][1]
+
+    # 4 行目の印の位置を足したら、その行も、切った所から先だけを返す
+    marked = re.search(r"続きは from_line=4, from_char=(\d+)）", first.text)
+    assert marked is not None
+    start = int(marked[1])
+    rest = pieces(kb.read_doc(CALLER, "d1", find="当たり", from_line=4, from_char=start).text)
+    assert [number for number, _ in rest] == [4, 5]
+    assert rest[0][1] == lines[3][start - 1 :]
+
+
+def test_read_doc_find_from_the_middle_of_a_line_returns_the_next_line_whole(
+    kb: KnowledgeBase,
+) -> None:
+    line = "x" * 3_000 + "当たり"
+    written(kb, "長い行", f"{line}\n次の行")
+
+    rest = kb.read_doc(CALLER, "d1", find="当たり", from_char=2_001)
+
+    assert pieces(rest.text) == [(1, line[2_000:]), (2, "次の行")]
+
+
+def test_read_doc_find_goes_on_from_the_line_after_what_was_shown(kb: KnowledgeBase) -> None:
+    # 6 か所目の前の 20 行のうち、10 行は 5 か所目の後ろの行として返っている
+    hits = (100, 200, 300, 400, 500, 530)
+    written(kb, body="\n".join("当たり" if n in hits else f"行 {n}" for n in range(1, 561)))
+
+    first, second = read_through(kb, find="当たり")
+
+    assert [number for number, _ in first][-1] == 520
+    assert [number for number, _ in second] == list(range(521, 551))
+
+
+def test_read_doc_find_from_a_place_says_when_nothing_is_left(kb: KnowledgeBase) -> None:
+    written(kb, body="当たり 1 つ目\nx\ny")
+
+    assert body_of(kb.read_doc(CALLER, "d1", find="当たり", from_line=1).text)[0] == (
+        "1\t当たり 1 つ目"
+    )
+    places: list[tuple[dict[str, Any], str]] = [
+        ({"from_line": 2}, "from_line=2"),
+        ({"from_line": 1, "from_char": 2}, "from_line=1, from_char=2"),
+        ({"from_char": 2}, "from_line=1, from_char=2"),
+    ]
+    for place, shown in places:
+        reply = kb.read_doc(CALLER, "d1", find="当たり", **place)
+        assert body_of(reply.text) == []
+        assert reply.text.splitlines()[-1] == (
+            f"「当たり」は {shown} から先には無い（当たる行は 1 行）"
+        )
 
 
 def test_read_doc_find_without_hits_says_so(kb: KnowledgeBase) -> None:
@@ -407,21 +598,26 @@ def test_read_doc_find_shows_every_hit_before_the_lines_around_them(kb: Knowledg
     ]
 
 
-def test_read_doc_find_is_cut_when_the_hits_alone_do_not_fit(kb: KnowledgeBase) -> None:
-    rows = ["当たり" + "い" * 3000 if n % 10 == 0 else "短い行" for n in range(1, 61)]
-    written(kb, "長い", "\n".join(rows))
+def test_read_doc_find_goes_on_from_the_hit_that_did_not_fit(kb: KnowledgeBase) -> None:
+    # 当たりは行の途中にあり、行の先頭の 2,000 字には入らない
+    hit = "い" * 3000 + "当たり" + "い" * 1500
+    written(kb, "長い", "\n".join(hit if n % 10 == 0 else "短い行" for n in range(1, 61)))
 
     reply = kb.read_doc(CALLER, "d1", find="当たり")
 
     assert len(reply.text) <= MAX_REPLY
-    assert [int(line.split("\t")[0]) for line in body_of(reply.text)] == [10, 20, 30, 40]
-    # 前後の短い行を省いたことも書く
-    assert reply.text.splitlines()[-3:] == [
-        "当たる行は 6 行あり、先の 5 か所までを返した。find を長くして絞る",
-        "返事の上限に収めるため、当たった行の前後を 0 行までに減らした。"
+    found = pieces(reply.text)
+    assert [number for number, piece in found if "当たり" in piece] == [10, 20, 30, 40]
+    # 入らなかった 50 行目のほかは、前後の行も返す
+    assert [number for number, _ in found] == [n for n in range(1, 60) if n != 50]
+    assert reply.text.splitlines()[-2:] == [
+        "ほかに当たる所が 2 か所ある。続きは、同じ find に from_line=50, from_char=2003 を足して読む。"
+        "多ければ find を長くして絞る",
+        "返事の上限に収めるため、当たった行の前後を 19 行までに減らした。"
         "ほかの行は doc と from_line を渡して読む",
-        "返事の上限で、ここから先を省いた。続きは from_line=50 で読む",
     ]
+    _, rest = read_through(kb, find="当たり")
+    assert [number for number, piece in rest if "当たり" in piece][-2:] == [50, 60]
 
 
 def test_read_doc_find_does_not_say_it_dropped_lines_when_every_line_matches(
@@ -435,23 +631,88 @@ def test_read_doc_find_does_not_say_it_dropped_lines_when_every_line_matches(
     assert "減らした" not in reply.text
 
 
-def test_read_doc_cuts_a_long_line_around_the_hit_or_from_the_start(kb: KnowledgeBase) -> None:
+def test_read_doc_find_cuts_a_long_line_around_the_hit(kb: KnowledgeBase) -> None:
     line = "a" * 5000 + "目印" + "b" * 5000
-    written(kb, "長い 1 行", line + "\n" + "c" * LONG_LINE)
+    written(kb, "長い 1 行", line + "\n" + "c" * LONG_LINE + "\n" + "d" * (LONG_LINE + 1))
 
-    (head, exact) = body_of(kb.read_doc(CALLER, "d1").text)
-    assert head == "1\t" + "a" * LONG_LINE + "…（長い行なので 1〜2000 字目だけ。全 10,002 字）"
-    # ちょうど上限の長さの行は切らない
-    assert exact == "2\t" + "c" * LONG_LINE
+    hit, exact, over = body_of(kb.read_doc(CALLER, "d1", find="目印").text)
 
-    (hit,) = body_of(kb.read_doc(CALLER, "d1", find="目印").text)[:1]
     start = 5000 - (LONG_LINE - 2) // 2
+    end = start + LONG_LINE
     assert hit == (
-        "1\t…"
-        + line[start : start + LONG_LINE]
-        + f"…（長い行なので {start + 1}〜{start + LONG_LINE} 字目だけ。全 10,002 字）"
+        f"1\t…{line[start:end]}…（{start + 1}〜{end} 字目。全 10,002 字。"
+        f"続きは from_line=1, from_char={end + 1}）"
     )
-    assert "目印" in hit
+    # 前後の行も、上限の長さまでは切らず、超えたら先頭だけにする
+    assert exact == "2\t" + "c" * LONG_LINE
+    assert over == (
+        "3\t"
+        + "d" * LONG_LINE
+        + "…（1〜2000 字目。全 2,001 字。続きは from_line=3, from_char=2001）"
+    )
+    # 印にある位置から読めば、切った所から続く
+    (_, rest), *_ = pieces(kb.read_doc(CALLER, "d1", from_line=1, from_char=end + 1).text)
+    assert rest == line[end:]
+
+
+def test_read_doc_find_reaches_every_hit_in_one_line_by_following_the_reply(
+    kb: KnowledgeBase,
+) -> None:
+    line = "".join(f"当たり{n:02}" + "x" * 1_500 for n in range(20))
+    written(kb, "1 行", f"前の行\n{line}\n当たり20\n後ろの行")
+
+    replies = read_through(kb, find="当たり")
+
+    # 長い行の当たりは、どれも 1 回ずつ、頭から順に返る
+    row = "".join(piece for reply in replies for number, piece in reply if number == 2)
+    assert re.findall(r"当たり\d\d", row) == [f"当たり{n:02}" for n in range(20)]
+    # 後ろの行の当たりは、最初の返事にも入る
+    assert (3, "当たり20") in replies[0]
+    assert (3, "当たり20") in replies[-1]
+
+
+def test_read_doc_find_returns_every_line_before_the_second_hit_of_a_long_line(
+    kb: KnowledgeBase,
+) -> None:
+    line = ("当たり" + "x" * 2_997) * 8
+    written(kb, "長い行", "\n".join([line, *["短い行"] * 50, "当たり", *["短い行"] * 50, "当たり"]))
+
+    reply = kb.read_doc(CALLER, "d1", find="当たり")
+
+    # 後ろの行の当たりを先に入れ、残りの枠を長い行の 2 か所目からに使う
+    assert [number for number, piece in pieces(reply.text) if "当たり" in piece] == [
+        1,
+        1,
+        1,
+        52,
+        103,
+    ]
+    fourth = 9_000 - (LONG_LINE - 3) // 2
+    assert onward(reply.text) == {"from_line": 1, "from_char": fourth + 1}
+    # 位置を渡したら、そこから順に返す
+    rest = kb.read_doc(CALLER, "d1", find="当たり", **onward(reply.text))
+    assert [number for number, piece in pieces(rest.text) if "当たり" in piece] == [1, 1, 1, 1]
+    assert onward(rest.text)["from_char"] == fourth + 1 + 4 * 3_000
+
+
+def test_read_doc_find_shows_the_head_of_a_hit_longer_than_the_cut(kb: KnowledgeBase) -> None:
+    line = "x" * 3_000 + "始まり" + " " * 3_000 + "終わり" + "y" * 3_000
+    written(kb, "長い空白", line)
+
+    ((_, piece),) = pieces(kb.read_doc(CALLER, "d1", find="始まり 終わり").text)
+
+    assert piece == line[3_000 : 3_000 + LONG_LINE]
+
+
+def test_read_doc_find_keeps_a_long_line_that_matches_only_without_tabs(kb: KnowledgeBase) -> None:
+    line = "x" * 3_000 + "料金\t100 円"
+    written(kb, "表", f"{line}\n料金\t100 円")
+
+    reply = kb.read_doc(CALLER, "d1", find="料金100 円")
+
+    # 当たる場所は分からないので、行の先頭を返す
+    assert pieces(reply.text) == [(1, line[:LONG_LINE]), (2, "料金\t100 円")]
+    assert onward(reply.text) == {}
 
 
 def test_read_doc_says_the_body_is_missing_when_the_file_went_away(
@@ -546,36 +807,83 @@ def test_a_docs_folder_that_cannot_be_opened_closes_the_stores(
 @pytest.mark.parametrize(
     ("line", "find", "expected"),
     [
-        # 同じ言葉が 2 回あれば、最初の箇所の前後
+        # 上限ちょうどの長さの行は、終わりのほうで当たっても切らない
+        ("x" * 1998 + "目印", "目印", ["1\t" + "x" * 1998 + "目印"]),
+        # 同じ言葉が離れて 2 回あれば、2 か所を別々に切り出す
         (
             "目印" + "a" * 3000 + "目印",
             "目印",
-            "1\t目印" + "a" * 1998 + "…（長い行なので 1〜2000 字目だけ。全 3,004 字）",
+            [
+                "1\t目印"
+                + "a" * 1998
+                + "…（1〜2000 字目。全 3,004 字。続きは from_line=1, from_char=2001）",
+                "1\t…" + "a" * 999 + "目印（2004〜3004 字目。全 3,004 字）",
+            ],
+        ),
+        # 1 つ目の範囲に入っている 2 か所目は、くり返さない
+        (
+            "目印" + "a" * 1996 + "目印" + "b" * 100,
+            "目印",
+            [
+                "1\t目印"
+                + "a" * 1996
+                + "目印…（1〜2000 字目。全 2,100 字。続きは from_line=1, from_char=2001）",
+            ],
+        ),
+        # 1 つ目の範囲の終わりをまたぐ 2 か所目は、丸ごと入るように切り出す
+        (
+            "目印" + "a" * 1997 + "目印" + "b" * 100,
+            "目印",
+            [
+                "1\t目印"
+                + "a" * 1997
+                + "目…（1〜2000 字目。全 2,101 字。続きは from_line=1, from_char=2001）",
+                "1\t…目印" + "b" * 100 + "（2000〜2101 字目。全 2,101 字）",
+            ],
+        ),
+        # 2 か所目の範囲は、1 つ目の範囲の終わりから始める（同じ字を 2 回返さない）
+        (
+            "目印" + "a" * 2098 + "目印" + "b" * 100,
+            "目印",
+            [
+                "1\t目印"
+                + "a" * 1998
+                + "…（1〜2000 字目。全 2,202 字。続きは from_line=1, from_char=2001）",
+                "1\t…" + "a" * 100 + "目印" + "b" * 100 + "（2001〜2202 字目。全 2,202 字）",
+            ],
         ),
         # 先頭から 2 字目で切るときも、頭に … を付ける
         (
             "x" * 1000 + "目印" + "y" * 1500,
             "目印",
-            "1\t…"
-            + ("x" * 1000 + "目印" + "y" * 1500)[1:2001]
-            + "…（長い行なので 2〜2001 字目だけ。全 2,502 字）",
+            [
+                "1\t…"
+                + ("x" * 1000 + "目印" + "y" * 1500)[1:2001]
+                + "…（2〜2001 字目。全 2,502 字。続きは from_line=1, from_char=2002）",
+            ],
         ),
         # 行の終わりまで入れば、尻に … を付けない
         (
             "x" * 1999 + "目印" + "y" * 999,
             "目印",
-            "1\t…"
-            + ("x" * 1999 + "目印" + "y" * 999)[1000:]
-            + "（長い行なので 1001〜3000 字目だけ。全 3,000 字）",
+            [
+                "1\t…"
+                + ("x" * 1999 + "目印" + "y" * 999)[1000:]
+                + "（1001〜3000 字目。全 3,000 字）",
+            ],
         ),
     ],
 )
-def test_read_doc_cuts_a_long_line_at_the_first_hit(
-    kb: KnowledgeBase, line: str, find: str, expected: str
+def test_read_doc_cuts_a_long_line_at_each_hit(
+    kb: KnowledgeBase, line: str, find: str, expected: list[str]
 ) -> None:
     written(kb, "長い 1 行", line)
 
-    assert body_of(kb.read_doc(CALLER, "d1", find=find).text) == [expected]
+    reply = kb.read_doc(CALLER, "d1", find=find)
+
+    assert body_of(reply.text) == expected
+    # 当たりは全部返ったので、次の当たりの案内は無い
+    assert onward(reply.text) == {}
 
 
 def test_copies_are_packed_every_few_commits_and_a_failed_pack_is_ignored(

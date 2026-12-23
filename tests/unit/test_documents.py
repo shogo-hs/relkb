@@ -1,10 +1,18 @@
 import time
 import tracemalloc
 import unicodedata
+from itertools import islice
 
 import pytest
 
-from relkb.application.use_cases.documents import AROUND, _fits, _found, _from, _widest
+from relkb.application.use_cases.documents import (
+    _CUT_ROOM,
+    AROUND,
+    _fits,
+    _found,
+    _from,
+    _widest,
+)
 from relkb.domain.services.documents import (
     MAX_BODY_BYTES,
     body_lines,
@@ -15,6 +23,7 @@ from relkb.domain.services.documents import (
     doc_problems,
     is_repeated,
     locate,
+    locate_all,
     locator_problems,
     mentioned_urls,
     parse_doc_id,
@@ -128,13 +137,16 @@ def test_reply_helpers_at_their_boundaries() -> None:
     assert _fits(["ab"], "c", 4) is False
     assert _fits([], "abc", 4) is True
     # 最後の 1 行が枠に入らなければ、その行から続きを読ませる
-    assert _from(["a", "b"], 1, 4) == (["1\ta"], ["続きは from_line=2（全 2 行）"])
-    assert _from(["a", "b"], 1, 8) == (["1\ta", "2\tb"], [])
+    assert _from(["a", "b"], (0, 0), 4) == (["1\ta"], ["続きは from_line=2（全 2 行）"])
+    assert _from(["a", "b"], (0, 0), 8) == (["1\ta", "2\tb"], [])
     # 前の範囲の終わりにちょうど接する範囲は、1 つにまとめる（… で分けない）
     lines = ["当たり" if n in (0, 41) else "x" for n in range(70)]
     found, footer = _found(lines, "当たり", 100_000)
     assert "…" not in found
     assert (found[0].split("\t")[0], found[-1].split("\t")[0], footer) == ("1", "62", [])
+    # 間が 1 行でも空けば、… で分ける
+    lines = ["当たり" if n in (0, 42) else "x" for n in range(70)]
+    assert _found(lines, "当たり", 100_000)[0][20:23] == ["21\tx", "…", "23\tx"]
     # ちょうど 5 か所なら、ほかにもあるとは書かない
     five = ["当たり" if n % 50 == 0 else "x" for n in range(250)]
     assert _found(five, "当たり", 100_000)[1] == []
@@ -147,8 +159,34 @@ def test_numbers_have_at_most_nine_digits() -> None:
     assert [p.reason for p in locator_problems(["doc:d1000000000"])] == ["bad_value"]
 
 
+@pytest.mark.parametrize("start", [0, 7])
+def test_a_long_line_is_cut_only_when_the_rest_does_not_fit(start: int) -> None:
+    mark = "（8〜{0} 字目。全 {0:,} 字）" if start else ""
+    whole = 0
+    for size in range(9_300, 9_600):
+        rows, footer = _from(["x" * size, "次の行"], (0, start), 9_500)
+        expected = f"1\t{'…' if start else ''}{'x' * (size - start)}{mark.format(size)}"
+        # 改行の 1 字も入れて枠に収まるなら、切らずに返す
+        if len(expected) + 1 <= 9_500:
+            assert rows[0] == expected
+            whole += 1
+        else:
+            # 同じ行を、1 つの返事の中で 2 つに分けない
+            assert len(rows) == 1
+            assert footer[0].startswith("続きは from_line=1, from_char=")
+    assert 0 < whole < 300
+
+
+def test_a_long_line_fills_the_room_left_by_the_lines_before_it() -> None:
+    rows, footer = _from([*["x"] * 100, "y" * 20_000], (0, 0), 9_500)
+
+    assert len(rows) == 101
+    assert 9_500 - _CUT_ROOM < sum(len(row) + 1 for row in rows) <= 9_500
+    assert footer[0].startswith("続きは from_line=101, from_char=")
+
+
 def test_no_continuation_when_not_one_line_fits() -> None:
-    assert _from(["x" * 10], 1, 3) == ([], [])
+    assert _from(["x" * 10], (0, 0), 3) == ([], [])
 
 
 # 見分けのつかない字（ADR 0025）。エージェントは本文の U+00A0 を普通の空白と見分けて書き写せない
@@ -238,6 +276,32 @@ def test_locate_treats_only_look_alike_characters_as_the_same(
     text: str, needle: str, expected: tuple[int, int] | None
 ) -> None:
     assert locate(text, needle) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "needle", "expected"),
+    [
+        ("ab ab ab", "ab", [(0, 2), (3, 5), (6, 8)]),
+        ("ab", "c", []),
+        ("ああああああ", "ああ", [(0, 2), (2, 4), (4, 6)]),  # 重ならないように返す
+        (f"a b a{NBSP}b a  b", "a b", [(0, 3), (4, 7), (8, 12)]),
+        ("がかか\u3099が", "が", [(0, 1), (2, 4), (4, 5)]),
+        ("ﬁn ﬃ f", "f", [(0, 1), (3, 4), (5, 6)]),  # 1 つの合字の中で 2 回当たっても 1 か所
+        ("ﬁﬁ", "if", [(0, 2)]),
+        ("ﬁf", "f", [(0, 1), (1, 2)]),
+        ("  a  a", " a", [(0, 3), (3, 6)]),
+        (f"{ZWSP}ab{ZWSP}ab", f"{ZWSP}ab", [(0, 3), (3, 6)]),  # 写した端の見えない字も含む
+        (f"{ZWSP}a{ZWSP}a{ZWSP}", f"{ZWSP}a{ZWSP}", [(0, 3), (3, 5)]),  # その字も 1 回だけ
+        ("ab c", f"ab{ZWSP}", [(0, 2)]),  # 本文に無ければ、範囲は広げない
+        (f"a{ZWSP}b{ZWSP}", ZWSP, [(1, 2), (3, 4)]),
+    ],
+)
+def test_locate_all_returns_every_place_in_order(
+    text: str, needle: str, expected: list[tuple[int, int]]
+) -> None:
+    # 同じ当たりを返し続ける壊れ方のとき、落ちる前にメモリを使い切らないよう、数を区切って受ける
+    assert list(islice(locate_all(text, needle), len(expected) + 1)) == expected
+    assert locate(text, needle) == (expected[0] if expected else None)
 
 
 @pytest.mark.parametrize(
@@ -551,6 +615,19 @@ def test_a_match_at_the_end_of_a_long_run_is_quick_to_find() -> None:
     assert locate("a" * 100_000 + "b", "a" * 10_000 + "b") == (90_000, 100_001)
     assert locate("あ" * 1_000_000 + "b", "あb") == (999_999, 1_000_001)
     assert time.process_time() - started < 1
+
+
+@pytest.mark.parametrize("gap", ["x", " ", "ﬁ"])
+def test_every_place_in_a_long_line_is_found_in_one_pass(gap: str) -> None:
+    # 当たりごとに、行の残りへ当て直したり、同じ字の続きを写したりすると、行の長さ×当たりの数の時間がかかる
+    # （頭の空白 2 つが無いと、行の全部が 1 つの続きになり、写しは起きない）
+    line = "  " + f"検索{gap}" * 100_000
+    started = time.process_time()
+
+    places = list(islice(locate_all(line, "検索"), 100_001))
+
+    assert time.process_time() - started < 2
+    assert (len(places), places[-1]) == (100_000, (299_999, 300_001))
 
 
 def test_many_quotes_from_one_long_line_are_quick_to_check() -> None:

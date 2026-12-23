@@ -293,6 +293,24 @@ def test_a_long_run_of_marks_does_not_stop_the_server(
     assert time.process_time() - started < 2
 
 
+def test_finding_in_one_long_line_takes_time_in_proportion_to_its_length(
+    kb: KnowledgeBase,
+) -> None:
+    # 当たりごとに行の残りを見直すと、行の長さ×当たりの数の時間がかかる
+    kb.write_doc(CALLER, "長い 1 行", "当たり。" * 80_000 + "  終わり")
+
+    started = time.process_time()
+    replies = [
+        kb.read_doc(CALLER, "d1", find="当たり", from_char=start)
+        for start in (None, 160_001, 319_997, 319_998)
+    ]
+
+    assert time.process_time() - started < 2
+    # 1 回に、500 か所ずつ入る範囲を 4 つ返す
+    hits = ["".join(content(reply.text)).count("当たり") for reply in replies]
+    assert hits == [2_000, 2_000, 1, 0]
+
+
 def test_call_record_cuts_the_client_name_and_the_query(kb: KnowledgeBase) -> None:
     kb.search(Caller(client="名" * 121), "あ" * 2001)
     kb.history(Caller(client="名" * 120), "c" + "1" * 2500)
