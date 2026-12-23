@@ -9,6 +9,7 @@ Entries before 0.5.0 are in Japanese. Numbers such as #97 in them refer to the p
 ### Fixed
 
 - Checking a quote, the `find` text of `read_doc`, or the `old` text of `edit_doc` no longer freezes the server when a document repeats the same characters for a very long stretch.
+- A quote that ends in the middle of a letter, such as `か` where the document has `が` written as two characters, no longer counts as found.
 
 ## 0.5.0 - 2026-12-23
 
