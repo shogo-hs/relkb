@@ -388,3 +388,6 @@ def test_count_terms_counts_whole_words_in_the_text_and_the_names(kb: KnowledgeB
     terms = ["evict", "key", "muller", "安定", "ke", "vict", "定安"]
     assert kb.store.count_terms(terms, [1, 9]) == {1: 4}
     assert kb.store.count_terms(["evict"], [2, 1]) == {1: 1, 2: 0}
+    # 語が多い問いは数え方を変えるが、答えは同じ
+    others = [f"other{n}" for n in range(40)]
+    assert kb.store.count_terms([*terms, *others], [2, 1, 9]) == {1: 4, 2: 0}

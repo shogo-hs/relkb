@@ -48,6 +48,8 @@ _NOT_ADOPTED = "still carries the legacy"
 
 # 全文索引の欄（terms）の作り方の版。語のそろえ方（tokenize.stem）や置き換え方を変えたら上げる
 TERMS_VERSION = 2
+# この語数までは、当たりの割合を relate の中で数える方が、欄を取り出して数えるより速い（約 6,000 件の主張で実測）
+_FEW_TERMS = 40
 
 
 def relate_terms(text: str) -> str:
@@ -401,8 +403,8 @@ class RelateStore(RelateConnection):
     def count_terms(self, terms: Sequence[str], ids: Sequence[int]) -> dict[int, int]:
         """問いの語のうち、主張に入っているものの数を返す。
 
-        語形をそろえ終えた欄（terms）を relate の中で数える。語の並びを取り出して Python で語形をそろえると、
-        当たりが数千件のときに 0.5 秒かかる。
+        語形をそろえ終えた欄（terms）を、ふつうの長さの問いでは relate の中で数える。語の数に比例して遅くなるので、
+        長い問い（_FEW_TERMS 語より多い）では、欄を取り出して Python で数える。
 
         Args:
             terms: 問いの語。
@@ -411,12 +413,20 @@ class RelateStore(RelateConnection):
         Returns:
             主張の id から数への対応。無い id は入らない。
         """
+        words = relate_terms(" ".join(terms)).split()
+        if len(words) > _FEW_TERMS:
+            rows = self._rows(
+                "MATCH (c:Claim) WHERE c.id IN $ids RETURN c.id AS id, c.terms AS terms",
+                ids=list(ids),
+            )
+            held = {int(row["id"]): set(row["terms"].split()) for row in rows}
+            return {i: sum(word in own for word in words) for i, own in held.items()}
         rows = self._rows(
             "MATCH (c:Claim) WHERE c.id IN $ids WITH c.id AS id, ' ' + c.terms + ' ' AS words "
             "RETURN id, size([term IN $terms WHERE words CONTAINS term]) AS count",
             ids=list(ids),
             # 語の途中に当たらないように、両側の空白まで含めて比べる
-            terms=[f" {term} " for term in relate_terms(" ".join(terms)).split()],
+            terms=[f" {word} " for word in words],
         )
         return {int(row["id"]): int(row["count"]) for row in rows}
 
