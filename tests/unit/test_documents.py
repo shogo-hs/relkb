@@ -1,6 +1,7 @@
 import time
 import tracemalloc
 import unicodedata
+from itertools import islice
 
 import pytest
 
@@ -278,7 +279,8 @@ def test_locate_treats_only_look_alike_characters_as_the_same(
 def test_locate_all_returns_every_place_in_order(
     text: str, needle: str, expected: list[tuple[int, int]]
 ) -> None:
-    assert list(locate_all(text, needle)) == expected
+    # 同じ当たりを返し続ける壊れ方のとき、落ちる前にメモリを使い切らないよう、数を区切って受ける
+    assert list(islice(locate_all(text, needle), len(expected) + 1)) == expected
     assert locate(text, needle) == (expected[0] if expected else None)
 
 
@@ -602,7 +604,7 @@ def test_every_place_in_a_long_line_is_found_in_one_pass(gap: str) -> None:
     line = "  " + f"検索{gap}" * 100_000
     started = time.process_time()
 
-    places = list(locate_all(line, "検索"))
+    places = list(islice(locate_all(line, "検索"), 100_001))
 
     assert time.process_time() - started < 2
     assert (len(places), places[-1]) == (100_000, (299_999, 300_001))
