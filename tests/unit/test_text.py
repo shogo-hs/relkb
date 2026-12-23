@@ -74,14 +74,31 @@ def test_names_inside_a_joined_word_are_indexed_as_one_word_each() -> None:
     assert index_tokens("24/7") == ["24", "7", "24qlq7"]
 
 
-def test_the_host_of_a_url_is_not_indexed_as_a_name() -> None:
-    # ホスト名は同じサイトのどのページにもあるので、それだけでは、その名前を書いたことにしない
-    names = query_tokens("github.com/acme/notes acme/notes")
-    assert index_tokens("https://github.com/acme/notes") == [
-        *["https", "github", "com", "acme", "notes"],
-        *names,
+@pytest.mark.parametrize(
+    "written",
+    [
+        "https://github.com/acme/notes-app",
+        "HTTP://www.github.com/acme/notes-app/",
+        "https://github.com/acme/notes-app/#readme",
+        "https://github.com/acme/notes-app#使い方",
+        "git+https://github.com/acme/notes-app.git",
+        "https://github.com/acme/notes-app.git#main",
+    ],
+)
+def test_a_url_is_marked_by_the_same_word_however_it_is_written(written: str) -> None:
+    mark = "qcqgithubqdqcomqlqacmeqlqnotesqhqapp"
+    assert mark in index_tokens(written)
+    assert mark in search_terms(written)
+
+
+def test_only_a_url_and_a_document_number_are_marked() -> None:
+    assert index_tokens("https://example.com と doc:d12") == [
+        *["https", "qcqexampleqdqcom", "example", "com", "exampleqdqcom"],
+        "と",
+        *["doc", "qcqd12", "d12"],
     ]
-    assert index_tokens("doc:d12") == ["doc", "d12"]
+    assert search_terms("https://example.com/v1.2.3") == search_terms("https://example.com/1.2.3")
+    assert not any(token.startswith("qcq") for token in index_tokens("example.com/faq d12"))
 
 
 def test_a_version_is_indexed_without_the_leading_v() -> None:
@@ -97,6 +114,8 @@ def test_a_version_is_indexed_without_the_leading_v() -> None:
     [
         ("acme/notes-app は、ノートの整理に使う", "notes-app", True),
         ("https://github.com/acme/notes を読む", "acme/notes", True),
+        ("https://github.com/acme/notes を読む", "github.com", True),
+        ("https://www.example.com/faq を読む", "example.com/faq", True),
         ("src/app/home.py を直した", "home.py", True),
         # # の後ろ（行・見出し・Issue の番号）が付いていても、名前だけで当たる
         ("src/app/home.py#L12 を直した", "app/home.py", True),
@@ -107,7 +126,12 @@ def test_a_version_is_indexed_without_the_leading_v() -> None:
         ("https://github.com/acme/notes#readme を読む", "github.com/acme/notes", True),
         ("https://example.com/guide/setup/#install を読む", "example.com/guide/setup", True),
         ("git clone https://github.com/acme/notes-app.git で取る", "notes-app", True),
+        ("acme/notes-app は、ノートの整理に使う", "acme/notes-app.git", True),
+        ("git+https://github.com/acme/notes-app で入れる", "git+https", True),
         ("c#/net を使う", "c#", True),
+        # 問いに # の後ろまで書いてあれば、そこまで同じものだけに当たる
+        ("C は 1972 年にできた", "C#", False),
+        ("acme/notes-app#99 で直った", "acme/notes-app#12", False),
         ("acme/tool/releases/tag/v1.2.3", "1.2.3", True),
         ("acme/tool#v1.2.3 で直った", "1.2.3", True),
         # 版は、どちらの側に v が付いていても同じ版
@@ -452,12 +476,11 @@ def test_words_that_only_look_inflected_are_left_alone(word: str) -> None:
         ("what is it", ["what", "is", "it"]),
         ("顧客の型は何か", ["顧客", "客の", "の型", "型は", "は何", "何か"]),
         ("1.2.0", ["1qdq2qdq0"]),
-        # URL の頭と、文書の番号の頭は、ほかの語が 1 つだけなら数えない
-        ("https://example.com/faq", ["exampleqdqcomqlqfaq"]),
-        ("the ＨＴＴＰ：//example.com/", ["exampleqdqcom"]),
-        ("https://example.com の料金", ["https", "exampleqdqcom", "の料", "料金"]),
-        ("doc:d12", ["d12"]),
-        ("doc:d12 doc:d15", ["doc", "d12", "d15"]),
+        # URL と文書の番号は、頭（https・doc）の代わりに、それを書いた印の 1 語を数える
+        ("https://example.com/faq", ["qcqexampleqdqcomqlqfaq", "exampleqdqcomqlqfaq"]),
+        ("https://example.com/faq#top", ["qcqexampleqdqcomqlqfaq", "exampleqdqcomqlqfaqqsqtop"]),
+        ("ＨＴＴＰ：//example.com の料金", ["qcqexampleqdqcom", "exampleqdqcom", "の料", "料金"]),
+        ("doc:d12 の続き", ["qcqd12", "d12", "の続", "続き"]),
         # URL や番号の形でなければ、ふつうの語
         ("http:// と https:// の違い", ["http", "と", "https", "の違", "違い"]),
         ("Streamable HTTP", ["streamabl", "http"]),
@@ -471,7 +494,7 @@ def test_search_terms_drop_common_words_and_align_forms(query: str, terms: list[
 
 
 def test_search_terms_split_a_url_without_the_parts_every_url_has() -> None:
-    # www と、ホスト名の最後の部品（jp）は数えない。つないだ 1 語を残すのは、部品の半分では当たりにしないため
+    # www と、ホスト名の最後の部品（jp）、末尾の .git は数えない。つないだ 1 語を残すのは、部品の半分では当たりにしないため
     assert search_terms("https://www.example.co.jp/faq/v1.2 料金", parts=True) == [
         *["wwwqdqexampleqdqcoqdqjpqlqfaqqlqv1qdq2", "exampl", "co", "faq", "v1", "2"],
         "料金",
@@ -480,6 +503,9 @@ def test_search_terms_split_a_url_without_the_parts_every_url_has() -> None:
         "localhostqlqfaq",
         "localhost",
         "faq",
+    ]
+    assert search_terms("https://github.com/acme/tool.git", parts=True) == [
+        *["githubqdqcomqlqacmeqlqtoolqdqgit", "github", "acm", "tool"],
     ]
     # URL でなければ、部品だけにする
     assert search_terms("www.example.com/faq", parts=True) == ["www", "exampl", "com", "faq"]
