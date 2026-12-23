@@ -76,10 +76,10 @@ def test_a_number_only_in_an_older_original_is_marked_apart(kb: KnowledgeBase) -
     assert f"{OLD}: 30万{OLD_ADVICE}" in kb.search(CALLER, "万円").text
 
 
-def test_older_originals_are_not_read_when_the_newest_has_every_number(
+def test_older_originals_are_not_read_when_the_newest_is_enough(
     kb: KnowledgeBase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """版が増えても、検索に掛かる時間を増やさない。"""
+    """版が増えても、検索と、取りに行かない fetch_doc に掛かる時間を増やさない。"""
     body = f"{LINE}\n" + "本文の行です。\n" * 40
     original(kb, URL, f"{body}旧版\n", checked="2026-11-24T00:00:00Z", via="reader")
     original(kb, URL, body, checked="2026-11-25T00:00:00Z", via="reader")
@@ -88,8 +88,10 @@ def test_older_originals_are_not_read_when_the_newest_has_every_number(
     monkeypatch.setattr(kb.docs, "body", read)
 
     assert marks(kb, "上限") == []
-
     assert read.call_args_list == [call(2)]
+
+    kb.fetch_doc.start(CALLER, URL)
+    assert read.call_args_list == [call(2), call(2)]
 
 
 def test_a_number_in_the_newest_original_of_any_url_raises_nothing(kb: KnowledgeBase) -> None:

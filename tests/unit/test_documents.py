@@ -661,6 +661,11 @@ def answer(content: str, *warnings: str) -> str:
         # 短い JSON は、それで全部
         (answer('{"status": "ok"}'), False),
         (answer("[1, 2]"), False),
+        (answer('{"body": "[次へ](https://example.com/)"}'), False),
+        # リンク 1 つだけの返りは、リンク先を外すと JSON の配列に見える
+        (answer("[](https://example.com/)"), True),
+        (answer("[1](https://example.com/)"), True),
+        (answer("[a](" + "[" * 100_000 + ")"), True),
         (answer("404"), True),
         (answer('"ok"'), True),
         # 頭の欄を入れても 200 字に届かない返りは、JSON でも断る

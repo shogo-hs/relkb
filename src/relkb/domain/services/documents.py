@@ -41,7 +41,7 @@ MIN_WARNED_CHARS = 2_000
 # 変換サービスの返りの、頭の欄（題・URL・警告）
 _READER_HEAD = re.compile(r"Title:.*?\nMarkdown Content:", re.DOTALL)
 _READER_WARNING = re.compile(r"^Warning: .*?(error \d+|CAPTCHA)", re.MULTILINE)
-# Markdown のリンクと画像の、リンク先（`(` で止め、`](` の並ぶ長い本文でも時間を伸ばさない）
+# Markdown のリンクと画像の、リンク先。`(` で止め、`](` の並ぶ長い本文でも時間を伸ばさない（括弧を含む URL は外さない）
 _LINK_TARGET = re.compile(r"\]\([^()]*\)")
 # 本文と比べるときに見分けない字（ADR 0025）。空白の仲間のうち改行でないもの（U+00A0・U+2009・U+3000 など）と、
 # 幅の無い書式文字（U+00AD・U+061C・U+200B〜U+200F・向きの指定・U+2060〜U+2064・U+FEFF）
@@ -95,11 +95,12 @@ def reader_missed(text: str) -> bool:
     head = _READER_HEAD.match(text)
     if head is None:
         return False
-    content = _LINK_TARGET.sub("]", text[head.end() :]).strip()
+    content = text[head.end() :].strip()
+    size = len(_LINK_TARGET.sub("]", content))
     if warnings := reader_warnings(text):
         gone = not {"error 404", "error 410"}.isdisjoint(warnings)
-        return gone or len(content) < MIN_WARNED_CHARS
-    return len(content) < MIN_CHARS and not _is_json(content)
+        return gone or size < MIN_WARNED_CHARS
+    return size < MIN_CHARS and not _is_json(content)
 
 
 def _is_json(text: str) -> bool:
@@ -109,11 +110,11 @@ def _is_json(text: str) -> bool:
         text: 本文。
 
     Returns:
-        読めれば真。数や文字列だけのものは偽。
+        読めれば真。数や文字列だけのものと、入れ子が深すぎて読めないものは偽。
     """
     try:
         return isinstance(json.loads(text), (dict, list))
-    except ValueError:
+    except ValueError, RecursionError:
         return False
 
 

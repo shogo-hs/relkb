@@ -768,13 +768,34 @@ class WebFetcher:
         return self._direct(url, deadline, least)
 
     def _direct(self, url: str, deadline: float, least: int) -> Page:
+        """相手のサーバーから直接取る。
+
+        Args:
+            url: 取るページの URL。
+            deadline: 締め切り。
+            least: 本文の下限の字数。
+
+        Returns:
+            取れたページ。
+
+        Raises:
+            FetchError: 取れなかったとき・本文が least 字未満のとき。
+        """
         reply = self._follow(url, deadline)
         _ensure_ok(reply)
         title, text = _convert(reply, lambda: self._left(deadline))
         return Page(url, title, _long_enough(text, least), "direct")
 
     def _via_reader(self, url: str, deadline: float) -> Page | None:
-        """変換サービスを通して取る。読めない返りなら None。ページの本文かは、呼ぶ側が reader_missed で見る。"""
+        """変換サービスを通して取る。返りがページの本文かは見ない（呼ぶ側が reader_missed で見る）。
+
+        Args:
+            url: 取るページの URL。
+            deadline: 締め切り。
+
+        Returns:
+            変換サービスの返り。つながらない・エラー・読めない返りなら None（直接取得に落ちる）。
+        """
         try:
             reply = self._request(f"{self._reader_url}{url}", deadline, guard=False)
             _ensure_ok(reply)

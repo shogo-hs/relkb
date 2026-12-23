@@ -1,6 +1,6 @@
 """文書を置く・読む（ADR 0024）。文書は主張の出所（`doc:d12`）からたどり、一覧や検索の口は持たない。"""
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from itertools import chain, islice
 
@@ -410,11 +410,10 @@ class FetchDoc:
             _check_fetch(origin, text)
         except Rejected as rejected:
             return record_rejection(self._store, call, rejected)
-        found = _originals(self._docs, origin)
-        if not found or refresh:
+        meta = next(_originals(self._docs, origin), None)
+        if meta is None or refresh:
             return Fetching(caller, clean_line(url), origin, text)
         self._store.log_call(call("ok"), [])
-        meta = found[0]
         lines = [
             tr(
                 "その URL の原文が既にあるので、取りに行かなかった（取り直すなら refresh を真にする）。"
@@ -514,11 +513,12 @@ class FetchDoc:
                 )
             )
             raise _fetch_refusal(error, hint)
-        fetched = [m for m in _originals(self._docs, fetching.origin) if m.via in FETCHED]
+        originals = _originals(self._docs, fetching.origin)
+        fetched = next((m for m in originals if m.via in FETCHED), None)
         gone = fetched_gone(self._store, fetching.origin)
         if fetched or gone:
             had = (
-                tr(t"（{doc_locator(fetched[0].id)}）がある")
+                tr(t"（{doc_locator(fetched.id)}）がある")
                 if fetched
                 else tr(t"（d{gone[0]}。人の承認で消した）があった")
             )
@@ -551,7 +551,7 @@ class FetchDoc:
         Raises:
             Rejected: 置き場に書けないとき（write_failed）。
         """
-        found = _originals(self._docs, fetching.origin)
+        found = list(_originals(self._docs, fetching.origin))
         # 比べるのはサーバーが取った原文だけ。渡された本文は、同じ本文でも確かめた日時を進めず、毎回新しい原文にする
         # （given を受けるのは、サーバーが取った原文が無いときだけなので、given のときは比べる相手が無い）
         same_side = [m for m in found if m.via != "given"]
@@ -669,7 +669,7 @@ def fetched_gone(store: Store, origin: str) -> list[int]:
     )
 
 
-def _originals(docs: DocStore, origin: str) -> list[DocMeta]:
+def _originals(docs: DocStore, origin: str) -> Iterator[DocMeta]:
     """取得元がその URL の原文の欄を返す。
 
     Args:
@@ -680,7 +680,7 @@ def _originals(docs: DocStore, origin: str) -> list[DocMeta]:
         欄の読める原文。新しい順。変換サービスが返したエラーページなど、取れていないものは除く。
     """
     metas = (docs.meta(n) for n in Texts(docs).originals(origin))
-    return [meta for meta in metas if meta is not None and meta.kind == "source"]
+    return (meta for meta in metas if meta is not None and meta.kind == "source")
 
 
 def _fetch_refusal(error: FetchError, hint: str) -> Rejected:
