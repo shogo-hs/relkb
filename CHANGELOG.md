@@ -4,6 +4,12 @@ What changes for people who use relkb, by version. How versions are numbered is 
 
 Entries before 0.5.0 are in Japanese. Numbers such as #97 in them refer to the private repository where relkb was developed until 0.5.0.
 
+## 0.5.1 - 2026-12-23
+
+### Fixed
+
+- Checking a quote, the `find` text of `read_doc`, or the `old` text of `edit_doc` no longer freezes the server when a document repeats the same characters for a very long stretch.
+
 ## 0.5.0 - 2026-12-23
 
 The first public version.
