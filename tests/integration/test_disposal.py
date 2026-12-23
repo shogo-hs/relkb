@@ -433,7 +433,12 @@ def test_execute_refuses_a_digest_other_than_the_one_seen(kb: KnowledgeBase, hom
 
     reply = kb.execute(ADMIN, 1, "0" * 64, "passkey:abc")
 
-    assert reason(reply) == "rejected: changed"
+    assert reply == Reply(
+        False,
+        "rejected: changed\n"
+        "changed: x1 の中身か消すものが、提案したときか承認画面で見たときと違うので消さない。"
+        "承認画面を開き直して確かめる（中身が変わっていれば、提案を出し直す）",
+    )
     assert state(kb, home) == before
     assert proposal(kb) == made
 
@@ -1464,16 +1469,25 @@ def test_refreshing_an_original_with_the_same_contents_does_not_stop_a_bundle(
     assert sorted(home.docs.iterdir()) == []
 
 
-def test_a_same_size_change_under_a_broken_first_line_is_caught(
-    kb: KnowledgeBase, home: Home
+@pytest.mark.parametrize(
+    ("broken", "later"),
+    [
+        # 1 行目が読めない。大きさが同じでも、ファイルの中身で気づく
+        (b"broken\n15", b"broken\n16"),
+        # 文字として読めない。大きさで気づく
+        (b"\xff", b"\xff\xff"),
+    ],
+)
+def test_a_change_in_an_original_that_broke_while_running_is_caught(
+    kb: KnowledgeBase, home: Home, broken: bytes, later: bytes
 ) -> None:
     bundle(kb)
     path = home.docs / "d2.md"
-    # 動いているあいだに 1 行目が壊れた原文。欄は読めないが、ファイルの中身で変わったことに気づく
-    path.write_text("壊れた 1 行目\n" + PAGE, encoding="utf-8")
+    path.write_bytes(broken)
     assert number(propose(kb)) == 1
+    assert shown(kb).changed is False
     made = proposal(kb)
-    path.write_text("壊れた 1 行目\n" + PAGE.replace("15", "16"), encoding="utf-8")
+    path.write_bytes(later)
 
     assert reason(kb.execute(ADMIN, 1, made.digest, "passkey:abc")) == "rejected: changed"
 

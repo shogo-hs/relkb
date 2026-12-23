@@ -1039,7 +1039,8 @@ def test_a_changed_proposal_shows_no_approve_button(admin: Admin, home: Home) ->
     page = send(admin, "/p/1").text
 
     # 出し直した束には「残す」を引き継がないので、引き継ぐとは書かない
-    assert page.count('<p class="reply">中身が変わったので実行できない。却下して出し直す</p>') == 2
+    why = '<p class="reply">中身が変わったので実行できない。却下して出し直す</p>'
+    assert page.count(why) == 2 and f"</p>{why}<h2>主張 2 件</h2>" in page
     assert 'data-action="approve"' not in page and "を消す</button>" not in page
     assert page.count("<button") == 1 and 'data-action="reject"' in page
     # 選び直しもさせない
@@ -1630,7 +1631,7 @@ def test_with_nothing_to_delete_there_is_no_approve_button(admin: Admin, home: H
     key = Authenticator()
     assert enroll(admin, key).status == 200
 
-    why = "消すものが選ばれていない。承認するには、1 つ以上を「消す」にする"
+    why = '<p class="reply">消すものが選ばれていない。承認するには、1 つ以上を「消す」にする</p>'
     # 残す主張が頼っているだけの文書が残っていても、書くことは同じ
     assert keep(admin, 1, "c2").status == 200 and why in keep(admin, 1, "c3").text
 
@@ -1787,6 +1788,7 @@ def test_originals_kept_before_start_as_kept_and_are_named(home: Home, clock: Fa
         assert [name for name, on in picks(page).items() if on] == ["d52"]
         links = [f'<a href="/p/2?page=1#pick-d{n}">d{n}</a>' for n in range(1, 52)]
         assert (
+            "残すもの: 主張 0 件・文書 51 本</p>"
             "<p>前の提案で「残す」にした原文 51 本は、初めから「残す」にしてある: "
             f"{'、'.join(links[:50])}、ほか 1 本</p>"
         ) in page
@@ -1923,7 +1925,10 @@ def test_a_signature_to_widen_is_bound_to_its_proposal_items_and_screen(
     assert keep(admin, 1, "c3").status == 200
     stale = send(admin, "/p/1/decide", {"credential": credential})
     assert stale.status == 409
-    assert "画面を開いたあとで、消すものか中身が変わったので、「消す」に戻さなかった" in stale.text
+    assert (
+        '<p class="reply">画面を開いたあとで、消すものか中身が変わったので、「消す」に戻さなかった。'
+        "画面を開き直して確かめる</p>"
+    ) in stale.text
     assert [(p.kept_claims, p.kept_docs) for p in proposals(home)] == [((2, 3), (2,)), chosen[1]]
     # 戻るのは、challenge を取ったときに名指した対象だけ（本体に別の対象を足しても見ない）
     credential = drop_signed(admin, key, 2, "c2")
