@@ -33,7 +33,7 @@ jobs:
           python-version-file: .python-version
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           # GitHub のキャッシュは GitHub の runner でだけ使う。self-hosted では runner の手元に残る uv のキャッシュを使う
           enable-cache: ${{ runner.environment == 'github-hosted' }}
@@ -83,7 +83,7 @@ jobs:
           python-version-file: .python-version
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           # GitHub のキャッシュは GitHub の runner でだけ使う。self-hosted では runner の手元に残る uv のキャッシュを使う
           enable-cache: ${{ runner.environment == 'github-hosted' }}
