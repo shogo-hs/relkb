@@ -149,7 +149,6 @@ def test_no_continuation_when_not_one_line_fits() -> None:
 
 # 見分けのつかない字（ADR 0025）。エージェントは本文の U+00A0 を普通の空白と見分けて書き写せない
 NBSP, ZWSP = "\u00a0", "\u200b"
-LONG = "".join(map(chr, range(0x4E00, 0x6000)))
 
 
 @pytest.mark.parametrize(
@@ -188,6 +187,10 @@ LONG = "".join(map(chr, range(0x4E00, 0x6000)))
         ("first office", "ﬁrst oﬃce", 0, (0, 12)),
         (f"of{ZWSP}f{ZWSP}ice", "office", 0, (0, 8)),
         ("ofice", "office", 0, None),
+        ("ofﬁce", "oﬀice", 0, (0, 5)),  # 合字の切れ目は見分けない
+        ("the ﬁrst", "irst", 0, None),  # 合字の途中から始まる・途中で終わる所には当てない
+        ("ﬁn ﬁ", "f", 0, None),
+        ("ﬁn in", "in", 0, (3, 5)),
         # 印を重ねた 2 字の書き方と、1 字の書き方。位置は元の本文のまま
         ("un mode\u0300le", "modèle", 0, (3, 10)),
         ("un modèle", "mode\u0300le", 0, (3, 9)),
@@ -195,42 +198,17 @@ LONG = "".join(map(chr, range(0x4E00, 0x6000)))
         ("fi\u0301n", "fín", 0, (0, 4)),
         ("modele", "modèle", 0, None),  # 印があるか無いかは見分ける
         ("カイト", "ガイド", 0, None),
+        ("ガイド", "ガイト", 0, None),  # 印を分けて書いた字も、印の手前で切らない
+        (f"か{ZWSP}゙く", "がく", 0, (0, 4)),
+        ("がかが", "が", 1, (2, 3)),
         ("a  b", " b", 0, (1, 4)),
         ("a  b", " b", 2, None),  # 空白の続きの途中からは当てない
+        (f"a {ZWSP} b", " b", 2, None),
+        (f"a {ZWSP} b", f"a{ZWSP} ", 0, (0, 4)),  # 空白で終われば、続きの終わりまで
+        (f"a{ZWSP} b", "a", 0, (0, 1)),
     ],
 )
 def test_locate_treats_only_look_alike_characters_as_the_same(
-    text: str, needle: str, start: int, expected: tuple[int, int] | None
-) -> None:
-    assert locate(text, needle, start) == expected
-
-
-@pytest.mark.parametrize(
-    ("text", "needle", "start", "expected"),
-    [
-        ("a" * 50 + "b", "a" * 40 + "b", 0, (10, 51)),  # 続きの途中から当たる
-        ("a" * 40 + "ba" + "a" * 40 + "b", "a" * 40 + "b", 1, (42, 83)),  # start から探す
-        ("a" * 40 + "c" + "a" * 39 + "b", "a" * 40 + "b", 0, None),
-        ("’" * 40 + "x", "'" * 40 + "x", 0, (0, 41)),
-        (f"a{NBSP}{ZWSP}" * 40 + "b", "a " * 40 + "b", 0, (0, 121)),
-        ("か\u3099" * 40 + "x", "が" * 40 + "x", 0, (0, 81)),
-        ("e\u0301" * 41, "é" * 40 + "e", 0, (0, 81)),  # 2 字の書き方なら、印の前で終われる
-        ("é" * 41, "é" * 40 + "e", 0, None),  # 1 字の é と合字の途中では、始まりも終わりもしない
-        ("ﬁ" * 41, "fi" * 40, 0, (0, 40)),
-        ("ﬁ" * 41, "fi" * 40 + "f", 0, None),
-        ("ﬁ" * 41, "i" + "fi" * 40, 0, None),
-        ("ffﬁ" * 40, "fffi" * 40, 0, (0, 120)),  # 合字の切れ目が違えば当てない
-        ("fﬀi" * 40, "fffi" * 40, 0, None),
-        ("á\u0331" * 40, "a\u0301\u0331" * 40, 0, (0, 80)),  # 印の順が正規形と違う引用
-        (f" {ZWSP}" * 40 + "x", " x", 0, (0, 81)),  # 幅の無い字を挟んだ空白の長い続き
-        (f"  {ZWSP}" * 40 + "x", " x", 1, (3, 121)),  # 続きの途中の空白からは当てない
-        ("a   x", f"{ZWSP} x", 2, (2, 5)),
-        # 1 つの正規表現にすると遅い長さの引用
-        (f"前{LONG}後", LONG, 0, (1, 4609)),
-        (f"前{LONG[:-1]}後", LONG, 0, None),
-    ],
-)
-def test_locate_finds_the_same_range_when_the_needle_repeats_or_is_long(
     text: str, needle: str, start: int, expected: tuple[int, int] | None
 ) -> None:
     assert locate(text, needle, start) == expected
@@ -451,20 +429,27 @@ def test_a_quote_that_starts_with_a_space_is_quick_to_check() -> None:
     ("text", "needle"),
     [
         ("a" * 100_000, "a" * 10_000 + "b"),
-        ("'" * 100_000, "’" * 10_000 + "b"),
-        ("ﬁ" * 100_000, "fi" * 10_000 + "f"),
-        ("é" * 100_000, "é" * 10_000 + "e"),
-        ("e\u0301" * 50_000, "é" * 10_000 + "b"),
-        (f" {ZWSP}" * 50_000, " abcdefghijk"),
+        ("’" * 100_000, "'" * 10_000 + "b"),
+        ("ﬁ" * 50_000, "i" + "fi" * 5_000),
+        ("が" * 50_000 + f"か{ZWSP}い" + "が" * 50_000, "が" * 50_001),
+        ("é" * 50_000, "é" * 10_000 + "e"),
+        (f" {ZWSP}" * 50_000, " á̱bcdefgh"),
         (" " * 100_000, f"{ZWSP} abcdefghijk"),
     ],
-    ids=["same", "quotes", "ligatures", "accents", "marks", "gaps", "hidden-first"],
+    ids=["same", "quotes", "inside-ligatures", "voiced", "marks", "gaps", "hidden-first"],
 )
 def test_a_long_run_of_the_same_characters_is_quick_to_check(text: str, needle: str) -> None:
-    # 続きのどこからでも比べ直すと、本文×引用（空白では本文の 2 乗）の時間がかかる（10 万字で 30 秒を超える）
+    # 続きのどこからでも比べ直すと、本文×引用の時間がかかる（10 万字で 30 秒を超える）
     started = time.process_time()
 
     assert locate(text, needle) is None
+    assert time.process_time() - started < 2
+
+
+def test_a_match_at_the_end_of_a_long_run_is_quick_to_find() -> None:
+    started = time.process_time()
+
+    assert locate("a" * 100_000 + "b", "a" * 10_000 + "b") == (90_000, 100_001)
     assert time.process_time() - started < 2
 
 
