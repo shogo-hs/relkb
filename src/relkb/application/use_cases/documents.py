@@ -52,7 +52,7 @@ LONG_LINE = 2_000  # これより長い 1 行は切り出して返す（頭か�
 EDIT_AROUND = 3  # edit_doc の返事に出す、直した箇所の前後の行数
 PREVIEW_LINES = 10  # fetch_doc の返事に出す、中身の先頭の行数
 PREVIEW_CHARS = 1_000  # その字数の上限
-# 囲みの後ろに付ける続きの案内の分。案内は 2 行までで、find の言葉は 100 字に切って入れる
+# 囲みの後ろに付ける続きの案内の分。案内は 3 行までで、find の言葉は 100 字に切って入れる
 _FOOTER_ROOM = 300
 # 切り出した行に付ける、行番号・…・続きの位置の分
 _CUT_ROOM = 120
@@ -159,7 +159,7 @@ class ReadDoc:
         Args:
             caller: 呼んだ相手。
             doc: `doc:d12`・`d12`・原文の URL（最も新しい原文）・取得元の文字列。claim と一緒には渡さない。
-            find: 探す文字列。当たる行の前後 20 行ずつを 5 か所まで返す。全部で上限を超えるなら、前後の行を減らす。
+            find: 探す文字列。当たる所を 5 か所まで、前後 20 行ずつと返す。全部で上限を超えるなら、前後の行を減らす。
                 from_line か from_char も渡されたら、そこから先だけを探して返す。
             from_line: 読み始める行（1 から）。省くと 1。
             claim: 主張の id（`c40`）。その主張が文書と URL に付けた引用ごとに、最初に当たる行の前後 20 行ずつを 5 か所まで返す。
@@ -1341,7 +1341,7 @@ def _found(
     """Find が当たる所を 5 か所まで、前後 20 行ずつ（枠に収まらなければ減らす）と返す。重なる範囲は 1 つにまとめる。
 
     含むかは、見分けのつかない字（U+00A0 など）の違いを許して見る（quote_in）。1 か所は、短い行なら 1 行、長い行なら
-    切り出した範囲 1 つ（_cuts）。
+    切り出した範囲 1 つ（_cuts）。6 か所目からも、前後の行として入ったものは返したとみなす（その後ろの行は足さない）。
 
     Args:
         lines: 本文の行。
@@ -1350,7 +1350,7 @@ def _found(
         since: 探し始める行と、その行の字の位置（どちらも 0 から）。ここより前は返さない。None なら頭から。
 
     Returns:
-        囲みの中に入れる行と、囲みの後ろに付ける案内（当たりが無い・まだ返していない当たりの数と位置・枠で減らした）。
+        囲みの中に入れる行と、囲みの後ろに付ける案内（当たりが無い・ほかに当たる所の数と続きの位置・枠で減らした）。
     """
     matched = [index for index, line in enumerate(lines) if quote_in(line, find)]
     if not matched:
@@ -1368,33 +1368,27 @@ def _found(
                 t"（当たる行は {len(matched)} 行）",
             )
         ]
-    # 当たる所の全部。行ごとの 1 か所目には False を付ける
-    spots = [
-        (order > 0, index, *cut)
-        for index in hits
-        for order, cut in enumerate(_cuts(lines[index], find, start if index == top else 0))
-    ]
+    cuts = {index: list(_cuts(lines[index], find, start if index == top else 0)) for index in hits}
+    firsts = [(index, *cut) for index in hits for cut in cuts[index][:1]]
+    others = [(index, *cut) for index in hits for cut in cuts[index][1:]]
     # 頭から探すときは、どの行も 1 か所目を先に入れる。順に入れると、前の長い行だけで埋まり、後ろの行の当たりが返らない
-    ranked = sorted(spots) if since is None else spots
-    rows, footer = _surrounded(
-        lines, find, [spot[1:] for spot in ranked[:MAX_HITS]], budget, (top, start)
-    )
+    spots = [*firsts, *others] if since is None else sorted([*firsts, *others])
+    rows, footer = _surrounded(lines, find, spots[:MAX_HITS], budget, (top, start))
     inside: list[str] = []
     last = top
     for index, low, high in rows:
         inside += ["…"] if inside and index > last + 1 else []
         inside.append(_numbered(index + 1, lines[index], low, high))
         last = index
-    returned = set(rows)
-    rest = [spot[1:3] for spot in spots if spot[1:] not in returned]
+    rest = set(spots) - set(rows)
     if not rest:
         return inside, footer
-    index, low = rest[0]
+    index, low, _ = min(rest)
     # 次の当たりの前の行も、まだ返していなければ続きに入れる
     before = max(index - AROUND, 1 + max(row for row, _, _ in rows if row <= index))
     place = _onward(before, 0) if before < index else _onward(index, low)
     more = tr(
-        t"まだ返していない当たりが {len(rest):,} か所ある。続きは、同じ find に {place} を足して読む。",
+        t"ほかに当たる所が {len(rest):,} か所ある。続きは、同じ find に {place} を足して読む。",
         t"多ければ find を長くして絞る",
     )
     return inside, [more, *footer]

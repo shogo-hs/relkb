@@ -442,7 +442,7 @@ def test_read_doc_find_returns_five_hits_and_says_there_are_more(kb: KnowledgeBa
     hits = [line for line in body_of(reply.text) if line.endswith("当たり")]
     assert [int(line.split("\t")[0]) for line in hits] == [100, 200, 300, 400, 500]
     assert reply.text.splitlines()[-1] == (
-        "まだ返していない当たりが 5 か所ある。続きは、同じ find に from_line=580 を足して読む。"
+        "ほかに当たる所が 5 か所ある。続きは、同じ find に from_line=580 を足して読む。"
         "多ければ find を長くして絞る"
     )
 
@@ -597,7 +597,7 @@ def test_read_doc_find_goes_on_from_the_hit_that_did_not_fit(kb: KnowledgeBase) 
     # 入らなかった 50 行目のほかは、前後の行も返す
     assert [number for number, _ in found] == [n for n in range(1, 60) if n != 50]
     assert reply.text.splitlines()[-2:] == [
-        "まだ返していない当たりが 2 か所ある。続きは、同じ find に from_line=50, from_char=2003 を足して読む。"
+        "ほかに当たる所が 2 か所ある。続きは、同じ find に from_line=50, from_char=2003 を足して読む。"
         "多ければ find を長くして絞る",
         "返事の上限に収めるため、当たった行の前後を 19 行までに減らした。"
         "ほかの行は doc と from_line を渡して読む",
