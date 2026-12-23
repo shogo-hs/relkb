@@ -34,6 +34,7 @@ Description=relkb
 
 [Service]
 ExecStart=$(uv tool dir --bin)/relkb serve
+Environment=RELKB_LANG=en
 Restart=on-failure
 RestartPreventExitStatus=1
 MemoryMax=768M
@@ -45,7 +46,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now relkb
 ```
 
-`$(uv tool dir --bin)` writes the full path of `relkb` into the file, because a service does not use your shell's `PATH`.
+`$(uv tool dir --bin)` writes the full path of `relkb` into the file, because a service does not use your shell's `PATH`. `RELKB_LANG=en` makes replies and pages English; without it, they are in Japanese.
 
 - See the log with `journalctl --user -u relkb -e`.
 - A user service stops when you log out. To keep it running, and to start it at boot, run `loginctl enable-linger` once.
@@ -630,7 +631,7 @@ The annotations on the tools, such as read-only, are hints for clients. They do 
 |---|---|---|
 | `RELKB_HOME` | `~/.local/share/relkb` | Data folder |
 | `RELKB_PORT` | `8765` | Port of the main endpoint |
-| `RELKB_LANG` | `en` | Language of messages, tool descriptions, and skills: `en` or `ja` |
+| `RELKB_LANG` | `ja` | Language of messages, tool descriptions, and skills: `ja` or `en` |
 | `RELKB_ALLOWED_HOSTS` | none | Extra host names for the main endpoint ([Connect from other machines](#connect-from-other-machines)) |
 | `RELKB_ADMIN_PORT` | none | Port of the [approval page](#approve-deletions). It must differ from the other two ports |
 | `RELKB_ADMIN_ORIGIN` | none | Address of the approval page in the browser: `https://` and a name, or `http://localhost`, with a port if needed. No path, no `/` at the end, no IP address |

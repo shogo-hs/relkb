@@ -71,8 +71,10 @@ You need [uv](https://docs.astral.sh/uv/) and git, on Linux or macOS (on Windows
 
 ```bash
 uv tool install git+https://github.com/shogo-hs/relkb
-relkb serve
+RELKB_LANG=en relkb serve
 ```
+
+relkb's messages are in Japanese by default, and `RELKB_LANG=en` switches them to English.
 
 **2. Connect your agent.** Leave the server running and open another terminal. For Claude Code:
 
@@ -180,7 +182,7 @@ The guides that the server hands out are four skills: [writing-claims](src/relkb
 - Everything is in one folder, `~/.local/share/relkb` (change it with `RELKB_HOME`). Copy the folder to back it up. Delete it to remove everything.
 - relkb sends no telemetry. It never calls a language model, so it needs no API key, and search works without [embeddings](docs/operations.md#use-embeddings-optional). The server goes online only to fetch a page your agent asked for, and to download a model if you turn embeddings on.
 - The token in that folder is what lets a client connect. Do not commit it.
-- Messages are in English by default. Set `RELKB_LANG=ja` for Japanese. Your claims stay in whatever language they were written in.
+- Messages are in Japanese by default. For English, set `RELKB_LANG=en` for the server and in your shell. Your claims stay in whatever language they were written in.
 
 To uninstall, run `uv tool uninstall relkb` and remove the server from your client.
 

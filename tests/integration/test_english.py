@@ -1,4 +1,4 @@
-"""英語（既定）で動かしたとき、エージェントと人が読む文に日本語が残らないことを、通しで確かめる（ADR 0041）。"""
+"""英語（`RELKB_LANG=en`）で動かしたとき、エージェントと人が読む文に日本語が残らないことを、通しで確かめる（ADR 0041）。"""
 
 import asyncio
 import json
@@ -26,7 +26,7 @@ QUOTE = "the free plan allows 100 requests per minute"
 
 @pytest.fixture(autouse=True)
 def _english(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    monkeypatch.delenv("RELKB_LANG")
+    monkeypatch.setenv("RELKB_LANG", "en")
     set_language("en")
     yield
     set_language("ja")
@@ -198,3 +198,14 @@ def test_the_approval_page_is_in_english(home: Home, clock: FakeClock) -> None:
 
     assert '<html lang="en">' in pages[0]
     assert [page for page in pages if JAPANESE.search(page)] == []
+
+
+def test_without_the_setting_the_command_speaks_japanese(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("RELKB_LANG")
+
+    with pytest.raises(SystemExit):
+        main(["--help"])
+
+    assert "エージェントと人が使う、グラフ構造のナレッジベース" in capsys.readouterr().out
