@@ -154,7 +154,6 @@ It fits if you have an AI agent, such as Claude Code, do research or work on lon
 It does not fit if you want one of these:
 
 - **A replacement for `CLAUDE.md` or built-in memory.** Keep rules, preferences, and work in progress there. relkb stores only what your agent decides to write, with a source, and a claim is seen only when someone searches for it.
-- **A shared team wiki.** It is built for one person, who can reach it from several machines.
 - **A document search engine.** You cannot list or search documents. You open one from a claim that cites it.
 
 ## Tools
