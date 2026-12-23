@@ -405,6 +405,61 @@ def test_a_name_or_a_version_finds_every_claim_that_writes_it(kb: KnowledgeBase)
         assert sorted(ids(kb.search(CALLER, version).text)) == ["c3", "c4"]
 
 
+def test_a_scope_without_a_hit_says_what_is_outside(kb: KnowledgeBase) -> None:
+    kb.remember(CALLER, fact("リクエストの上限は 1 分に 100 回である", scope="api"))
+    kb.remember(CALLER, fact("リクエストの上限は、契約で変わる", scope="契約"))
+    kb.remember(CALLER, fact("料金は月 100 円", scope="billing"))
+
+    def lines(query: str, **options: object) -> list[str]:
+        return kb.search(CALLER, query, **options).text.splitlines()  # type: ignore[arg-type]
+
+    # 範囲を外した件数は、返す件数の上限で切らない
+    assert lines("リクエストの上限", scope="API\nの制限", limit=1) == [
+        "当たる主張は無い",
+        "範囲「API の制限」に有効な主張は 1 件も無い",
+        "範囲「API の制限」を外すと 2 件当たる（scope を省いて探し直す）",
+    ]
+    assert lines("リクエストの上限", scope="billing") == [
+        "当たる主張は無い",
+        "範囲「billing」を外すと 2 件当たる（scope を省いて探し直す）",
+    ]
+    # 種類の絞り込みは残したまま数える
+    assert lines("リクエストの上限", scope="billing", kind="decision") == [
+        "当たる主張は無い",
+        "範囲「billing」を外しても当たりは無い",
+    ]
+    # 語の一部が重なる主張だけのときも知らせる。資料の外（タグの前）に書く
+    kb.remember(CALLER, fact("割引の上限は 3 割", scope="billing"))
+    weak = lines("リクエストの上限", scope="billing")
+    assert weak[0].startswith("当たり（") and "は無い。" in weak[0]
+    assert weak[1] == "範囲「billing」を外すと 2 件当たる（scope を省いて探し直す）"
+    assert weak[3].startswith("<kb_content ")
+    # 範囲の中に当たりがあるとき、範囲で絞らないとき、続きを読むときは知らせない
+    for options in ({"scope": "api"}, {}, {"scope": "billing", "offset": 1}):
+        assert not any(line.startswith("範囲「") for line in lines("リクエストの上限", **options))
+
+
+def test_claims_outside_the_scope_are_counted_like_any_search(kb: KnowledgeBase) -> None:
+    kb.remember(CALLER, fact("GPT-5.2-mini は速い", scope="モデル"))
+    kb.remember(CALLER, fact("古い窓口は閉じた", scope="窓口"))
+    assert kb.retire(CALLER, "c2", reason="移転した", valid_to="2026-11-25").ok
+
+    # つながった名前は、部品に分けて探し直した件数になる
+    assert kb.search(CALLER, "GPT-5.2", scope="別").text.splitlines()[-1] == (
+        "範囲「別」を外すと 1 件当たる（scope を省いて探し直す）"
+    )
+    # 閉じた主張は、頼まれたときだけ数える。閉じた主張しか無い範囲に、有効な主張は無い
+    assert kb.search(CALLER, "古い窓口", scope="別").text.splitlines()[-1] == (
+        "範囲「別」を外しても当たりは無い"
+    )
+    assert kb.search(CALLER, "古い窓口", scope="別", include_closed=True).text.splitlines()[-1] == (
+        "範囲「別」を外すと 1 件当たる（scope を省いて探し直す）"
+    )
+    assert kb.search(CALLER, "古い窓口", scope="窓口").text.splitlines()[1] == (
+        "範囲「窓口」に有効な主張は 1 件も無い"
+    )
+
+
 def test_a_version_does_not_match_another_one_that_shares_its_digits(kb: KnowledgeBase) -> None:
     kb.remember(CALLER, fact("relate の最新の版は 1.0.1"))
     kb.remember(CALLER, fact("relkb は relate 1.2.0 を使う"))

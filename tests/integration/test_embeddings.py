@@ -204,6 +204,22 @@ def test_a_narrow_scope_is_found_after_fetching_again(home: Home, clock: FakeClo
     kb.close()
 
 
+def test_an_empty_scope_is_told_with_a_model_too(home: Home, clock: FakeClock) -> None:
+    seed(home, clock)
+    kb = opened(home, clock, FakeEmbedder())
+    assert kb.search(CALLER, "犬の散歩", scope="garden").text.splitlines() == [
+        "当たる主張は無い",
+        "範囲「garden」に有効な主張は 1 件も無い",
+        "範囲「garden」を外すと 1 件当たる（scope を省いて探し直す）",
+    ]
+    # 語が重ならなくても、範囲を外せば意味の近い主張が返るので、「外しても無い」とは言わない
+    assert kb.search(CALLER, "わんこ", scope="garden").text.splitlines() == [
+        "当たる主張は無い",
+        "範囲「garden」に有効な主張は 1 件も無い",
+    ]
+    kb.close()
+
+
 def test_without_the_setting_the_kept_embeddings_are_not_used(home: Home, clock: FakeClock) -> None:
     seed(home, clock)
     opened(home, clock, FakeEmbedder()).store.close()
