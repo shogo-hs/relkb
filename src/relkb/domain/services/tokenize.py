@@ -20,6 +20,9 @@ _SEGMENT = re.compile(
     rf"(?P<word>{_LETTER}+(?:[.\-_+#/]+{_LETTER}+)*[+#]*)|(?P<run>[^\W_0-9a-z\u00df-\u07ff]+)"
 )
 _PART = re.compile(rf"{_LETTER}+")
+# 探すときの区切り。URL の頭（`https://`）と文書の番号の頭（`doc:d12` の `doc:`）は、どの URL・どの番号にもあり、
+# 数えるとそれだけで半分に届くので、語にしない（後ろに字が続かなければ、ふつうの語として扱う）
+_ASKED = re.compile(r"(?:(?P<url>https?://)|doc:(?=d\d))?" + _SEGMENT.pattern)
 # 字に付くアクセント（é・ü・й の印）。日本語の濁点はこの範囲に無い
 _ACCENTS = re.compile(r"[\u0300-\u036f]")
 # 問いから外す、英語のよくある語（冠詞・前置詞・代名詞・助動詞・疑問詞）。どの主張にも出てくるので、当たりの割合を乱す
@@ -142,10 +145,10 @@ def index_tokens(text: str) -> list[str]:
 
 
 def query_tokens(text: str) -> list[str]:
-    """問いに使う語を返す。粗い語だけを使う。
+    """2 つの文の近さ（`word_dice`）を測る語を返す。粗い語だけを使う。
 
     Args:
-        text: 探す言葉。
+        text: 比べる文。
 
     Returns:
         日本語などは 2 文字ずつ（1 文字だけなら 1 文字）、英数字はつないだ 1 語。
@@ -159,7 +162,7 @@ def query_tokens(text: str) -> list[str]:
 
 
 def search_terms(text: str, *, parts: bool = False) -> list[str]:
-    """探すための語を返す。`query_tokens` の語から、英語のよくある語を外し、語形をそろえる。
+    """探すための語を返す。`query_tokens` と同じ粗い語から、よくある語と URL の頭を外し、語形をそろえる。
 
     Args:
         text: 探す言葉。
@@ -168,9 +171,15 @@ def search_terms(text: str, *, parts: bool = False) -> list[str]:
     Returns:
         語形をそろえた語。同じ語は 1 つにまとめる。よくある語しか無い問いでは、外さずに使う。
     """
-    tokens = [
-        piece for token in query_tokens(text) for piece in (_split(token) if parts else [token])
-    ]
+    tokens: list[str] = []
+    for match in _ASKED.finditer(_folded(text)):
+        run, word = match["run"], match["word"]
+        if run:
+            tokens += _pairs(run) or [run]
+        elif not parts:
+            tokens.append(_joined(word))
+        else:
+            tokens += _url_parts(word) if match["url"] else _PART.findall(word)
     kept = [token for token in tokens if token not in _STOP] or tokens
     return list(dict.fromkeys(map(stem, kept)))
 
@@ -207,18 +216,22 @@ def stem(word: str) -> str:
     return word
 
 
-def _split(token: str) -> list[str]:
-    """つないだ 1 語を、部品に戻す。
+def _url_parts(url: str) -> list[str]:
+    """URL を、探し直すときの語に分ける。
+
+    ホスト名の `www` と最後の部品（`com`）は、どの URL にもあるので外す。つないだ 1 語は、そのまま書いた主張が
+    無いときに探し直すので当たらないが、数に入れておく。部品のちょうど半分（`https://github.com/acme` の
+    `github`）しか重ならない主張を、当たりにしないため。
 
     Args:
-        token: `query_tokens` の語。
+        url: `https://` を除いた URL。
 
     Returns:
-        部品の語。つないだ語でなければ、そのまま 1 つ。
+        つないだ 1 語と、部品の語。
     """
-    for code in _JOINERS.values():
-        token = token.replace(code, " ")
-    return token.split()
+    host, _, path = url.partition("/")
+    names = host.removeprefix("www.").rpartition(".")[0]
+    return [_joined(url), *_PART.findall(names), *_PART.findall(path)]
 
 
 def claim_index(text: str, about: Iterable[Entity | NewEntity]) -> str:

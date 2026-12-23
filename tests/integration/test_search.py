@@ -372,6 +372,28 @@ def test_a_part_of_a_joined_name_is_found_when_nothing_else_matches(
     assert ids(kb.search(CALLER, query).text) == ["c1"]
 
 
+def test_a_url_query_ignores_a_claim_that_only_mentions_another_url(kb: KnowledgeBase) -> None:
+    kb.remember(CALLER, fact("論文 arXiv 2512.08296 は、エージェントの数と正確さの関係を測った"))
+    kb.remember(CALLER, fact("社内の入口は https://portal.example で開く"))
+    kb.remember(CALLER, fact("手順は https://github.com/acme/notes に置いた", scope="notes"))
+
+    # 論文の番号やリポジトリの名前が本文にあれば当たる
+    assert ids(kb.search(CALLER, "https://arxiv.org/abs/2512.08296").text) == ["c1"]
+    assert ids(kb.search(CALLER, "https://github.com/acme/notes/issues").text) == ["c3"]
+    # どの URL にもある https や com は数えず、部品の半分（github だけ）では当たりにしない
+    assert kb.search(CALLER, "https://other.com").text == "当たる主張は無い"
+    for url in ("https://example.com/never-seen", "https://github.com/other"):
+        first = kb.search(CALLER, url).text.splitlines()[0]
+        assert first.startswith("当たり（") and "は無い。" in first, url
+
+
+def test_a_document_number_does_not_hit_a_claim_about_another_document(kb: KnowledgeBase) -> None:
+    kb.remember(CALLER, fact("経緯は doc:d3 に書いた"))
+
+    assert kb.search(CALLER, "doc:d12").text == "当たる主張は無い"
+    assert ids(kb.search(CALLER, "doc:d3").text) == ["c1"]
+
+
 def test_a_version_does_not_match_another_one_that_shares_its_digits(kb: KnowledgeBase) -> None:
     kb.remember(CALLER, fact("relate の最新の版は 1.0.1"))
     kb.remember(CALLER, fact("relkb は relate 1.2.0 を使う"))

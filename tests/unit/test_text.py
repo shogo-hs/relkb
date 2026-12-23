@@ -376,10 +376,29 @@ def test_words_that_only_look_inflected_are_left_alone(word: str) -> None:
         ("what is it", ["what", "is", "it"]),
         ("顧客の型は何か", ["顧客", "客の", "の型", "型は", "は何", "何か"]),
         ("1.2.0", ["1qdq2qdq0"]),
+        # URL の頭と、文書の番号の頭は、どの URL・どの番号にも付くので数えない
+        ("https://example.com/faq", ["exampleqdqcomqlqfaq"]),
+        ("ＨＴＴＰ：//example.com の料金", ["exampleqdqcom", "の料", "料金"]),
+        ("doc:d12", ["d12"]),
+        # URL や番号の形でなければ、ふつうの語
+        ("http:// と https:// の違い", ["http", "と", "https", "の違", "違い"]),
+        ("Streamable HTTP", ["streamabl", "http"]),
+        ("doc:deploy", ["doc", "deploy"]),
     ],
 )
 def test_search_terms_drop_common_words_and_align_forms(query: str, terms: list[str]) -> None:
     assert search_terms(query) == terms
+
+
+def test_search_terms_split_a_url_without_the_parts_every_url_has() -> None:
+    # www と、ホスト名の最後の部品（jp）は数えない。つないだ 1 語を残すのは、部品の半分では当たりにしないため
+    assert search_terms("https://www.example.co.jp/faq/v1.2 料金", parts=True) == [
+        *["wwwqdqexampleqdqcoqdqjpqlqfaqqlqv1qdq2", "exampl", "co", "faq", "v1", "2"],
+        "料金",
+    ]
+    assert search_terms("http://localhost:8080/faq", parts=True) == ["localhost", "8080", "faq"]
+    # URL でなければ、部品だけにする
+    assert search_terms("www.example.com/faq", parts=True) == ["www", "exampl", "com", "faq"]
 
 
 def test_search_terms_can_split_a_joined_name() -> None:
