@@ -1221,7 +1221,7 @@ def _narrowed(around: int) -> list[str]:
         return []
     return [
         tr(
-            t"返事の上限に収めるため、当たった行の前後を {around} 行ずつに減らした。",
+            t"返事の上限に収めるため、当たった行の前後を {around} 行までに減らした。",
             "ほかの行は doc と from_line を渡して読む",
         )
     ]
@@ -1280,7 +1280,8 @@ def _found(lines: Sequence[str], find: str, budget: int) -> tuple[list[str], lis
         (min(abs(index - hit) for hit in places), _numbered(index + 1, lines[index], find))
         for index in near
     ]
-    around = _widest(rows, budget)
+    # 離れた当たりを分ける「…」の行の分を引いておく
+    around = _widest(rows, budget - 2 * len(places))
     shown_lines: list[str] = []
     last = -1
     footer = []

@@ -922,7 +922,7 @@ def test_read_doc_with_a_claim_narrows_the_lines_to_keep_the_quote(kb: Knowledge
     # 引用のある 21 行目を落とさずに、前後を減らす
     assert numbers == ["19", "20", "21", "22", "23"]
     assert reply.text.splitlines()[-1] == (
-        "返事の上限に収めるため、当たった行の前後を 2 行ずつに減らした。"
+        "返事の上限に収めるため、当たった行の前後を 2 行までに減らした。"
         "ほかの行は doc と from_line を渡して読む"
     )
 

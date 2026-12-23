@@ -1025,13 +1025,13 @@ def _doc_tools(kb: KnowledgeBase, fetches: Fetches) -> list[tuple[_Tool, dict[st
         claim: Annotated[
             str | None,
             Field(
-                description="主張の id（例: c40）。その主張が文書と URL に付けた引用の前後 20 行ずつを"
+                description="主張の id（例: c40）。その主張が文書と URL に付けた引用の前後 20 行までを"
                 "5 か所まで返す。doc の代わりに渡す"
             ),
         ] = None,
         find: Annotated[
             str | None,
-            Field(description="探す文字列。含む行の前後 20 行ずつを 5 か所まで返す"),
+            Field(description="探す文字列。含む行の前後 20 行までを 5 か所まで返す"),
         ] = None,
         from_line: Annotated[
             int | None,
