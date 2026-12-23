@@ -627,7 +627,7 @@ MESSAGES: dict[str, str] = {
     "手順の id（例: p3）": "Procedure id (e.g. p3)",
     "手順のステップ 1 件。name（何をする段階か）と、skill（既存のスキル）か body（やること）のどちらか一方。": "One step of a procedure. name (what stage this is), and either skill (an existing skill) or body (what to do).",
     "手順の採否を書き戻す。誰が決めるかはスキル recording-operations の表に従う。採った手順だけが業務を進めるときに引かれ、配れる。": "Record whether a procedure is adopted. Who decides is in the table in the skill recording-operations. Only adopted procedures are used for tasks and can be shared.",
-    "手順の根拠になっている（{0}）。decide_procedure の claims で根拠から外すか、その主張を束から外す": "Some claims are bases of procedures ({0}). Take them out of those bases with decide_procedure (in claims, pass only the bases to keep), or remove them from the batch",
+    "手順の根拠になっている（{0}）。decide_procedure の claims に残す根拠だけを渡して外すか、その主張を束から外す": "Some claims are bases of procedures ({0}). Take them out of those bases with decide_procedure (in claims, pass only the bases to keep), or remove them from the batch",
     "扱えない圧縮で返ってきた": "The response uses an unsupported compression format",
     "承認して、{0}を消す{1}": "Approve and delete {0}{1}",
     "承認待ちの提案": "Pending proposals",

@@ -1181,8 +1181,8 @@ def _in_procedure(ops: OpsStore, bundle: Set[int]) -> Problem | None:
     return Problem(
         "in_procedure",
         tr(
-            t"手順の根拠になっている（{tr('、').join(used)}）。decide_procedure の claims で根拠から外すか、",
-            "その主張を束から外す",
+            t"手順の根拠になっている（{tr('、').join(used)}）。decide_procedure の claims に残す根拠だけを渡して",
+            "外すか、その主張を束から外す",
         ),
     )
 
