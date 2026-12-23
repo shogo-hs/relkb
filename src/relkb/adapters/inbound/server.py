@@ -1257,7 +1257,7 @@ def _ops_tools(kb: KnowledgeBase) -> list[tuple[Callable[..., ToolResult], dict[
         recheck_days: Annotated[
             int | None,
             Field(
-                description="再確認の間隔（日数の整数）。採るときに省くと 180（既に持っていればそのまま）"
+                description="再確認の間隔（日数の整数）。採るときだけ使い、省くと 180（既に持っていればそのまま）"
             ),
         ] = None,
     ) -> ToolResult:

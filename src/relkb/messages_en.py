@@ -538,7 +538,7 @@ MESSAGES: dict[str, str] = {
     "再確認の期限なし": "no recheck interval",
     "再確認の期限は無い": "no recheck interval",
     "再確認の間隔（日数の整数）。事実は必須（版・価格は 30、ふつうは 180 が目安）。手順は省くと 180、決定と教訓は省くと期限なし": "Recheck interval in days (integer). Required for facts (use about 30 for versions and prices, 180 for most others). If omitted, procedures get 180, and decisions and lessons are never due for a recheck",
-    "再確認の間隔（日数の整数）。採るときに省くと 180（既に持っていればそのまま）": "Recheck interval in days (integer). When adopting, defaults to 180 (an interval already set is kept)",
+    "再確認の間隔（日数の整数）。採るときだけ使い、省くと 180（既に持っていればそのまま）": "Recheck interval in days (integer). Used only when adopting; defaults to 180 (an interval already set is kept)",
     "写さなかった文書 {0}: {1}": "Documents not copied ({0}): {1}",
     "出した相手": "Proposed by",
     "出所 ": "source ",
