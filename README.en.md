@@ -14,9 +14,11 @@ relkb stores what your agent learns as a knowledge graph of short **claims**. Yo
 - **When it was true.** The dates the fact was true and, separately, the dates your agent believed it. The two differ whenever your agent finds out late. An old claim is closed, never overwritten, so you can look up both for any past day. Each fact also has the day it was last checked, and a date to check it again.
 - **What rests on it.** An inference must be linked to the claims behind it, and a decision can be. When a fact is replaced, everything built on it is flagged.
 
-[![A fact changes, and the claims that rest on it are flagged](docs/assets/stale.gif)](docs/assets/relkb-intro.mp4)
+![A fact changes, and the claims that rest on it are flagged](docs/assets/stale.gif)
 
-<sub>[Watch the 2-minute introduction](docs/assets/relkb-intro.mp4) (with sound and captions; the voice is synthetic).</sub>
+A 2-minute introduction (with sound and captions; the voice is synthetic):
+
+https://github.com/user-attachments/assets/72064221-7f89-4c29-ba13-fd0993418d2f
 
 ## What it looks like
 
