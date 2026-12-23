@@ -394,6 +394,21 @@ def test_a_document_number_does_not_hit_a_claim_about_another_document(kb: Knowl
     assert ids(kb.search(CALLER, "doc:d3").text) == ["c1"]
 
 
+def test_words_added_to_a_url_or_a_document_number_keep_its_claim_a_hit(kb: KnowledgeBase) -> None:
+    kb.remember(CALLER, fact("返品の決まりは https://example.com/faq にある"))
+    kb.remember(CALLER, fact("経緯は doc:d12 に書いた"))
+    kb.remember(CALLER, fact("料金は月 100 円"))
+
+    for query, claim in (
+        ("https://example.com/faq の料金", "c1"),
+        ("https://example.com/faq?hl=ja", "c1"),
+        ("doc:d12 の続き", "c2"),
+    ):
+        text = kb.search(CALLER, query).text
+        assert ids(text)[0] == claim, query
+        assert not text.startswith("当たり（"), query
+
+
 def test_a_name_or_a_version_finds_every_claim_that_writes_it(kb: KnowledgeBase) -> None:
     kb.remember(CALLER, fact("acme/notes-app は、ノートを整理するスキルの集まりである"))
     kb.remember(CALLER, fact("名前の似た notes-app というパッケージは、別の作者が公開している"))

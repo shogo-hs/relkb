@@ -422,10 +422,10 @@ def test_words_that_only_look_inflected_are_left_alone(word: str) -> None:
         ("what is it", ["what", "is", "it"]),
         ("顧客の型は何か", ["顧客", "客の", "の型", "型は", "は何", "何か"]),
         ("1.2.0", ["1qdq2qdq0"]),
-        # URL の頭と、文書の番号の頭は、どの URL・どの番号にも付くので数えない
-        ("https://example.com/faq", ["exampleqdqcomqlqfaq"]),
-        ("ＨＴＴＰ：//example.com の料金", ["exampleqdqcom", "の料", "料金"]),
-        ("doc:d12", ["d12"]),
+        # URL の頭と、文書の番号の頭は、どの URL・どの番号にも付くので数えず、その分は URL と番号を 2 回数える
+        ("https://example.com/faq", ["exampleqdqcomqlqfaq", "exampleqdqcomqlqfaq"]),
+        ("ＨＴＴＰ：//example.com の料金", ["exampleqdqcom", "の料", "料金", "exampleqdqcom"]),
+        ("doc:d12 の続き", ["d12", "の続", "続き", "d12"]),
         # URL や番号の形でなければ、ふつうの語
         ("http:// と https:// の違い", ["http", "と", "https", "の違", "違い"]),
         ("Streamable HTTP", ["streamabl", "http"]),
@@ -442,7 +442,11 @@ def test_search_terms_split_a_url_without_the_parts_every_url_has() -> None:
         *["wwwqdqexampleqdqcoqdqjpqlqfaqqlqv1qdq2", "exampl", "co", "faq", "v1", "2"],
         "料金",
     ]
-    assert search_terms("http://localhost:8080/faq", parts=True) == ["localhost", "8080", "faq"]
+    assert search_terms("http://localhost/faq", parts=True) == [
+        "localhostqlqfaq",
+        "localhost",
+        "faq",
+    ]
     # URL でなければ、部品だけにする
     assert search_terms("www.example.com/faq", parts=True) == ["www", "exampl", "com", "faq"]
 

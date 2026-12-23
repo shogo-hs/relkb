@@ -23,7 +23,7 @@ _SEGMENT = re.compile(
 _PART = re.compile(rf"{_LETTER}+")
 # 探すときの区切り。URL の頭（`https://`）と文書の番号の頭（`doc:d12` の `doc:`）は、どの URL・どの番号にもあり、
 # 数えるとそれだけで半分に届くので、語にしない（後ろに字が続かなければ、ふつうの語として扱う）
-_ASKED = re.compile(r"(?:(?P<url>https?://)|doc:(?=d\d))?" + _SEGMENT.pattern)
+_ASKED = re.compile(r"(?P<head>https?://|doc:(?=d\d))?" + _SEGMENT.pattern)
 # 版の頭の v。数が 2 つだけの版（v0.5）は小数（0.5 秒）と見分けがつかないので、問いからは 3 つ以上の版だけで落とす
 _VERSION = re.compile(rf"(?<!{_LETTER})v(?=\d+\.\d)")
 _LONG_VERSION = re.compile(rf"(?<!{_LETTER})v(?=\d+\.\d+\.\d)")
@@ -183,26 +183,31 @@ def query_tokens(text: str) -> list[str]:
 
 
 def search_terms(text: str, *, parts: bool = False) -> list[str]:
-    """探すための語を返す。`query_tokens` と同じ粗い語から、よくある語と URL の頭を外し、語形をそろえる。
+    """探すための語を返す。`query_tokens` と同じ粗い語から、よくある語と版の頭の v を外し、語形をそろえる。
 
     Args:
         text: 探す言葉。
-        parts: 真なら、記号でつながった語（`gpt-5.2`）を部品に分ける。
+        parts: 真なら、記号でつながった語（`gpt-5.2`）を部品に分ける。URL は、つないだ 1 語も残す。
 
     Returns:
         語形をそろえた語。同じ語は 1 つにまとめる。よくある語しか無い問いでは、外さずに使う。
+        部品に分けないときの URL と文書の番号は、頭（`https://`・`doc:`）を落とす代わりに、2 回入れる。
     """
     tokens: list[str] = []
+    named: list[str] = []
     for match in _ASKED.finditer(_folded(text)):
         run, word = match["run"], match["word"]
         if run:
             tokens += _pairs(run) or [run]
-        elif not parts:
-            tokens.append(_joined(_LONG_VERSION.sub("", word)))
+        elif parts:
+            tokens += _url_parts(word) if match["head"] else _PART.findall(word)
         else:
-            tokens += _url_parts(word) if match["url"] else _PART.findall(word)
+            tokens.append(_joined(_LONG_VERSION.sub("", word)))
+            if match["head"]:
+                named.append(tokens[-1])
     kept = [token for token in tokens if token not in _STOP] or tokens
-    return list(dict.fromkeys(map(stem, kept)))
+    # 落とした頭の分も数えないと、言葉を添えた問い（`https://… の料金`）で、その URL を書いた主張が半分に届かない
+    return [*dict.fromkeys(map(stem, kept)), *dict.fromkeys(map(stem, named))]
 
 
 def stem(word: str) -> str:
@@ -251,7 +256,9 @@ def _url_parts(url: str) -> list[str]:
         つないだ 1 語と、部品の語。
     """
     host, _, path = url.partition("/")
-    names = host.removeprefix("www.").rpartition(".")[0]
+    host = host.removeprefix("www.")
+    # 点の無いホスト名（`localhost`）は、外すと名前が残らない
+    names = host.rpartition(".")[0] or host
     return [_joined(url), *_PART.findall(names), *_PART.findall(path)]
 
 
