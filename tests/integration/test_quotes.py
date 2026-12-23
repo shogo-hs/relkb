@@ -545,6 +545,36 @@ def test_edit_doc_counts_overlapping_places_as_two(kb: KnowledgeBase) -> None:
     assert reason(edit(kb, locator, old="あああ", new="い")) == "rejected: ambiguous"
 
 
+@pytest.mark.parametrize(
+    ("body", "old", "expected"),
+    [
+        ("the ﬁnal cut", "inal", "rejected: not_found"),  # 合字の中で始まる
+        ("bɔ\u0303 と読む", "bɔ", "rejected: not_found"),  # 印だけが残る
+        ("書いた か\u3099", "書いた か", "rejected: not_found"),
+        ("in " + "ﬁn " * 99 + "in", "in", "rejected: ambiguous"),
+        ("in " + "ﬁn " * 100 + "in", "in", "rejected: ambiguous"),
+        ("a" + "\u0301" * 101 + "xx", "x", "rejected: ambiguous"),
+    ],
+)
+def test_edit_doc_never_cuts_a_letter_or_misses_a_second_place(
+    kb: KnowledgeBase, body: str, old: str, expected: str
+) -> None:
+    locator = note(kb, body)
+
+    assert reason(edit(kb, locator, old=old, new="x")) == expected
+    assert kb.docs.body(1) == body
+
+
+def test_edit_doc_rewrites_whole_ligatures_and_text_after_a_long_run_of_marks(
+    kb: KnowledgeBase,
+) -> None:
+    marks = "\u0301" * 300
+    locator = note(kb, f"a{marks} the ﬁnal cut")
+
+    assert edit(kb, locator, old="final", new="first").ok
+    assert kb.docs.body(1) == f"a{marks} the first cut"
+
+
 def test_edit_doc_does_not_rewrite_an_original_or_a_missing_document(
     kb: KnowledgeBase, home: Home
 ) -> None:

@@ -1,4 +1,5 @@
 import time
+import tracemalloc
 
 import pytest
 
@@ -188,9 +189,10 @@ NBSP, ZWSP = "\u00a0", "\u200b"
         (f"of{ZWSP}f{ZWSP}ice", "office", 0, (0, 8)),
         ("ofice", "office", 0, None),
         ("ofﬁce", "oﬀice", 0, (0, 5)),  # 合字の切れ目は見分けない
-        ("the ﬁrst", "irst", 0, None),  # 合字の途中から始まる・途中で終わる所には当てない
-        ("ﬁn ﬁ", "f", 0, None),
-        ("ﬁn in", "in", 0, (3, 5)),
+        ("the ﬁrst", "irst", 0, (4, 8)),  # 合字の途中から始まる・途中で終わるなら、合字を丸ごと含む
+        ("ﬁn ﬁ", "f", 0, (0, 1)),
+        ("ﬁn in", "in", 1, (3, 5)),
+        ("ﬀ", "f", 1, None),
         # 印を重ねた 2 字の書き方と、1 字の書き方。位置は元の本文のまま
         ("un mode\u0300le", "modèle", 0, (3, 10)),
         ("un modèle", "mode\u0300le", 0, (3, 9)),
@@ -200,6 +202,13 @@ NBSP, ZWSP = "\u00a0", "\u200b"
         ("カイト", "ガイド", 0, None),
         ("ガイド", "ガイト", 0, None),  # 印を分けて書いた字も、印の手前で切らない
         (f"か{ZWSP}゙く", "がく", 0, (0, 4)),
+        ("ﬁ\u0301n", "fín", 0, (0, 3)),
+        ("fín", "ﬁ\u0301n", 0, (0, 3)),
+        ("bɔ\u0303 と", "bɔ", 0, (0, 3)),  # 1 字にまとまらない印の手前で終わるなら、印も含む
+        # 印の長い続きでも、後ろの位置がずれない
+        ("a" + "\u0301" * 100 + "xx", "x", 0, (101, 102)),
+        ("a" + "\u0301" * 101 + "xx", "x", 0, (102, 103)),
+        ("a" + "\u0301" * 301 + "x", "x", 0, (302, 303)),
         ("がかが", "が", 1, (2, 3)),
         ("a  b", " b", 0, (1, 4)),
         ("a  b", " b", 2, None),  # 空白の続きの途中からは当てない
@@ -222,6 +231,25 @@ def test_quote_in_looks_within_one_line_and_allows_look_alike_spaces() -> None:
     # 改行をまたがず、改行を含む引用は当たらない
     assert not quote_in(body, "前置き Table II")
     assert not quote_in(body, "前置き\nTable")
+
+
+@pytest.mark.parametrize(
+    ("body", "quote", "expected"),
+    [
+        ("書いた か\u3099", "書いた か", False),  # 2 字で書いた「が」の印の手前では切らない
+        ("書いた が", "書いた か", False),
+        ("書いた か\u3099", "書いた が", True),
+        ("書いた か\u3099\n書いた か", "書いた か", True),
+        ("the ﬁle was deleted", "ile was deleted", True),  # 画面で読める字の並びで見る
+        ("ﬁ\u0301n", "fín", True),
+        (f"a{ZWSP}b", ZWSP, True),
+        ("ab", ZWSP, False),
+    ],
+)
+def test_quote_in_agrees_with_locate(body: str, quote: str, expected: bool) -> None:
+    assert quote_in(body, quote) is expected
+    assert quote_in(body, quote, new=True) is expected
+    assert (locate(body, quote) is not None) is expected
 
 
 def test_quotes_taken_from_glued_or_spaced_cells_still_match_a_tabbed_row() -> None:
@@ -430,7 +458,7 @@ def test_a_quote_that_starts_with_a_space_is_quick_to_check() -> None:
     [
         ("a" * 100_000, "a" * 10_000 + "b"),
         ("’" * 100_000, "'" * 10_000 + "b"),
-        ("ﬁ" * 50_000, "i" + "fi" * 5_000),
+        ("ﬁ" * 50_000, "i" + "fi" * 5_000 + "b"),
         ("が" * 50_000 + f"か{ZWSP}い" + "が" * 50_000, "が" * 50_001),
         ("é" * 50_000, "é" * 10_000 + "e"),
         (f" {ZWSP}" * 50_000, " á̱bcdefgh"),
@@ -444,6 +472,16 @@ def test_a_long_run_of_the_same_characters_is_quick_to_check(text: str, needle: 
 
     assert locate(text, needle) is None
     assert time.process_time() - started < 2
+
+
+def test_a_long_run_of_blanks_is_not_kept_in_memory() -> None:
+    tracemalloc.start()
+    try:
+        for n in range(5):
+            assert locate(" " * (1_000_000 + n) + "x", "x") is not None
+        assert tracemalloc.get_traced_memory()[0] < 1_000_000
+    finally:
+        tracemalloc.stop()
 
 
 def test_a_match_at_the_end_of_a_long_run_is_quick_to_find() -> None:

@@ -2,9 +2,11 @@
 
 import functools
 import re
+import unicodedata
 from array import array
 from collections.abc import Iterable
 from decimal import Decimal
+from typing import Literal
 
 from relkb.domain.services.rules import MAX_LOCATOR, MAX_NAME, Problem, shown
 from relkb.domain.value_objects.names import (
@@ -34,19 +36,17 @@ MAX_BODY_BYTES = 1024 * 1024
 # 本文と照合する引用の下限の字数（ADR 0025）。短い引用は、どの文書のどこにでも当たる。仮の値で、使って決める
 MIN_QUOTE = 10
 # 本文と比べるときに見分けない字（ADR 0025）。空白の仲間のうち改行でないもの（U+00A0・U+2009・U+3000 など）と、
-# 幅の無い書式文字（U+00AD・U+200B〜U+200F・向きの指定・U+2060〜U+2064・U+FEFF）
+# 幅の無い書式文字（U+00AD・U+034F・U+200B〜U+200F・向きの指定・U+2060〜U+2064・U+FEFF）
 _BLANK = r"[^\S\n]"
-_HIDDEN = "[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]"
-# 空白の仲間の続きと、幅の無い書式文字を挟んだ続き
-_GAP = rf"{_BLANK}(?:{_BLANK}|{_HIDDEN})*"
+_HIDDEN = "[\u00ad\u034f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]"
+# 本文を、空白の仲間の続き（幅の無い書式文字を挟んだものも）と、それ以外の 1 字に分ける
+_LETTER = re.compile(rf"({_BLANK}(?:{_BLANK}|{_HIDDEN})*+)|.", re.DOTALL)
 # 合字（PDF から取り出した本文に多い）をばらの字に、向きや長さだけが違う引用符とダッシュを ' と " と - に直す表。英語の
 # ページは曲がった引用符が普通で、エージェントは ' と " と - に直して写す
 _PLAIN = {"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl"} | {
     char: group[0] for group in ("'‘’ʼ", '"“”', "-‐‑‒–—―−") for char in group[1:]
 }
 _FANCY = re.compile(f"[{''.join(_PLAIN)}]")
-# locate が、当たった所を確かめ直す回数の上限。確かめて外れるのは、合字の途中から始まる・途中で終わる所だけ
-_TRIES = 100
 
 
 def doc_locator(number: int) -> str:
@@ -248,11 +248,16 @@ def body_lines(body: str) -> list[str]:
     return body.removesuffix("\n").split("\n")
 
 
+def _unify_marks(text: str, form: Literal["NFC", "NFD"]) -> str:
+    """重ねる印の書き方をそろえる。unify が印の長い続きに挟む字（U+034F）は除く。"""
+    return unify(text, form).replace("\u034f", "")
+
+
 def _fold(text: str) -> str:
     """見分けのつかない字どうしが同じになる形にそろえる（ADR 0025）。時間は長さに比例する。"""
     if not text.isascii():
-        text = unify(re.sub(_HIDDEN, "", text), "NFC")
-        text = _FANCY.sub(lambda char: _PLAIN[char[0]], text)
+        text = _FANCY.sub(lambda char: _PLAIN[char[0]], re.sub(_HIDDEN, "", text))
+        text = _unify_marks(text, "NFC")
     # 普通の空白 1 つだけの所は、そのままでよいので当てない（ほとんどの空白がこれで、当てると遅い）
     return re.sub(rf"[^\S\n ]{_BLANK}*| {_BLANK}+", " ", text)
 
@@ -264,16 +269,21 @@ _key = functools.lru_cache(maxsize=1)(_fold)
 @functools.lru_cache(maxsize=4096)
 def _width(char: str) -> int:
     """そろえて NFD にしたときの、1 字の字数。"""
-    return len(unify(_fold(char), "NFD"))
+    return len(_unify_marks(_fold(char), "NFD"))
 
 
 def _origins(text: str) -> array[int]:
     """そろえて NFD にした本文の 1 字ごとに、元の位置を返す。最後に本文の長さを足す。"""
     at = array("I")
-    for part in re.finditer(rf"{_GAP}|.", text, re.DOTALL):
-        at.extend([part.start()] * _width(part[0]))
+    for letter in _LETTER.finditer(text):
+        at.extend([letter.start()] * (1 if letter[1] else _width(letter[0])))
     at.append(len(text))
     return at
+
+
+def alike(text: str, other: str) -> bool:
+    """2 つの文字列が、見分けのつかない字の違いを除いて同じかを返す（比べ方は locate）。"""
+    return _fold(text) == _fold(other)
 
 
 def locate(text: str, needle: str, start: int = 0) -> tuple[int, int] | None:
@@ -290,8 +300,9 @@ def locate(text: str, needle: str, start: int = 0) -> tuple[int, int] | None:
         start: 探し始める位置（字の数）。
 
     Returns:
-        当たった範囲の始まりと終わり（text の中の字の位置）。無ければ None。合字の途中から始まる・途中で終わる所には
-        当てない。needle が幅の無い書式文字だけなら、そのままの一致で探す（飛ばすと空になり、どこにでも当たるため）。
+        当たった範囲の始まりと終わり（text の中の字の位置）。無ければ None。合字の途中から始まる・途中で終わるときと、
+        重ねる印の手前で終わるときは、その字を丸ごと含む（範囲が needle と同じかは alike で確かめる）。needle が
+        幅の無い書式文字だけなら、そのままの一致で探す（飛ばすと空になり、どこにでも当たるため）。
     """
     key = _key(needle)
     if not key:
@@ -299,18 +310,16 @@ def locate(text: str, needle: str, start: int = 0) -> tuple[int, int] | None:
         return None if found < 0 else (found, found + len(needle))
     folded = _fold(text)
     found = folded.find(key, len(_fold(text[:start])))
-    at = _origins(text) if found >= 0 else array("I")
-    for _ in range(_TRIES):
-        if found < 0:
-            break
-        # 印を重ねた字は 1 字にまとまっているので、1 字ずつ元の位置に戻せる NFD の字数に直す
-        head = len(unify(folded[:found], "NFD"))
-        tail = head + len(unify(key, "NFD"))
-        first, last = at[head], at[tail] if key.endswith(" ") else at[tail - 1] + 1
-        if _fold(text[first:last]) == key:
-            return first, last
-        found = folded.find(key, found + 1)
-    return None
+    if found < 0:
+        return None
+    # NFD の字数は、1 字ずつの字数を足したものになるので、元の位置に戻せる
+    first = len(_unify_marks(folded[:found], "NFD"))
+    last = first + len(_unify_marks(key, "NFD"))
+    at = _origins(text)
+    end = at[last] if key.endswith(" ") else at[last - 1] + 1
+    while unicodedata.combining(text[end : end + 1] or " "):
+        end += 1
+    return at[first], end
 
 
 def quote_in(body: str, quote: str, *, new: bool = False) -> bool:
@@ -328,11 +337,19 @@ def quote_in(body: str, quote: str, *, new: bool = False) -> bool:
     Returns:
         どれかの行が引用を含めば真（比べ方は locate）。行は改行（LF）だけで切るので、改行を含む引用は当たらない。
     """
-    return "\n" not in quote and (
-        quote in body
-        or (bool(key := _key(quote)) and key in _fold(body))
-        or (not new and quote in body.replace("\t", ""))
+    key = _key(quote)
+    if not key:
+        return quote in body
+    # そのままで当たる行があれば、その行をそろえるだけで済む（本文の全体をそろえるのは遅い）
+    at = body.find(quote)
+    line = body[body.rfind("\n", 0, at) + 1 :].partition("\n")[0] if at >= 0 else ""
+    hit = (
+        key in _fold(line)
+        or key in _fold(body)
+        or (not new and "\t" in body and key in _fold(body.replace("\t", "")))
     )
+    # 改行を先に見ると、長い引用を 1 行ずつに当てるとき、行ごとに引用の長さの時間がかかる
+    return hit and "\n" not in quote
 
 
 def unify_newlines(text: str) -> str:
