@@ -133,7 +133,8 @@ class SearchClaims:
         if scope is not None and not strong and not offset:
             # 範囲が合わないだけのときに、前に調べた結果が「無い」と読ませない。1 行目のすぐ下（資料の外）に書く
             _, outside, _ = self._by_words(query, lambda claim: keep(claim, None), 0, _ALL_HITS)
-            lines[1:1] = self._scope_note(scope, outside, empty=not page)
+            active = any(claim.closed_at is None for claim, _ in page)
+            lines[1:1] = self._scope_note(scope, outside, active=active)
         if len(all_terms) > _MAX_TERMS:
             # 黙って切ると、後ろの語でしか当たらない主張を「無い」と読ませてしまう
             lines.append(
@@ -191,20 +192,20 @@ class SearchClaims:
             page, strong, total = self._split_page(split, first, keep, offset, limit)
         return page, strong, total
 
-    def _scope_note(self, scope: str, outside: int, *, empty: bool) -> list[str]:
+    def _scope_note(self, scope: str, outside: int, *, active: bool) -> list[str]:
         """範囲の中に当たりが無いときに、範囲のせいかどうかを知らせる行を作る。
 
         Args:
             scope: 絞った範囲。
             outside: 範囲を外したときの、全文検索の当たりの件数。
-            empty: 返す主張が 1 件も無ければ真。
+            active: 返す主張に、有効なものがあれば真。
 
         Returns:
             その範囲に有効な主張が無いことと、範囲を外したときの件数の行。
         """
         name = flat(scope)
         lines = []
-        if empty and not self._store.open_texts(scope):
+        if not active and not self._store.open_texts(scope):
             lines.append(tr(t"範囲「{name}」に有効な主張は 1 件も無い"))
         if outside:
             lines.append(tr(t"範囲「{name}」を外すと {outside} 件当たる（scope を省いて探し直す）"))

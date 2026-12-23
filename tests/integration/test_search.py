@@ -474,6 +474,13 @@ def test_claims_outside_the_scope_are_counted_like_any_search(kb: KnowledgeBase)
     assert kb.search(CALLER, "古い窓口", scope="窓口").text.splitlines()[1] == (
         "範囲「窓口」に有効な主張は 1 件も無い"
     )
+    # 語の一部が重なる閉じた主張が返るときも、有効な主張が無いことは知らせる
+    weak = kb.search(CALLER, "古い倉庫の場所", scope="窓口", include_closed=True).text.splitlines()
+    assert weak[0].startswith("当たり（")
+    assert weak[1:3] == [
+        "範囲「窓口」に有効な主張は 1 件も無い",
+        "範囲「窓口」を外しても当たりは無い",
+    ]
 
 
 def test_a_version_does_not_match_another_one_that_shares_its_digits(kb: KnowledgeBase) -> None:
