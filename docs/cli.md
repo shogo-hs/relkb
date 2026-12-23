@@ -16,7 +16,7 @@ Every tool that your agent can call over MCP is also a command. You do not need 
 
    relkb's messages and skills are in Japanese by default. Add `export RELKB_LANG=en` to your shell's startup file too, such as `~/.bashrc`, so that the commands your agent runs are in English.
 
-2. Tell your agent to use the commands. For Claude Code, add this to `~/.claude/CLAUDE.md`, together with the three lines from the [README](../README.en.md):
+2. Tell your agent to use the commands. For Claude Code, add this to `~/.claude/CLAUDE.md`, together with the three items from the [README](../README.en.md):
 
    ```markdown
    - Use relkb with `relkb call`, not over MCP. Run `relkb tools` first and read its output.
