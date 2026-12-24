@@ -1194,8 +1194,8 @@ def _ops_tools(kb: KnowledgeBase) -> list[tuple[Callable[..., ToolResult], dict[
         q: Annotated[
             str | None,
             Field(
-                description="絞る言葉。all は名前・対象・コマンド、failed と vocab は名前に含まれる文字、"
-                "steps と adopted は手順の全文検索"
+                description="絞る言葉。all は名前・対象・コマンド（全部の実行から探す）、failed と vocab は"
+                "名前に含まれる文字、steps と adopted は手順の全文検索"
             ),
         ] = None,
         env: Annotated[
@@ -1204,9 +1204,10 @@ def _ops_tools(kb: KnowledgeBase) -> list[tuple[Callable[..., ToolResult], dict[
         view: Annotated[
             str,
             Field(
-                description="何を読むか。all（いちばん新しい実行の操作を順に）・failed（ダメだった操作を"
-                "環境ごとに回数つきで）・steps（採否を決めていない手順）・adopted（採用済みの手順）・"
-                "vocab（登録済みの語彙）・repeats（何回も出ているステップ。スキルにする候補）"
+                description="何を読むか。all（いちばん新しい実行の操作を順に。q を渡すと、全部の実行から"
+                "当たる操作）・failed（ダメだった操作を環境ごとに回数つきで）・steps（採否を決めていない"
+                "手順）・adopted（採用済みの手順）・vocab（登録済みの語彙）・repeats（何回も出ている"
+                "ステップ。スキルにする候補）"
             ),
         ] = "all",
         limit: Annotated[int, Field(description="返す件数（整数。既定 20、最大 200）")] = 20,

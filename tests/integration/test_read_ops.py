@@ -134,6 +134,47 @@ def test_all_filters_runs_and_ops(store: RelateOpsStore, read: Any) -> None:
     assert read(task="無い業務") == ["当たる実行は無い"]
 
 
+@pytest.fixture
+def three_runs(store: RelateOpsStore) -> None:
+    """実行 3 本を入れる。deploy に当たる操作は、いちばん新しい r3 と、前の r1 に在る。"""
+    store.add_run(RUN, [op(1), op(2, command="ls deploy/app", ok=False, reason="r")])
+    second = replace(RUN, started_at="2026-11-24T10:00:00Z")
+    store.add_run(second, [op(3, command="ls docs")])
+    third = replace(RUN, env="mac", started_at="2026-11-24T11:00:00Z")
+    store.add_run(third, [op(4, name="Deploy する"), op(5), op(6, target="DEPLOY.md")])
+
+
+def test_all_with_q_finds_ops_in_every_run_newest_first(three_runs: None, read: Any) -> None:
+    r3 = "r3 見積 / mac（linux） / me / 2026-11-24T11:00:00Z から / ゴールに着いた / 操作 2 件"
+    r1 = "r1 見積 / pi（linux） / me / 2026-11-24T09:00:00Z から / ゴールに着いた / 操作 1 件"
+    o4 = "o4 #4 ✓ Deploy する a4.txt: echo 4 > a4.txt"
+    o6 = "o6 #6 ✓ ファイルを書く DEPLOY.md: echo 6 > a6.txt"
+    o2 = "o2 #2 ✗ ファイルを書く a2.txt: ls deploy/app"
+
+    assert content("\n".join(read(q="deploy"))) == [r3, o4, o6, r1, o2, "   理由: r"]
+    assert content("\n".join(read(q="deploy", env="pi"))) == [r1, o2, "   理由: r"]
+    # limit と offset は、実行ではなく当たった操作に効く。見出しの件数は、その実行で当たった全部
+    first = read(q="deploy", limit=1)
+    assert content("\n".join(first)) == [r3, o4]
+    assert first[-1] == "続きがある（残り 2 件。offset=1 で次を読む）"
+    rest = read(q="deploy", limit=2, offset=1)
+    assert content("\n".join(rest)) == [r3, o6, r1, o2, "   理由: r"]
+    assert not rest[-1].startswith("続き")
+
+
+def test_all_with_q_that_misses_tells_how_many_runs_were_read(three_runs: None, read: Any) -> None:
+    assert read(q="無い語") == ["当たる操作は無い（実行 3 本を見た）"]
+    assert read(q="無い語", env="mac") == ["当たる操作は無い（実行 1 本を見た）"]
+    assert read(q="deploy", task="無い業務") == ["当たる実行は無い"]
+
+
+@pytest.mark.parametrize("q", [None, "", " "])
+def test_all_without_a_word_reads_only_the_newest_run(
+    three_runs: None, read: Any, q: str | None
+) -> None:
+    assert [line.split()[0] for line in content("\n".join(read(q=q)))] == ["r3", "o4", "o5", "o6"]
+
+
 def test_lists_are_paged(store: RelateOpsStore, read: Any) -> None:
     store.add_run(RUN, [op(i) for i in range(1, 6)])
 
@@ -530,6 +571,7 @@ def test_filters_that_miss_are_told_in_english(
     store.add_run(RUN, [op(1, ok=False, reason="r")])
     store.add_vocab([Vocab("grep", "read", "", "")])
 
+    assert read(q="deploy") == ["No matching operations (searched 1 run(s))"]
     assert read(view="vocab", q="deploy") == ["No matching vocabulary (1 without the filters)"]
     assert read(view="failed", q="deploy") == [
         "No matching failed operations (1 without the filters)"

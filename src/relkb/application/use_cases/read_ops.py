@@ -1,5 +1,6 @@
 """操作の記録と手順を読む。view ごとに、操作・ダメだった操作・下書き・採用済み・語彙・繰り返しを返す。"""
 
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
@@ -188,28 +189,38 @@ class ReadOps:
         return wrap(lines)
 
     def _all(self, request: ReadOpsRequest, today: date) -> list[str]:
-        """いちばん新しい実行（業務と環境で絞る）の操作を、順番どおりに返す。
+        """いちばん新しい実行の操作を、順番どおりに返す。q があれば、全部の実行から当たる操作を返す。
 
         Args:
-            request: 入力。q は名前・対象・コマンドに含まれる文字で絞る。
+            request: 入力。業務と環境で実行を絞る。q は名前・対象・コマンドに含まれる文字で操作を絞る。
             today: 今日（使わない。view の関数の形をそろえるため）。
 
         Returns:
-            実行の 1 行と、操作 1 件 1 行（ダメだった操作は理由の行つき）。
+            新しい実行から順に、実行の 1 行と、操作 1 件 1 行（ダメだった操作は理由の行つき）。
         """
-        runs = self._store.runs(task=request.task, env=request.env, limit=1)
+        needle = normalize_name(request.q or "")
+        runs = self._store.runs(task=request.task, env=request.env, limit=None if needle else 1)
         if not runs:
             return [tr("当たる実行は無い")]
-        ops = self._store.ops(runs[0].id)
-        if request.q is not None:
-            needle = normalize_name(request.q)
-            ops = [o for o in ops if needle in normalize_name(f"{o.name} {o.target} {o.command}")]
-        page, more = _page(ops, request)
-        lines = [_run_line(runs[0], len(ops))]
-        for found in page:
-            lines.append(_op_line(found))
-            if not found.ok:
-                lines.append(tr(t"   理由: {flat(found.reason)}"))
+        found = [
+            (run.id, o)
+            for run in runs
+            for o in self._store.ops(run.id)
+            if needle in normalize_name(f"{o.name} {o.target} {o.command}")
+        ]
+        if needle and not found:
+            return [tr(t"当たる操作は無い（実行 {len(runs)} 本を見た）")]
+        totals = Counter(run_id for run_id, _ in found)
+        page, more = _page(found, request)
+        lines = []
+        for run in runs:
+            ops = [o for run_id, o in page if run_id == run.id]
+            if ops or not needle:
+                lines.append(_run_line(run, totals[run.id]))
+            for o in ops:
+                lines.append(_op_line(o))
+                if not o.ok:
+                    lines.append(tr(t"   理由: {flat(o.reason)}"))
         return wrap(lines) + more
 
     def _failed(self, request: ReadOpsRequest, today: date) -> list[str]:
