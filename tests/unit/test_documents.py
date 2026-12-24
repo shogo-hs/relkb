@@ -545,11 +545,40 @@ def test_mentioned_urls_drops_trailing_marks_and_unpaired_brackets(
     assert mentioned_urls(body) == expected
 
 
-def test_mentioned_urls_does_not_hang_on_many_brackets() -> None:
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("[https://example.com/a](https://example.com/b)", {"a](https://example.com/b)", "a", "b"}),
+        ("**https://example.com/a**", {"a**", "a"}),
+        ("**[天気](https://example.com/a)**", {"a)**", "a"}),
+        ("*出典: https://example.com/a*", {"a*", "a"}),
+        ("|https://example.com/a|次の欄|", {"a|", "a"}),
+        ("~~https://example.com/a~~", {"a~~", "a"}),
+        ("https://example.com/a,https://example.com/b", {"a,https://example.com/b", "a", "b"}),
+        # リンクの閉じ括弧の後ろに、空白を置かずに字が続く形
+        ("_[天気](https://example.com/a)_", {"a)_", "a"}),
+        (
+            "[1](https://example.com/a)[2](https://example.com/b)",
+            {"a)[2](https://example.com/b", "a", "b"},
+        ),
+        # 短い形にも、句読点と閉じ括弧の決まりを当てる
+        ("**https://example.com/wiki/A_(b).**", {"wiki/A_(b).**", "wiki/A_(b)"}),
+        # `*` は本物の URL の中にも出るので、短い形に置き換えない
+        ("https://example.com/1*abc.png", {"1*abc.png", "1"}),
+    ],
+)
+def test_mentioned_urls_also_reads_the_url_before_a_markdown_mark(
+    body: str, expected: set[str]
+) -> None:
+    assert mentioned_urls(body) == {f"https://example.com/{path}" for path in expected}
+
+
+@pytest.mark.parametrize("tail", [")" * 200_000, "**" * 100_000, "(" * 200_000, "](" * 100_000])
+def test_mentioned_urls_does_not_hang_on_many_brackets_or_marks(tail: str) -> None:
     # 1 字外すたびに括弧を数え直すと、時間が字数の 2 乗で延びる（20 万字で 20 秒を超える）
     started = time.process_time()
 
-    assert mentioned_urls("https://example.com/a" + ")" * 200_000) == {"https://example.com/a"}
+    assert "https://example.com/a" in mentioned_urls("https://example.com/a" + tail)
     assert time.process_time() - started < 2
 
 

@@ -313,6 +313,16 @@ def test_a_note_mentioning_an_original_in_another_form_is_counted(
     assert "d2 は まとめ d3 から引かれている" in reply.text
 
 
+def test_a_note_with_the_same_words_as_a_given_original_is_not_counted(kb: KnowledgeBase) -> None:
+    bundle(kb)
+    assert kb.write_doc(CALLER, "渡された資料", PAGE, "議事録").ok
+    cite(kb, 2, "doc:d3")
+    # 取得元が URL でない原文は、ふつうの言葉と見分けがつかない。まとめからは `doc:d3` で指す
+    assert kb.write_doc(CALLER, "ほかのまとめ", "来週から議事録の書き方を変える\n").ok
+
+    assert propose(kb, docs=("doc:d1", "d2", "d3")).ok
+
+
 def test_an_original_whose_other_version_is_cited_from_outside_is_refused(
     kb: KnowledgeBase,
 ) -> None:
@@ -586,6 +596,25 @@ def test_cited_or_given_originals_are_not_candidates(kb: KnowledgeBase, clock: F
     # 旧版が番号で引かれている取得元・渡された本文だけの取得元・まとめに書かれた原文は外れ、
     # 渡された本文の版はサーバーが取った版と同じ取得元でも候補にしない
     assert candidates(kb) == [8]
+
+
+def test_originals_written_in_a_note_are_not_candidates_whatever_follows_the_url(
+    kb: KnowledgeBase, clock: FakeClock
+) -> None:
+    pages = [*(f"https://example.com/{n}" for n in range(1, 9)), "https://example.com/wiki/日本語"]
+    for page in [*pages, "https://example.com/wiki/英語", "https://example.com/unwritten"]:
+        fetched(kb, page)
+    note = (
+        "[https://example.com/1](https://example.com/1) と **https://example.com/2** を見た\n"
+        "|https://example.com/3|次の欄|\n~~https://example.com/4~~\n"
+        "https://example.com/5,https://example.com/6\n_[題](https://example.com/7)_\n"
+        "https://example.com/8 を見た。https://example.com/wiki/日本語を見た\n"
+    )
+    assert kb.write_doc(CALLER, "まとめ", note).ok
+    clock.now += 8 * DAY
+
+    # 本文のどこにも書かれていない 2 本だけが残る
+    assert candidates(kb) == [10, 11]
 
 
 def test_a_sweep_fixes_the_candidates_into_one_proposal(

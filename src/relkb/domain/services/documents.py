@@ -27,6 +27,9 @@ _DOC_ID = re.compile(r"(?:doc:)?d([1-9][0-9]{0,8})")
 _MENTION = re.compile(r"doc:d([1-9][0-9]{0,8})(?![0-9])")
 _URL = re.compile(r"https?://(?:(?![<>\"'`])[\x21-\x7e])+", re.IGNORECASE)
 _URL_TAIL = ".,;:!?]}'\""
+# URL のすぐ後ろに Markdown の記号や別の URL が続くとき、その手前までの短い形。`*` や `,` は本物の URL の中にも出るので、
+# 上の読み方を置き換えずに、両方を使う
+_SHORT_URL = re.compile(r"https?://(?:(?!\]\(|~~|,https?://)[^()*|]|\([^()]*\))+", re.IGNORECASE)
 # 頭の `doc:` を忘れた出所（ファイルのパスや URL と取り違えないよう、`d` と数字だけのもの）
 _BARE = re.compile(r"d[0-9]+")
 MAX_TITLE = MAX_NAME
@@ -160,6 +163,9 @@ def mentioned_docs(body: str) -> set[int]:
 def mentioned_urls(body: str) -> set[str]:
     """まとめの本文に書かれた URL を、原文の取得元と同じ形にそろえて返す（ADR 0038）。
 
+    どこまでが URL かは、Markdown の記号が続くと決められない。書かれているのに見落とすと原文が消えるので、
+    迷うときは、長い形と、記号の手前で切った短い形の両方を返す。
+
     Args:
         body: まとめの本文。
 
@@ -168,15 +174,13 @@ def mentioned_urls(body: str) -> set[str]:
     """
     found = set()
     for match in _URL.finditer(body):
-        url = match[0]
-        end, extra = len(url), url.count(")") - url.count("(")
-        while end and (url[end - 1] in _URL_TAIL or (url[end - 1] == ")" and extra > 0)):
-            end -= 1
-            extra -= url[end] == ")"
-        url = url[:end]
-        if is_url(url):
-            found.add(clean_origin(url))
-    return found
+        for url in (match[0], *_SHORT_URL.findall(match[0])):
+            end, extra = len(url), url.count(")") - url.count("(")
+            while end and (url[end - 1] in _URL_TAIL or (url[end - 1] == ")" and extra > 0)):
+                end -= 1
+                extra -= url[end] == ")"
+            found.add(url[:end])
+    return {clean_origin(url) for url in found if is_url(url)}
 
 
 def parse_doc_id(value: str) -> int | None:

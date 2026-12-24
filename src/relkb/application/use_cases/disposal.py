@@ -1274,8 +1274,8 @@ def _references(
     """文書ごとに、それを引いている主張か、本文に書いているまとめを 1 つ返す。
 
     主張の出所は `transfer.cited_by` と同じに読む（`doc:d<番号>` とその文書、URL とその取得元の原文の全部の版）。
-    まとめの本文は、`doc:d<番号>`（全角・大文字もそろえる）と、URL（取得元の形にそろえる）を見る。読めない本文は
-    何も書いていないと読むので、消す前に別に断る（_unreadable）。
+    まとめの本文は、`doc:d<番号>`（全角・大文字もそろえる）と、URL（取得元の形にそろえる）を見る。ASCII でない字を
+    含む URL は、そのまま入っているかで見る。読めない本文は何も書いていないと読むので、消す前に別に断る（_unreadable）。
 
     Args:
         snapshot: 保存先の中身（閉じた主張も含む）。
@@ -1292,11 +1292,15 @@ def _references(
         if claim.id not in claims:
             for n in cited_by((locators.get(cite.source, "") for cite in claim.cites), docs):
                 refs.setdefault(n, f"c{claim.id}")
+    # 日本語の URL は、続く地の文との境目が分からず、本文から読み取れない
+    metas = (docs.meta(n) for n in docs.originals())
+    wide = {m.origin for m in metas if m and not m.origin.isascii() and is_url(m.origin)}
     for note in docs.notes():
         if note not in numbers:
             body = docs.body(note) or ""
-            urls = (n for url in mentioned_urls(body) for n in docs.by_origin(url))
-            for n in sorted({*mentioned_docs(body), *urls}):
+            origins = mentioned_urls(body) | {origin for origin in wide if origin in body}
+            written = (n for origin in origins for n in docs.by_origin(origin))
+            for n in sorted({*mentioned_docs(body), *written}):
                 refs.setdefault(n, tr(t"まとめ d{note}"))
     return refs
 
