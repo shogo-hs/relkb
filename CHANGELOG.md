@@ -11,6 +11,7 @@ Entries before 0.5.0 are in Japanese. Numbers such as #97 in them refer to the p
 - Originals of papers that a note mentions only by arXiv number, such as `2401.00001` or `arXiv:2401.00001v2`, are no longer offered for cleanup as unused.
 - The same goes for originals whose URL or arXiv number appears only in the title of a note, or in a source that is not itself a URL, such as `command:curl https://example.com/a` or `arXiv:2401.00001`. `propose_disposal` also refuses these originals while the note or the claim stays.
 - `read_ops` with `view=steps` and `q` now compares each draft with every adopted procedure of the same task, not only with those that match `q`. Drafts that are nearly the same as an adopted procedure stay hidden, as they do without `q`.
+- `read_ops` with `view=steps` or `view=adopted` no longer fails with only `Error calling tool 'read_ops'` when `q` is empty or has no words to search for, such as `?`. An empty `q` now lists everything, as it does in the other views.
 
 ## 0.5.5 - 2026-12-24
 

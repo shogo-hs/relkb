@@ -423,16 +423,17 @@ class ReadOps:
         """業務と状態で絞った、置き換えられていない手順を返す。q があれば全文検索で絞る。
 
         Args:
-            request: 入力。
+            request: 入力。空の q は、ほかの見方と同じに、絞らないのと同じに扱う。
             state: 状態。
 
         Returns:
             作った日時の新しい順。
         """
         found = [p for p in self._store.procedures(task=request.task, state=state) if is_live(p)]
-        if request.q is None:
+        q = (request.q or "").strip()
+        if not q:
             return found
-        hits = set(self._store.search_procedures(search_terms(request.q), _SEARCH_FETCH))
+        hits = set(self._store.search_procedures(search_terms(q), _SEARCH_FETCH))
         return [p for p in found if p.id in hits]
 
 

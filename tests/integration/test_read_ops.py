@@ -507,6 +507,21 @@ def test_steps_and_adopted_filter_by_full_text(store: RelateOpsStore, read: Any)
     ]
 
 
+@pytest.mark.parametrize("view", ["steps", "adopted"])
+def test_an_empty_q_does_not_filter_and_a_q_without_words_finds_nothing(
+    store: RelateOpsStore, read: Any, view: str
+) -> None:
+    procedure(store, [step("見積書を作る")])
+    adopt(store, [step("請求書を送る")], task="経理")
+    everything = content("\n".join(read(view=view)))
+
+    for blank in ("", " \u3000"):
+        assert content("\n".join(read(view=view, q=blank))) == everything
+    (line,) = read(view=view, q="?")
+    assert line.startswith("当たる")
+    assert line.endswith("（絞らなければ 1 件）")
+
+
 def test_steps_with_q_hides_and_marks_the_same_drafts_as_without_it(
     store: RelateOpsStore, read: Any
 ) -> None:

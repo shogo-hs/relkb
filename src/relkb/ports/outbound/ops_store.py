@@ -260,7 +260,7 @@ class OpsStore(Protocol):
             limit: 取る件数の上限。
 
         Returns:
-            手順の id。同点は id の小さい順。
+            手順の id。同点は id の小さい順。語が無ければ空。
         """
         ...
 
