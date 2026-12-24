@@ -10,6 +10,7 @@ from .conftest import (
     FakeClock,
     content,
     fact,
+    ids,
     last_outcome,
     machine_zone,
     original,
@@ -187,14 +188,24 @@ def test_history_of_an_entity_stops_at_thirty_claims(kb: KnowledgeBase) -> None:
     kb.remember(CALLER, fact("1 番目の主張", about=[RELATE], scope="s1"))
     for number in range(2, 32):
         kb.remember(CALLER, fact(f"{number} 番目の主張", about=["relate"], scope=f"s{number}"))
+    assert kb.retire(CALLER, "c1", reason="やめた", valid_to="2026-11-25").ok
 
     lines = content(kb.history(CALLER, "e1").text)
 
     assert lines[1] == "この対象についての主張（閉じたものも含む。新しい順）: 30 件より多い"
     assert [line.split()[0] for line in lines[2:-1]] == [f"c{n}" for n in range(31, 1, -1)]
-    assert lines[-1] == "  新しい 30 件だけを出した。ほかは search に対象の名前を渡して探す"
+    assert lines[-1] == (
+        "  新しい 30 件だけを出した。ほかは search に対象の名前を渡して探す"
+        "（閉じたものも探すなら include_closed=true も渡す）"
+    )
     # 記録に残すのは、返した 30 件だけ（1 件多く取った分は入れない）
     assert kb.store.snapshot(with_calls=True).calls[-1].returned == tuple(range(2, 32))
+    # 案内のとおりに探せば、一覧に無い閉じた主張も出る
+    pages = [
+        kb.search(CALLER, "relate", include_closed=True, limit=20, offset=skip).text
+        for skip in (0, 20)
+    ]
+    assert {claim for page in pages for claim in ids(page)} == {f"c{n}" for n in range(1, 32)}
 
 
 def test_exactly_thirty_claims_are_listed_without_the_notice(

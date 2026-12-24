@@ -31,7 +31,7 @@ MESSAGES: dict[str, str] = {
     "   閉じた日時 {0} / 理由: {1}": "   closed at {0} / reason: {1}",
     "  - 以前: {0}（{1}。理由: {2}）": "  - previously: {0} ({1}; reason: {2})",
     "  {0}\n    根拠: {1}": "  {0}\n    bases: {1}",
-    "  新しい {0} 件だけを出した。ほかは search に対象の名前を渡して探す": "  Showing only the newest {0}. To find the rest, pass the entity name to search",
+    "  新しい {0} 件だけを出した。ほかは search に対象の名前を渡して探す（閉じたものも探すなら include_closed=true も渡す）": "  Showing only the newest {0}. To find the rest, pass the entity name to search (add include_closed=true to include closed claims)",
     " / 元の操作 ": " / from operations ",
     " / 当てる形: {0}": " / pattern: {0}",
     " / 期限 {0}": " / recheck by {0}",
