@@ -462,6 +462,26 @@ def test_a_document_number_does_not_hit_a_claim_about_another_document(kb: Knowl
     assert ids(kb.search(CALLER, "doc:d3").text) == ["c1"]
 
 
+def test_a_source_query_ignores_a_claim_that_only_shares_its_head(kb: KnowledgeBase) -> None:
+    kb.remember(CALLER, fact("料金は 1 person あたり月 10 ドルである"))
+    kb.remember(CALLER, fact("command パレットは Ctrl+K で開く"))
+    kb.remember(CALLER, fact("論文 arXiv 2401.12345 は、索引の大きさを測った"))
+
+    for query in ("person:山田", "ｐｅｒｓｏｎ：山田", "command:uptime", "command:/usr/bin/uptime"):
+        assert kb.search(CALLER, query).text == "当たる主張は無い", query
+    # 番号の前半（2401）が同じだけの、別の論文にも当てない
+    assert hits(kb.search(CALLER, "arxiv:2401.00001").text) == []
+    assert hits(kb.search(CALLER, "arxiv:2401.12345").text) == ["c3"]
+
+    # その人を出所にした主張が先頭で、名前を書いた主張がそのあとに続く
+    kb.remember(CALLER, fact("受付は山田さんが担当する"))
+    said = [{"locator": "person:山田", "quote": "会議は月曜にする"}]
+    kb.remember(CALLER, fact("会議は月曜に開く", sources=said))
+    assert ids(kb.search(CALLER, "person:山田").text) == ["c5", "c4"]
+    # 言葉を添えた問いでは、頭も数える。添えた言葉だけの主張（c5）は、半分に届かない
+    assert hits(kb.search(CALLER, "person:山田 会議").text) == []
+
+
 def test_words_added_to_a_url_or_a_document_number_keep_its_claim_a_hit(kb: KnowledgeBase) -> None:
     kb.remember(CALLER, fact("返品の決まりは https://example.com/faq にある"))
     kb.remember(CALLER, fact("経緯は doc:d12 に書いた"))

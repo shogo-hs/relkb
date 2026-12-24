@@ -23,6 +23,8 @@ _SEGMENT = re.compile(
 _PART = re.compile(rf"{_LETTER}+")
 # head: URL の頭（`https://`）と、文書の番号の頭（`doc:d12` の `doc:`）。後ろに字が続かなければ、ふつうの語として扱う
 _HEADED = re.compile(r"(?P<head>(?:git\+)?https?://|doc:(?=d\d))?" + _SEGMENT.pattern)
+# origin: 問いでだけ見る、出所の頭（人・流したコマンドと、番号の続く論文）。間に空白があれば、ふつうの語として扱う
+_ASKED = re.compile(rf"(?P<origin>(?:person|command):[^\w\s]*|arxiv:(?=\d))?(?:{_HEADED.pattern})")
 # 索引でも問いでも落とす、版の頭の v。数が 2 つだけの版（v0.5）は、小数（0.5 秒）と見分けがつかないので落とさない
 _LONG_VERSION = re.compile(rf"(?<!{_LETTER})v(?=\d+\.\d+\.\d)")
 # 索引に足す、語の中の版（`tool-1.2.3` の `1.2.3`・`v0.5` の `0.5`）。数が 2 つだけなら、v の付いたものだけを版とみなす。
@@ -239,24 +241,31 @@ def search_terms(text: str, *, parts: bool = False) -> list[str]:
 
     Args:
         text: 探す言葉。
-        parts: 真なら、記号でつながった語（`gpt-5.2`）を部品に分ける。URL は、つないだ 1 語も残す。
+        parts: 真なら、記号でつながった語（`gpt-5.2`）を部品に分ける。URL と、出所の頭に続く語は、
+            つないだ 1 語も残す。
 
     Returns:
         語形をそろえた語。同じ語は 1 つにまとめる。よくある語しか無い問いでは、外さずに使う。
         URL と文書の番号は、頭（`https`・`doc`）を外し、それを書いた印の 1 語を足す（`parts` が真なら足さない）。
+        ほかの出所の頭（`person`・`command`・`arxiv`）は、ほかの語が 1 つしか無いときと、`parts` が真のときに外す。
     """
+    origins: list[str] = []
     tokens: list[str] = []
-    for match in _HEADED.finditer(_folded(text)):
-        run, word, head = match["run"], match["word"], match["head"]
+    for match in _ASKED.finditer(_folded(text)):
+        run, word, head, origin = match["run"], match["word"], match["head"], match["origin"]
+        origins += _PART.findall(origin or "")
         if run:
             tokens += _pairs(run) or [run]
         elif parts:
+            tokens += [_joined(word)] if origin else []
             tokens += _url_parts(word) if head else _PART.findall(word)
         else:
             # 頭（https）はどの URL にもあり、数えるとそれだけで半分に届くので、その URL を書いた印に替える
             tokens += [_cited(word), _joined(_plain(word))] if head else [_joined(_plain(word))]
     kept = [token for token in tokens if token not in _STOP] or tokens
-    return list(dict.fromkeys(map(stem, kept)))
+    terms = list(dict.fromkeys(map(stem, kept)))
+    # ほかの語が 1 つだけだと、頭（person）だけで半分に届いて当たりになる
+    return terms if parts or len(terms) < 2 else list(dict.fromkeys([*origins, *terms]))
 
 
 def camel_names(terms: Sequence[str], texts: Iterable[str]) -> dict[str, list[str]]:

@@ -523,6 +523,18 @@ def test_words_that_only_look_inflected_are_left_alone(word: str) -> None:
         ("http:// と https:// の違い", ["http", "と", "https", "の違", "違い"]),
         ("Streamable HTTP", ["streamabl", "http"]),
         ("doc:deploy", ["doc", "deploy"]),
+        # 人・コマンド・論文の出所の頭は、ほかの語が 1 つだけなら数えない（よくある語でも、その 1 つで探す）
+        ("person:山田", ["山田"]),
+        ("ｐｅｒｓｏｎ：「山田」", ["山田"]),
+        ("person:Will", ["will"]),
+        ("command:./run.sh", ["runqdqsh"]),
+        ("arXiv:2401.00001", ["2401qdq00001"]),
+        ("person:山田 料金", ["person", "山田", "料金"]),
+        ("command:git status", ["command", "git", "status"]),
+        # 後ろにすぐ字が続かないものは、ふつうの語
+        ("person:", ["person"]),
+        ("command: uptime", ["command", "uptim"]),
+        ("arxiv:cs/0112017", ["arxiv", "csqlq0112017"]),
         # 版の頭ではない v は落とさない
         ("rev1.2.3", ["rev1qdq2qdq3"]),
     ],
@@ -545,6 +557,8 @@ def test_search_terms_split_a_url_without_the_parts_every_url_has() -> None:
     assert search_terms("https://github.com/acme/tool.git", parts=True) == [
         *["githubqdqcomqlqacmeqlqtoolqdqgit", "github", "acm", "tool"],
     ]
+    # 出所の頭も数えず、つないだ 1 語を残す（`2401` だけが同じ、別の論文を当たりにしない）
+    assert search_terms("arxiv:2401.00001", parts=True) == ["2401qdq00001", "2401", "00001"]
     # URL でなければ、部品だけにする
     assert search_terms("www.example.com/faq", parts=True) == ["www", "exampl", "com", "faq"]
 
