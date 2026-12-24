@@ -300,7 +300,8 @@ class ReadOps:
         names_of = cache(lambda number: [s.name for s in self._store.steps(number)])
         versions = self._store.procedures(task=request.task)
         adopted: dict[str, list[tuple[Procedure, list[str]]]] = {}
-        for p in self._live(request, "adopted"):
+        # 比べる相手は q で絞らない。絞ると、採用済みとほぼ同じ下書きが、比べる相手の無いものとして出る
+        for p in self._live(replace(request, q=None), "adopted"):
             adopted.setdefault(p.task, []).append((p, names_of(p.id)))
         shown: list[tuple[Procedure, list[Step], list[str]]] = []
         for p in self._live(request, "pending"):
@@ -422,16 +423,17 @@ class ReadOps:
         """業務と状態で絞った、置き換えられていない手順を返す。q があれば全文検索で絞る。
 
         Args:
-            request: 入力。
+            request: 入力。空の q は、ほかの見方と同じに、絞らないのと同じに扱う。
             state: 状態。
 
         Returns:
             作った日時の新しい順。
         """
         found = [p for p in self._store.procedures(task=request.task, state=state) if is_live(p)]
-        if request.q is None:
+        q = (request.q or "").strip()
+        if not q:
             return found
-        hits = set(self._store.search_procedures(search_terms(request.q), _SEARCH_FETCH))
+        hits = set(self._store.search_procedures(search_terms(q), _SEARCH_FETCH))
         return [p for p in found if p.id in hits]
 
 

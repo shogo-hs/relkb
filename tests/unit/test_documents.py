@@ -602,9 +602,53 @@ def test_an_origin_written_in_a_note_is_found_in_any_style(origin: str, body: st
     assert url_finder({origin, *others})(f"議事録から。{body}\n") == {origin}
 
 
+@pytest.mark.parametrize(
+    ("origin", "body"),
+    [
+        ("https://arxiv.org/abs/2401.00001", "GEPA（2401.00001）を読んだ"),
+        ("https://arxiv.org/abs/2401.00001", "arXiv:2401.00001"),
+        ("https://arxiv.org/abs/2401.00001", r"[arXiv 2401\.00001]"),
+        ("https://arxiv.org/abs/2401.00001", "2401.\u200b00001"),
+        # 版（v2）は見分けない
+        ("https://arxiv.org/abs/2401.00001", "arXiv 2401.00001v3 の 3 章"),
+        ("https://arxiv.org/pdf/2401.00001v2.pdf", "2401.00001"),
+        # 2014 年までの番号は、点の後ろが 4 桁
+        ("https://arxiv.org/html/1412.3555", "GRU（1412.3555）"),
+        # 2007 年までの番号。分野の書き方は 2 通りある
+        ("https://arxiv.org/abs/hep-th/9901001", "hep-th/9901001 を読んだ"),
+        ("https://arxiv.org/abs/math/0211159v1", "arXiv:math.DG/0211159"),
+        # 同じ論文の、別のページ
+        ("https://arxiv.org/pdf/2401.00001", "https://arxiv.org/abs/2401.00001"),
+        ("https://papers.example/2401.00001", "arXiv:2401.00001"),
+    ],
+)
+def test_a_paper_written_by_its_number_in_a_note_is_found(origin: str, body: str) -> None:
+    others = {"https://arxiv.org/abs/2401.00002", "https://arxiv.org/abs/hep-th/9901002"}
+    assert url_finder({origin, *others})(f"論文は {body}\n") == {origin}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "2401.000012",
+        "12401.00001",
+        "2401.0000",
+        "240100001",
+        "9901001",
+        "hep-th/99010012",
+        "01/9901001",
+    ],
+)
+def test_a_number_that_only_contains_the_number_of_a_paper_is_another_one(body: str) -> None:
+    papers = {"https://arxiv.org/abs/2401.00001", "https://arxiv.org/abs/hep-th/9901001"}
+    assert url_finder(papers)(f"値は {body} だった") == set()
+
+
 def test_every_origin_of_the_same_page_is_found() -> None:
     same = {"http://example.com/a", "https://example.com/a", "https://www.example.com/a/"}
     assert url_finder({*same, "https://example.com/b"})("https://example.com/a") == same
+    paper = {f"https://arxiv.org/{page}" for page in ("abs/2401.00001", "pdf/2401.00001v2")}
+    assert url_finder({*paper, "https://arxiv.org/abs/2401.00002"})("2401.00001") == paper
 
 
 @pytest.mark.parametrize(

@@ -498,8 +498,11 @@ class RelateOpsStore(RelateConnection):
             limit: 取る件数の上限。
 
         Returns:
-            手順の id。同点は id の小さい順（relate は同点の並びを決めていない）。
+            手順の id。同点は id の小さい順（relate は同点の並びを決めていない）。語が無ければ空（relate は空の
+            問いを断る）。
         """
+        if not terms:
+            return []
         rows = self._rows(
             "MATCH (p:Procedure) SEARCH p IN (FULLTEXT INDEX procedure_terms FOR $terms LIMIT $limit) "
             "SCORE AS score RETURN p.id AS id, score",

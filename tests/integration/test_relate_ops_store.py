@@ -432,6 +432,7 @@ def test_search_procedures_finds_japanese_words(store: RelateOpsStore) -> None:
     assert store.search_procedures(query_tokens("見積書を作る"), 10) == [1, 2]
     assert store.search_procedures(query_tokens("確認"), 10) == [1]
     assert store.search_procedures(query_tokens("存在しない語"), 10) == []
+    assert store.search_procedures([], 10) == []
 
 
 def test_failed_run_writes_nothing(store: RelateOpsStore, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -43,6 +43,9 @@ _BEFORE_QUERY = re.compile(r"(?<!/)/++\?")
 # 取得元と同じ字のすぐ後ろにあれば、別の（もっと長い）URL とみなすもの。英数字と、その前に挟まる記号。続くのが別の URL の
 # 始まりか、文字参照（2 回書き換えた HTML には、1 回戻しても残る）なら、前の URL はそこで終わっている
 _LONGER = re.compile(rf"(?:[/.?_-]|(?!{_ENTITY.pattern})&)*+(?!https?://)[0-9a-z]")
+# 論文の番号。arXiv の今の形（`2401.00001`）と、2007 年までの形（`hep-th/9901001`・`math.DG/0211159`）の数字のところ。
+# 前の字の決まりから書き始めると、長い本文で 5 倍ほど遅くなるので、数字を 1 つ読んでから確かめる
+_PAPER = re.compile(r"[0-9](?:(?<![0-9]{2})[0-9]{3}\.[0-9]{4,5}|(?<=[a-z]/[0-9])[0-9]{6})(?![0-9])")
 # 頭の `doc:` を忘れた出所（ファイルのパスや URL と取り違えないよう、`d` と数字だけのもの）
 _BARE = re.compile(r"d[0-9]+")
 MAX_TITLE = MAX_NAME
@@ -160,12 +163,12 @@ def doc_number(locator: str) -> int | None:
 
 
 def mentioned_docs(body: str) -> set[int]:
-    """まとめの本文に `doc:d<番号>` で書かれた文書の番号を返す（消してよいかを決めるのに使う。ADR 0038）。
+    """まとめなどの文に `doc:d<番号>` で書かれた文書の番号を返す（消してよいかを決めるのに使う。ADR 0038）。
 
     read_doc が受ける番号と同じく、全角半角と大文字小文字をそろえて読む（`ＤＯＣ：Ｄ１２` も `DOC:D12` も d12）。
 
     Args:
-        body: まとめの本文。
+        body: まとめの題と本文か、URL でない出所。
 
     Returns:
         番号。`doc:d12` の後ろに数字が続くもの（`doc:d1234567890`）は当てない。
@@ -174,30 +177,35 @@ def mentioned_docs(body: str) -> set[int]:
 
 
 def url_finder(origins: Iterable[str]) -> Callable[[str], set[str]]:
-    """原文の取得元のうち、まとめの本文に URL で書かれているものを探す関数を作る（ADR 0038）。
+    """原文の取得元のうち、まとめなどの文に URL か論文の番号で書かれているものを探す関数を作る（ADR 0038）。
 
     本文だけを見ても、どこまでが URL かは決められない（すぐ後ろに、地の文や Markdown の記号が続く）ので、取得元の
     ほうを本文に当てる。書かれているのに見落とすと原文が消えるので、別の URL と言い切れない書き方は、書かれている
-    ほうに数える。
+    ほうに数える。論文は番号だけで書くことが多いので、取得元の URL に入っている番号も当てる。
 
     Args:
         origins: 取得元。URL でないものは探さない（「議事録」など、ふつうの言葉と見分けがつかない）。
 
     Returns:
-        まとめの本文を渡すと、書かれている取得元を、渡されたときの形で返す関数。
+        文を渡すと、書かれている取得元を、渡されたときの形で返す関数。
     """
     known: defaultdict[str, set[str]] = defaultdict(set)
     # 本文に当ててみる長さ。ホスト名の最初の部分（`docs.example.com` の `docs`）ごとに分けて、試す数を減らす
     sizes: defaultdict[str, set[int]] = defaultdict(set)
+    papers: defaultdict[str, set[str]] = defaultdict(set)
     for origin in filter(is_url, origins):
         url = _url_form(clean_origin(origin)).partition("://")[2].removeprefix("www.")
         known[url].add(origin)
         sizes[_first_label(url)].add(len(url))
+        for number in _PAPER.findall(url):
+            papers[number].add(origin)
 
     def find(body: str) -> set[str]:
         found: set[str] = set()
         # 見えない字は、URL の中に混ざったのか、URL の終わりに置いたのかを決められないので、両方で読む
         for text in map(_url_form, {body, re.sub(_HIDDEN, "", body)}):
+            for number in papers.keys() & _PAPER.findall(text):
+                found |= papers[number]
             starts = {match.end() for match in _SCHEME.finditer(text)}
             starts |= {len(text) - match.end() for match in _BARE_HOST.finditer(text[::-1])}
             # `www.` の有無は見分けない。取得元からは落としてある
