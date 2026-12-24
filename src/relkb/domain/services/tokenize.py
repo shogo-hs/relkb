@@ -23,8 +23,12 @@ _SEGMENT = re.compile(
 _PART = re.compile(rf"{_LETTER}+")
 # head: URL の頭（`https://`）と、文書の番号の頭（`doc:d12` の `doc:`）。後ろに字が続かなければ、ふつうの語として扱う
 _HEADED = re.compile(r"(?P<head>(?:git\+)?https?://|doc:(?=d\d))?" + _SEGMENT.pattern)
-# origin: 問いでだけ見る、出所の頭（人・流したコマンドと、番号の続く論文）。間に空白があれば、ふつうの語として扱う
-_ASKED = re.compile(rf"(?P<origin>(?:person|command):[^\w\s]*|arxiv:(?=\d))?(?:{_HEADED.pattern})")
+# origin: 問いでだけ見る、出所の頭（人・流したコマンドと、番号の続く論文）。人の名前の前の空白は、あっても同じ出所に
+# なるので頭に含める。ほかは、間に空白があれば、ふつうの語として扱う
+_ASKED = re.compile(
+    r"(?P<origin>person:\W*|command:[^\w\s]*|arxiv:(?=(?:[a-z.-]+/)?\d))?"
+    rf"(?:{_HEADED.pattern})"
+)
 # 索引でも問いでも落とす、版の頭の v。数が 2 つだけの版（v0.5）は、小数（0.5 秒）と見分けがつかないので落とさない
 _LONG_VERSION = re.compile(rf"(?<!{_LETTER})v(?=\d+\.\d+\.\d)")
 # 索引に足す、語の中の版（`tool-1.2.3` の `1.2.3`・`v0.5` の `0.5`）。数が 2 つだけなら、v の付いたものだけを版とみなす。

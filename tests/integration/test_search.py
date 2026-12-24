@@ -387,18 +387,21 @@ def test_a_name_joined_by_capitals_is_found_by_its_parts(kb: KnowledgeBase) -> N
     kb.remember(CALLER, fact("AppBoard の審査は 2 日かかる"))
     kb.remember(CALLER, fact("OldTimer は使わなくなった"))
     assert kb.retire(CALLER, "c4", reason="移行した", valid_to="2026-11-25").ok
+    alias = {"name": "ToolHost", "alias_of": "e1"}
+    kb.remember(CALLER, fact("AppBoard の締め切りは金曜である", about=[alias]))
 
-    for query, claim in (
+    for query, claims in (
         # 1 語なら部品の 1 つに、2 語なら部品の並びに当たる。語形・全角・つなぐ記号は、ほかの問いと同じようにそろえる
         ("Notes", "c1"),
         ("notes app", "c1"),
         ("ＮＯＴＥ　ＡＰＰＳ", "c1"),
         ("notes-app", "c1"),
-        # 本文に無い、対象の名前にも当たる
-        ("mcp server", "c2"),
+        # 本文に無い、対象の名前と別名にも当たる
+        ("mcp server", "c2 c5"),
+        ("tool host", "c2 c5"),
     ):
         reply = kb.search(CALLER, query).text
-        assert ids(reply) == [claim], query
+        assert sorted(ids(reply)) == claims.split(), query
         assert "   一致 100% / " in reply
     # 並びの違うもの、2 語のうち 1 つしか無いもの、閉じた主張には当たらない
     for query in ("app notes", "notes server", "old timer"):
@@ -426,6 +429,30 @@ def test_a_name_joined_by_capitals_is_split_only_when_nothing_hits(kb: Knowledge
         "c3": "20",
         "c4": "40",
     }
+
+
+def test_narrowing_does_not_turn_a_part_of_a_name_into_a_hit(kb: KnowledgeBase) -> None:
+    kb.remember(CALLER, fact("git の rebase は、履歴を書き換える"))
+    kb.remember(CALLER, fact("GitHub の Actions は、月 2,000 分まで使える", scope="proj"))
+    said = [{"locator": "person:山田", "quote": "直るまで open のままにする"}]
+    decided = {"kind": "decision", "recheck_days": None, "sources": said}
+    kb.remember(CALLER, fact("Issue は、直るまで open のままにする", **decided))
+    kb.remember(CALLER, fact("OpenAPI の定義は 1 つのファイルに書く"))
+
+    # 絞りを外せば、書いたとおりの語で当たる。名前の一部が合うだけの主張を返して、そのことを隠さない
+    assert kb.search(CALLER, "git", scope="proj").text.splitlines() == [
+        "当たる主張は無い",
+        "範囲「proj」を外すと 1 件当たる（scope を省いて探し直す）",
+    ]
+    assert kb.search(CALLER, "open", kind="fact").text.splitlines() == [
+        "当たる主張は無い",
+        "種類「fact」を外すと 1 件当たる（kind を省いて探し直す）",
+    ]
+    # どこにも書いていない語なら、絞った中の名前も、絞った外の名前も分けて探す
+    assert ids(kb.search(CALLER, "hub", scope="proj").text) == ["c2"]
+    assert kb.search(CALLER, "hub", scope="common").text.splitlines()[-1] == (
+        "範囲「common」を外すと 1 件当たる（scope を省いて探し直す）"
+    )
 
 
 def test_a_part_shared_by_very_many_names_does_not_fail(kb: KnowledgeBase) -> None:
@@ -467,7 +494,8 @@ def test_a_source_query_ignores_a_claim_that_only_shares_its_head(kb: KnowledgeB
     kb.remember(CALLER, fact("command パレットは Ctrl+K で開く"))
     kb.remember(CALLER, fact("論文 arXiv 2401.12345 は、索引の大きさを測った"))
 
-    for query in ("person:山田", "ｐｅｒｓｏｎ：山田", "command:uptime", "command:/usr/bin/uptime"):
+    people = ("person:山田", "ｐｅｒｓｏｎ：山田", "Person: 山田")
+    for query in (*people, "command:uptime", "command:/usr/bin/uptime", "arxiv:hep-th/9901001"):
         assert kb.search(CALLER, query).text == "当たる主張は無い", query
     # 番号の前半（2401）が同じだけの、別の論文にも当てない
     assert hits(kb.search(CALLER, "arxiv:2401.00001").text) == []
@@ -629,9 +657,12 @@ def test_count_terms_counts_whole_words_in_the_text_and_the_names(kb: KnowledgeB
     assert kb.remember(CALLER, fact("別の主張")).ok
 
     # 語形をそろえた語で数え、語の途中（key の ke、evict の vict）には当てない。渡していない主張と無い主張は返さない
-    terms = ["evict", "key", "muller", "安定", "ke", "vict", "定安"]
+    terms = [["evict"], ["key"], ["muller"], ["安定"], ["ke"], ["vict"], ["定安"]]
     assert kb.store.count_terms(terms, [1, 9]) == {1: 4}
-    assert kb.store.count_terms(["evict"], [2, 1]) == {1: 1, 2: 0}
+    assert kb.store.count_terms([["evict"]], [2, 1]) == {1: 1, 2: 0}
+    # 代わりの語は、いくつ入っていても 1 と数える
+    either = [["evict", "key"], ["ke", "安定"], ["ke", "vict"]]
+    assert kb.store.count_terms(either, [2, 1]) == {1: 2, 2: 0}
     # 語が多い問いは数え方を変えるが、答えは同じ
-    others = [f"other{n}" for n in range(40)]
-    assert kb.store.count_terms([*terms, *others], [2, 1, 9]) == {1: 4, 2: 0}
+    others = [[f"other{n}"] for n in range(40)]
+    assert kb.store.count_terms([*terms, *either, *others], [2, 1, 9]) == {1: 6, 2: 0}

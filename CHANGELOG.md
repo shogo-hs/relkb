@@ -12,13 +12,13 @@ Entries before 0.5.0 are in Japanese. Numbers such as #97 in them refer to the p
 
 ### Fixed
 
-- Originals that a note links to as `[url](url)`, in bold, in a table cell, or right before another URL are no longer offered for cleanup as unused. The same goes for URLs with non-ASCII characters.
+- Originals whose URL appears in a note are no longer offered for cleanup as unused, however the note writes the URL: as `[url](url)`, in bold, in a table cell, right before other text or another URL, without `https://`, with escapes such as `\_` or `%E6`, or with non-ASCII characters.
 - `search` now finds names joined by capitals by their parts. When nothing else matches, `notes app` or `Notes` finds a claim that says `NotesApp`.
 - Searching for a source such as `person:Dana`, `command:uptime`, or `arxiv:2401.00001` no longer returns claims that only share the word `person`, `command`, or `arXiv`. Claims that cite the source still come first.
 - When a search filtered by `kind` has no matches, the reply now says how many claims match without the filter, as it already did for `scope`. With both filters, it says which to drop.
 - When an entity has more than 30 claims, `history` now tells you to add `include_closed=true` to `search` to find the closed ones too.
 - `read_doc` now finds text when `find` has extra spaces or a line break around it.
-- After an edit within a line longer than 2,000 characters, the `edit_doc` reply now shows the part that changed instead of the start of the line.
+- After an edit far into a line longer than 2,000 characters, the `edit_doc` reply now shows the part that changed instead of the start of the line.
 - When `fetch_doc` cuts off the first lines of the contents at 1,000 characters, the reply now says so and gives the position to read on from.
 - `fetch_doc` now tries the LaTeX source when an arXiv paper's HTML version is larger than 5 MiB, instead of refusing the paper right away.
 - `read_ops` no longer says that there is no vocabulary or no adopted procedure when it is your filters (`q`, `task`, `env`) that leave the list empty. It says that nothing matched, and how many there are without the filters.

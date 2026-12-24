@@ -1,6 +1,5 @@
 """探す。主張を、問いに合う順に決まった件数だけ返す。"""
 
-from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 
 from relkb.application.services.embeddings import embed_one
@@ -121,13 +120,18 @@ class SearchClaims:
                 and sort in (None, claim.kind)
             )
 
+        def anywhere(claim: Claim) -> bool:
+            return keep(claim, None, None)
+
         def count(within: str | None, sort: str | None) -> int:
-            return self._by_words(query, lambda claim: keep(claim, within, sort), 0, _ALL_HITS)[1]
+            return self._by_words(
+                query, lambda claim: keep(claim, within, sort), anywhere, 0, _ALL_HITS
+            )[1]
 
         # ベクトルにするのは、渡された探す言葉そのまま。計算に失敗したら全文検索だけで探す
         vector = embed_one(self._embedder, query) if self._embedder is not None else None
         if vector is None:
-            page, strong, total = self._by_words(query, keep, offset, limit)
+            page, strong, total = self._by_words(query, keep, anywhere, offset, limit)
         else:
             # ponytail: 埋め込みの当たりは語が重ならないので、一致の割合で分けない。使うと決めたら測って決める
             first = self._store.citing(normalize_locator(query))
@@ -173,13 +177,19 @@ class SearchClaims:
         return [claim for claim in self._store.claims(ids) if keep(claim)]
 
     def _by_words(
-        self, query: str, keep: Callable[[Claim], bool], offset: int, limit: int
+        self,
+        query: str,
+        keep: Callable[[Claim], bool],
+        anywhere: Callable[[Claim], bool],
+        offset: int,
+        limit: int,
     ) -> tuple[_Rated, int, int]:
         """全文検索だけで探し、当たりを先に、それ以外を後ろに並べて offset から返す。
 
         1 件も無ければ、記号でつながった語を部品に分けて探し直す。`GPT-5.2` で `gpt-5.2-mini` の主張が当たらない
-        ときのためで、はじめから分けると、`1.2.0` が `1.0.1` にも当たる。それでも当たりが無ければ、大文字で
-        つないだ名前（`NotesApp`）も、問いの語（`notes app`）を含むとみなして探し直す（ADR 0006）。
+        ときのためで、はじめから分けると、`1.2.0` が `1.0.1` にも当たる。それでも当たりが無く、範囲と種類の
+        絞りを外しても無ければ、大文字でつないだ名前（`NotesApp`）も、問いの語（`notes app`）を含むとみなして
+        探し直す（ADR 0006）。
 
         並びは offset によらず決まるので、続きを読んでも主張が抜けたり 2 回出たりしない。
         当たりの続きとしてそれ以外を出すときは MAX_WEAK 件までにする。当たりの境を越えて
@@ -188,6 +198,7 @@ class SearchClaims:
         Args:
             query: 探す言葉。
             keep: 残す主張なら真を返す関数。
+            anywhere: 範囲と種類で絞らないときの keep。
             offset: 飛ばす件数。
             limit: 返す件数の上限。
 
@@ -204,7 +215,12 @@ class SearchClaims:
                 strong, weak = self._split(terms, first, keep, {})
         # ponytail: 当たりの無い問いのたびに、本文を全部読む（主張 約 6,000 件で 0.17 秒）。遅くなったら、名前の一覧を
         # 保存先に持つ
-        if not strong and (names := camel_names(terms, self._written())):
+        if (
+            not strong
+            and (names := camel_names(terms, self._written()))
+            # 絞ったせいで当たりが無いだけのときに分けると、名前の一部が合うだけの主張が、外せば当たることを隠す
+            and not self._split(terms, first, anywhere, {})[0]
+        ):
             strong, weak = self._split(terms, first, keep, names)
         end = offset + limit
         if offset <= len(strong):
@@ -275,10 +291,7 @@ class SearchClaims:
         found_ids = self._store.search_text([*terms, *also], _ALL_HITS)
         ids = list(dict.fromkeys([*first, *found_ids]))
         hits = {claim.id: claim for claim in self._store.claims(ids) if keep(claim)}
-        counts = Counter(self._store.count_terms([t for t in terms if t not in names], list(hits)))
-        for term, found in names.items():
-            held = self._store.count_terms([term, *found], list(hits))
-            counts.update(i for i, count in held.items() if count)
+        counts = self._store.count_terms([[t, *names.get(t, ())] for t in terms], list(hits))
         rates = {i: counts[i] / len(terms) for i in hits}
         strong, weak = split_by_match(list(hits), rates, set(first))
         return [(hits[i], rates[i]) for i in strong], [(hits[i], rates[i]) for i in weak]

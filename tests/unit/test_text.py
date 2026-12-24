@@ -177,6 +177,8 @@ def test_a_name_or_a_version_is_found_by_itself(text: str, query: str, found: bo
         # 大文字の続きは、次の語の頭の前で分ける
         ("OpenAIClient を使う", "ai client", "openaiclient", ["ai", "client"]),
         ("MCPServer を使う", "server", "mcpserver", ["server"]),
+        # 名前の語形も、索引に入れる語と同じにそろえる
+        ("CodeReviews を使う", "code reviews", "codereview", ["cod", "review"]),
         # よくある語は、問いと同じように外して並びを見る
         ("NotesOnTheGo を使う", "notes on the go", "notesonthego", ["note", "go"]),
         # ほかの語を添えても、並びの合う 2 語は当てる
@@ -527,14 +529,17 @@ def test_words_that_only_look_inflected_are_left_alone(word: str) -> None:
         ("person:山田", ["山田"]),
         ("ｐｅｒｓｏｎ：「山田」", ["山田"]),
         ("person:Will", ["will"]),
+        ("Person: 山田", ["山田"]),
         ("command:./run.sh", ["runqdqsh"]),
         ("arXiv:2401.00001", ["2401qdq00001"]),
+        ("arXiv:hep-th/9901001", ["hepqhqthqlq9901001"]),
+        ("arXiv:math.GT/0309136", ["mathqdqgtqlq0309136"]),
         ("person:山田 料金", ["person", "山田", "料金"]),
         ("command:git status", ["command", "git", "status"]),
         # 後ろにすぐ字が続かないものは、ふつうの語
         ("person:", ["person"]),
         ("command: uptime", ["command", "uptim"]),
-        ("arxiv:cs/0112017", ["arxiv", "csqlq0112017"]),
+        ("arxiv:cs/recent", ["arxiv", "csqlqrecent"]),
         # 版の頭ではない v は落とさない
         ("rev1.2.3", ["rev1qdq2qdq3"]),
     ],

@@ -766,6 +766,21 @@ def test_an_edit_in_a_long_line_shows_the_place_it_changed(
     assert content(reply.text) == ["1\t前の行", f"2\t{expected}", "3\t後の行"]
 
 
+def test_an_edit_over_some_lines_shows_where_it_starts_in_a_long_line(kb: KnowledgeBase) -> None:
+    locator = note(kb, f"前の行\n{'あ' * 5_400}佐藤{'い' * 3_000}\n後の行\n")
+
+    reply = edit(kb, locator, old="佐藤", new="高橋さん\n\n山田さん")
+
+    # 新しい文字列は 10 字。最初の行は直し始めた所の前から、最後の行は頭から出す
+    assert content(reply.text) == [
+        "1\t前の行",
+        f"2\t…{'あ' * 995}高橋さん（4406〜5404 字目。全 5,404 字）",
+        "3\t",
+        f"4\t山田さん{'い' * 1_996}…（1〜2000 字目。全 3,004 字。続きは from_line=4, from_char=2001）",
+        "5\t後の行",
+    ]
+
+
 def test_edit_doc_lists_only_claims_that_this_edit_broke(kb: KnowledgeBase) -> None:
     locator = note(kb)
     assert kb.remember(CALLER, fact("東京の主張", sources=[cite(locator, LINE)])).ok

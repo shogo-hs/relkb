@@ -4,8 +4,10 @@ import functools
 import json
 import re
 import unicodedata
-from collections.abc import Iterable, Iterator
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Iterator
 from decimal import Decimal
+from urllib.parse import unquote
 
 from relkb.domain.services.rules import MAX_LOCATOR, MAX_NAME, Problem, shown
 from relkb.domain.value_objects.names import (
@@ -22,14 +24,20 @@ from relkb.i18n import tr
 _DOC_LOCATOR = re.compile(r"doc:d([1-9][0-9]{0,8})")
 # read_doc が受ける番号の形（`doc:d12` と `d12`。全角と大文字もそろえて読む）
 _DOC_ID = re.compile(r"(?:doc:)?d([1-9][0-9]{0,8})")
-# まとめの本文に書かれた文書の番号（後ろに数字が続くものは別の番号なので当てない）と URL。URL は ASCII の続きを取り、
-# 括弧や引用符で切る
+# まとめの本文に書かれた文書の番号（後ろに数字が続くものは別の番号なので当てない）
 _MENTION = re.compile(r"doc:d([1-9][0-9]{0,8})(?![0-9])")
-_URL = re.compile(r"https?://(?:(?![<>\"'`])[\x21-\x7e])+", re.IGNORECASE)
-_URL_TAIL = ".,;:!?]}'\""
-# URL のすぐ後ろに Markdown の記号や別の URL が続くとき、その手前までの短い形。`*` や `,` は本物の URL の中にも出るので、
-# 上の読み方を置き換えずに、両方を使う
-_SHORT_URL = re.compile(r"https?://(?:(?!\]\(|~~|,https?://)[^()*|]|\([^()]*\))+", re.IGNORECASE)
+_SCHEME = re.compile(r"https?://")
+# スキームを省いた URL（`example.com/a`）のホスト名を、本文を逆順にして、後ろの `/` から読む形。前から読むと、英数字の
+# 続くところごとに試すので、10 倍以上遅い
+_BARE_HOST = re.compile(r"/(?:[0-9a-z-]++\.)+[0-9a-z-]*[0-9a-z]")
+_NOT_LABEL = re.compile(r"[^0-9a-z-]")
+# `%E6%9D%B1` の形の符号の続き
+_PERCENT = re.compile(r"%[0-9a-fA-F]{2}(?:%[0-9a-fA-F]{2})*")
+# Markdown で、記号の前に付ける `\`（`a\_b`）
+_ESCAPE = re.compile(r"\\(?=[!-/:-@\[-`{-~])")
+# 取得元と同じ字のすぐ後ろにあれば、別の（もっと長い）URL とみなすもの。英数字と、その前に挟まる記号。`&gt;` の `&` は
+# 挟まる記号に数えない
+_LONGER = re.compile(r"(?:[/.?_-]|&(?!#?\w+;))*+[0-9a-z]")
 # 頭の `doc:` を忘れた出所（ファイルのパスや URL と取り違えないよう、`d` と数字だけのもの）
 _BARE = re.compile(r"d[0-9]+")
 MAX_TITLE = MAX_NAME
@@ -160,27 +168,68 @@ def mentioned_docs(body: str) -> set[int]:
     return {int(match[1]) for match in _MENTION.finditer(normalize_name(body))}
 
 
-def mentioned_urls(body: str) -> set[str]:
-    """まとめの本文に書かれた URL を、原文の取得元と同じ形にそろえて返す（ADR 0038）。
+def url_finder(origins: Iterable[str]) -> Callable[[str], set[str]]:
+    """原文の取得元のうち、まとめの本文に URL で書かれているものを探す関数を作る（ADR 0038）。
 
-    どこまでが URL かは、Markdown の記号が続くと決められない。書かれているのに見落とすと原文が消えるので、
-    迷うときは、長い形と、記号の手前で切った短い形の両方を返す。
+    本文だけを見ても、どこまでが URL かは決められない（すぐ後ろに、地の文や Markdown の記号が続く）ので、取得元の
+    ほうを本文に当てる。書かれているのに見落とすと原文が消えるので、別の URL と言い切れない書き方は、書かれている
+    ほうに数える。
 
     Args:
-        body: まとめの本文。
+        origins: 取得元。URL でないものは探さない（「議事録」など、ふつうの言葉と見分けがつかない）。
 
     Returns:
-        clean_origin でそろえた URL。尻の句読点と、対になっていない閉じ括弧は外す（Markdown のリンクの `)` など）。
+        まとめの本文を渡すと、書かれている取得元を、渡されたときの形で返す関数。
     """
-    found = set()
-    for match in _URL.finditer(body):
-        for url in (match[0], *_SHORT_URL.findall(match[0])):
-            end, extra = len(url), url.count(")") - url.count("(")
-            while end and (url[end - 1] in _URL_TAIL or (url[end - 1] == ")" and extra > 0)):
-                end -= 1
-                extra -= url[end] == ")"
-            found.add(url[:end])
-    return {clean_origin(url) for url in found if is_url(url)}
+    known: defaultdict[str, set[str]] = defaultdict(set)
+    # 本文に当ててみる長さ。ホスト名の最初の部分（`docs.example.com` の `docs`）ごとに分けて、試す数を減らす
+    sizes: defaultdict[str, set[int]] = defaultdict(set)
+    for origin in filter(is_url, origins):
+        url = _url_form(clean_origin(origin)).partition("://")[2]
+        known[url].add(origin)
+        sizes[_first_label(url)].add(len(url))
+
+    def find(body: str) -> set[str]:
+        text = _url_form(body)
+        starts = {match.end() for match in _SCHEME.finditer(text)}
+        starts |= {len(text) - match.end() for match in _BARE_HOST.finditer(text[::-1])}
+        found: set[str] = set()
+        for start in starts:
+            for end in (start + size for size in sizes.get(_first_label(text, start), ())):
+                if (url := text[start:end]) in known and not _LONGER.match(text, end):
+                    found |= known[url]
+        return found
+
+    return find
+
+
+def _first_label(text: str, start: int = 0) -> str:
+    """ホスト名の、最初の `.` までの部分を返す。長くても 63 字までなので、その先は見ない。
+
+    Args:
+        text: ホスト名から始まる URL か、それを含む本文。
+        start: ホスト名の始まり。
+
+    Returns:
+        英数字とハイフンの続き。ホスト名が ASCII でなければ空。
+    """
+    return _NOT_LABEL.split(text[start : start + 64], 1)[0]
+
+
+def _url_form(text: str) -> str:
+    """同じページの URL の書き方の違いを落とす。取得元とまとめの本文の両方にかけて比べる。
+
+    Args:
+        text: 取得元か、まとめの本文。
+
+    Returns:
+        Markdown で記号の前に付ける字・HTML の `&amp;`・`%E6` の形の符号・大文字小文字・`?` の前の `/` を
+        そろえたもの。
+    """
+    plain = _ESCAPE.sub("", text).replace("&amp;", "&")
+    # unquote に全部を渡すと、符号の無い長い本文でも、作り直すのに時間がかかる
+    plain = _PERCENT.sub(lambda match: unquote(match[0]), plain)
+    return unify(plain, "NFC").casefold().replace("/?", "?")
 
 
 def parse_doc_id(value: str) -> int | None:

@@ -52,11 +52,11 @@ class Store(Protocol):
         """
         ...
 
-    def count_terms(self, terms: Sequence[str], ids: Sequence[int]) -> dict[int, int]:
+    def count_terms(self, terms: Sequence[Sequence[str]], ids: Sequence[int]) -> dict[int, int]:
         """問いの語のうち、主張（本文と対象の名前・別名）に入っているものの数を返す。
 
         Args:
-            terms: 問いの語。
+            terms: 問いの語ごとに、その語と、代わりに書いてあってもよい語。どれかが入っていれば 1 と数える。
             ids: 主張の id。
 
         Returns:

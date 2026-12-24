@@ -1080,12 +1080,13 @@ def _excerpt(
         lines: 書き換えたあとの本文の行。
         first: 書き換えた範囲の最初の行（0 から）。
         last: 書き換えた範囲の最後の行（0 から）。
-        span: 書き換えた範囲が 1 行の中なら、その行での始まりと終わり（0 から）。
+        span: 書き換えた範囲の、最初の行での始まりと終わり（0 から。次の行に続くなら、行の長さを超える）。
         budget: 枠（字数）。
 
     Returns:
         行番号つきの行。範囲が長ければ、始まりと終わりのそれぞれ前後 3 行だけにし、間は行数で伝える。
-        1 行の中を書き換えた長い行は、書き換えた所の前後を切り出す。枠を超える分は省き、省いたことを書く。
+        最初の行が長ければ、書き換えた所の前後を切り出す（ほかの行は、書き換えた所が頭から始まる）。枠を
+        超える分は省き、省いたことを書く。
     """
     low, high = max(0, first - EDIT_AROUND), min(len(lines), last + EDIT_AROUND + 1)
     parts = [range(low, high)]
@@ -1100,7 +1101,7 @@ def _excerpt(
                 tr(t"…（間の {skipped} 行は read_doc の from_line={parts[0].stop + 1} で読む）")
             )
         for index in part:
-            within = index == first == last and len(lines[index]) > LONG_LINE
+            within = index == first and len(lines[index]) > LONG_LINE
             start, end = _around(*span) if within else (0, LONG_LINE)
             line = _numbered(index + 1, lines[index], start, end)
             if not _fits(shown_lines, line, budget):
