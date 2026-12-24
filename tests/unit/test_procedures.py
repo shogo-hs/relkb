@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, timedelta, timezone
 from typing import Any
 
 import pytest
@@ -75,18 +75,29 @@ def test_retired_since_the_draft_was_made(change: dict[str, Any], expected: bool
 
 
 def test_due_starts_from_last_pass_then_decision_then_creation() -> None:
-    assert confirmed_on(PROCEDURE) == "2026-11-10"
-    assert confirmed_on(replace(PROCEDURE, used_ok_at=None)) == "2026-11-05"
-    assert confirmed_on(replace(PROCEDURE, used_ok_at=None, decided_at=None)) == "2026-11-01"
-    assert recheck_due(PROCEDURE) == "2026-12-10"
+    assert confirmed_on(PROCEDURE, UTC) == "2026-11-10"
+    assert confirmed_on(replace(PROCEDURE, used_ok_at=None), UTC) == "2026-11-05"
+    assert confirmed_on(replace(PROCEDURE, used_ok_at=None, decided_at=None), UTC) == "2026-11-01"
+    assert recheck_due(PROCEDURE, UTC) == "2026-12-10"
 
 
 def test_procedure_is_overdue_only_after_the_due_day() -> None:
-    assert not is_overdue(PROCEDURE, date(2026, 12, 10))
-    assert is_overdue(PROCEDURE, date(2026, 12, 11))
+    assert not is_overdue(PROCEDURE, date(2026, 12, 10), UTC)
+    assert is_overdue(PROCEDURE, date(2026, 12, 11), UTC)
     endless = replace(PROCEDURE, recheck_days=None)
-    assert recheck_due(endless) is None
-    assert not is_overdue(endless, date(2099, 1, 1))
+    assert recheck_due(endless, UTC) is None
+    assert not is_overdue(endless, date(2099, 1, 1), UTC)
+
+
+def test_due_is_counted_from_the_day_in_the_given_zone() -> None:
+    tokyo = timezone(timedelta(hours=9))
+    # 日本時間では 11/11 の 0 時（UTC では前の日の 15 時）に通った
+    passed = replace(PROCEDURE, used_ok_at="2026-11-10T15:00:00Z")
+
+    assert confirmed_on(passed, tokyo) == "2026-11-11"
+    assert recheck_due(passed, tokyo) == "2026-12-11"
+    assert not is_overdue(passed, date(2026, 12, 11), tokyo)
+    assert is_overdue(passed, date(2026, 12, 12), tokyo)
 
 
 def test_index_holds_task_and_every_part_of_the_steps() -> None:

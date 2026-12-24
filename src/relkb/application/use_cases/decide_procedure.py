@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from relkb.application.services.checks import open_claim
 from relkb.application.services.op_inputs import OpReader
-from relkb.application.services.replies import Clock, Reply, local_now, rejection
+from relkb.application.services.replies import Clock, Reply, local_now, rejection, zone_of
 from relkb.application.use_cases.remember import PROCEDURE_RECHECK_DAYS
 from relkb.application.use_cases.write_procedure import compared, comparison_lines
 from relkb.domain.entities.operations import STATES, NewProcedure, NewStep, Procedure
@@ -222,7 +222,7 @@ class DecideProcedure:
         lines = [tr(t"p{number} を「{tr(STATES[state])}」にした")]
         if state == "adopted":
             basis = tr("、").join(f"c{c}" for c in procedure.claims) or tr("無し")
-            due = recheck_due(procedure)
+            due = recheck_due(procedure, zone_of(self._clock))
             lines.append(
                 tr(t"根拠: {basis} / 再確認の間隔 {procedure.recheck_days} 日（期限 {due}）")
                 if due

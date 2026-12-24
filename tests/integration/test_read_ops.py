@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -173,6 +174,40 @@ def test_all_without_a_word_reads_only_the_newest_run(
     three_runs: None, read: Any, q: str | None
 ) -> None:
     assert [line.split()[0] for line in content("\n".join(read(q=q)))] == ["r3", "o4", "o5", "o6"]
+
+
+def test_days_are_shown_in_the_zone_of_the_clock(
+    store: RelateOpsStore, read: Any, clock: FakeClock
+) -> None:
+    # 日本時間 11/26 の朝 7 時台に済ませた業務。UTC では、まだ前の日の 22 時台
+    clock.now = datetime(2026, 11, 26, 7, 30, tzinfo=timezone(timedelta(hours=9)))
+    ops = [
+        op(1, at="2026-11-25T22:00:00Z", ok=False, reason="r"),
+        op(2, at="2026-11-25T22:10:00Z"),
+    ]
+    at = "2026-11-25T22:20:00Z"
+    adopted = procedure(
+        store, [step("書く")], made_at=at, recheck_days=1, state="adopted", decided_at=at
+    )
+    run = replace(RUN, started_at="2026-11-25T22:00:00Z")
+    store.add_run(run, ops, used=adopted, used_ok=True)
+    procedure(store, [step("書く")], task="請求", made_at=at)
+
+    fresh = "✓1 回・✗1 回 / 最後に通った 2026-11-26 / 最後にダメ 2026-11-26 / 通ってから 0 日"
+    head = "p1 [採用] 見積 / 作った 2026-11-26 / 決めた 2026-11-26 / 最後に通った 2026-11-26 / 期限 2026-11-27"
+    checked = read(check=[{"name": "ファイルを書く", "env": "pi"}])
+    assert content("\n".join(checked)) == [f"ファイルを書く @ pi: {fresh}"]
+    assert content("\n".join(read(view="failed")))[0] == f"pi ファイルを書く: {fresh}"
+    assert content("\n".join(read(view="steps")))[0] == (
+        "p2 [未] 請求 / 作った 2026-11-26 / 決めた なし / 最後に通った なし"
+    )
+    # 期限も同じ日付から数える。当日は印を付けず、次の日の 0 時から付ける
+    clock.now += timedelta(days=1)
+    assert content("\n".join(read(view="adopted"))) == [head, "   1. 書く"]
+    clock.now = clock.now.replace(day=28, hour=0, minute=0)
+    assert content("\n".join(read(view="adopted")))[1].startswith(
+        "   ⚠ 要再確認（期限 2026-11-27 を過ぎた"
+    )
 
 
 def test_lists_are_paged(store: RelateOpsStore, read: Any) -> None:

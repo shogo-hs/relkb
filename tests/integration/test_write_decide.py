@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -152,6 +152,18 @@ def test_adopt_sets_the_default_interval_and_due(ran: KnowledgeBase, clock: Fake
         "2026-11-26T12:00:00Z",
         180,
     )
+
+
+def test_the_due_day_is_counted_in_the_zone_of_the_clock(
+    ran: KnowledgeBase, clock: FakeClock
+) -> None:
+    write_one(ran)
+    # 日本時間 11/26 の 7 時半。UTC では、まだ 11/25
+    clock.now = datetime(2026, 11, 26, 7, 30, tzinfo=timezone(timedelta(hours=9)))
+
+    reply = ran.decide_procedure(DecideRequest(id="p1", state="adopted", recheck_days=30))
+
+    assert reply.text.splitlines()[1] == "根拠: 無し / 再確認の間隔 30 日（期限 2026-12-26）"
 
 
 def test_adopt_keeps_given_interval_and_claims(ran: KnowledgeBase) -> None:

@@ -3,7 +3,7 @@
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, tzinfo
 from functools import cache
 
 from relkb.application.services.op_inputs import OpReader
@@ -17,6 +17,7 @@ from relkb.application.services.replies import (
     reached,
     rejection,
     wrap,
+    zone_of,
 )
 from relkb.domain.entities.operations import (
     ORIGINS,
@@ -45,6 +46,7 @@ from relkb.domain.services.procedures import (
 )
 from relkb.domain.services.rules import MAX_QUERY, Problem, Rejected, refuse
 from relkb.domain.services.tokenize import search_terms
+from relkb.domain.value_objects.dates import stamp_day
 from relkb.domain.value_objects.names import normalize_name
 from relkb.i18n import tr
 from relkb.ports.outbound.doc_store import DocReader
@@ -174,6 +176,7 @@ class ReadOps:
         """
         seen = {(s.env, s.name): s for s in self._store.seen()}
         reasons = {(f.env, f.name): f.reason for f in self._store.failures()}
+        zone = zone_of(self._clock)
         lines = []
         for name, env in pairs:
             found = seen.get((env, name))
@@ -181,7 +184,7 @@ class ReadOps:
             if found is None:
                 lines.append(tr(t"{head}: 分からない（この環境でのこの操作の記録が無い）"))
                 continue
-            lines.append(f"{head}: {_tally(found)} / {_freshness(found, today)}")
+            lines.append(f"{head}: {_tally(found)} / {_freshness(found, today, zone)}")
             if _last_failed(found):
                 lines.append(
                     tr(t"   ⚠ この環境では最後にダメだった: {flat(reasons.get((env, name), ''))}")
@@ -246,11 +249,12 @@ class ReadOps:
             )
         seen = {(s.env, s.name): s for s in self._store.seen(task=request.task, env=request.env)}
         page, more = _page(failures, request)
+        zone = zone_of(self._clock)
         lines = []
         for failure in page:
             found = seen[failure.env, failure.name]
             lines.append(
-                f"{flat(failure.env)} {flat(failure.name)}: {_tally(found)} / {_freshness(found, today)}"
+                f"{flat(failure.env)} {flat(failure.name)}: {_tally(found)} / {_freshness(found, today, zone)}"
             )
             lines.append(tr(t"   理由: {flat(failure.reason)}"))
         return wrap(lines) + more
@@ -274,7 +278,10 @@ class ReadOps:
                 tr("当たる、採否を決めていない手順は無い"),
             )
         page, more = _page(drafts, request)
-        lines = [line for p, s, notes in page for line in _procedure_lines(p, s, today, notes)]
+        zone = zone_of(self._clock)
+        lines = [
+            line for p, s, notes in page for line in _procedure_lines(p, s, today, zone, notes)
+        ]
         return wrap(lines) + more
 
     def _drafts(self, request: ReadOpsRequest) -> list[tuple[Procedure, list[Step], list[str]]]:
@@ -338,11 +345,12 @@ class ReadOps:
             )
         page, more = _page(found, request)
         overdue = overdue_check(today, Texts(self._docs), self._claims.locators)
+        zone = zone_of(self._clock)
         lines = [
             line
             for p in page
             for line in _procedure_lines(
-                p, self._store.steps(p.id), today, _basis_marks(p, self._claims, overdue)
+                p, self._store.steps(p.id), today, zone, _basis_marks(p, self._claims, overdue)
             )
         ]
         return wrap(lines) + more
@@ -519,18 +527,19 @@ def _tally(found: Seen) -> str:
     return tr(t"✓{found.ok_times} 回・✗{found.failed_times} 回")
 
 
-def _freshness(found: Seen, today: date) -> str:
+def _freshness(found: Seen, today: date, zone: tzinfo | None) -> str:
     """鮮度の 3 列（最後に通った日・最後にダメだった日・最後に通ってから何日）を書く。
 
     Args:
         found: 環境と名前の組の回数と最後の日時。
         today: 今日。
+        zone: 日時を日付にするタイムゾーン（zone_of の返り値。今日と同じもの）。
 
     Returns:
         `最後に通った 2026-11-28 / 最後にダメ 2026-11-27 / 通ってから 3 日` の形。無い列は「なし」。
     """
-    ok = found.last_ok[:10] if found.last_ok else None
-    failed = found.last_failed[:10] if found.last_failed else None
+    ok = stamp_day(found.last_ok or "", zone)
+    failed = stamp_day(found.last_failed or "", zone)
     days = tr(t"{(today - date.fromisoformat(ok)).days} 日") if ok else tr("なし")
     return tr(
         t"最後に通った {ok or tr('なし')} / 最後にダメ {failed or tr('なし')} / 通ってから {days}"
@@ -623,7 +632,11 @@ def _basis_marks(
 
 
 def _procedure_lines(
-    procedure: Procedure, steps: Sequence[Step], today: date, notes: Sequence[str]
+    procedure: Procedure,
+    steps: Sequence[Step],
+    today: date,
+    zone: tzinfo | None,
+    notes: Sequence[str],
 ) -> list[str]:
     """手順 1 本の行を作る。
 
@@ -631,22 +644,24 @@ def _procedure_lines(
         procedure: 手順。
         steps: その手順のステップ。
         today: 今日。期限を過ぎたかを見るのに使う。
+        zone: 日時を日付にするタイムゾーン（zone_of の返り値。今日と同じもの）。
         notes: 手順の行のすぐ下に入れる印の行。
 
     Returns:
         手順の 1 行（id・状態・業務・鮮度の 3 列）、根拠の主張（あれば）、期限の印、notes、ステップ 1 つに
         つき 1 行と、やること（body）の行。
     """
-    fresh = tr(
-        t"作った {procedure.made_at[:10]} / 決めた {(procedure.decided_at or tr('なし'))[:10]} / ",
-        t"最後に通った {(procedure.used_ok_at or tr('なし'))[:10]}",
+    made, decided, passed = (
+        stamp_day(at or "", zone) or tr("なし")
+        for at in (procedure.made_at, procedure.decided_at, procedure.used_ok_at)
     )
-    due = recheck_due(procedure)
+    fresh = tr(t"作った {made} / 決めた {decided} / 最後に通った {passed}")
+    due = recheck_due(procedure, zone)
     head = f"p{procedure.id} [{tr(STATES[procedure.state])}] {flat(procedure.task)} / {fresh}"
     lines = [head + (tr(t" / 期限 {due}") if due else "")]
     if procedure.claims:
         lines.append(tr(t"   根拠: {tr('、').join(f'c{i}' for i in procedure.claims)}"))
-    if is_overdue(procedure, today):
+    if is_overdue(procedure, today, zone):
         lines.append(
             tr(
                 t"   ⚠ 要再確認（期限 {due} を過ぎた。確かめながら進め、通ったら引いて通ったことを取り込む）"
