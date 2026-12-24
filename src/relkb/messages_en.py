@@ -109,6 +109,7 @@ MESSAGES: dict[str, str] = {
     "adopted（採る）か dropped（捨てる）": "adopted or dropped",
     "alias_of には、別名を足す対象の id を e3 の形で渡す（受け取った値: {0}）": "alias_of must be the id of the entity to add the alias to, like e3 (got: {0})",
     "arXiv に HTML 版も、読める LaTeX のソースも無い": "arXiv has neither an HTML version nor readable LaTeX source for this paper",
+    "arXiv の HTML 版が {0} MiB を超え、LaTeX のソースも取れない": "The arXiv HTML version is larger than {0} MiB, and the LaTeX source could not be fetched either",
     "arXiv の ID の形（2401.00001 や hep-th/9901001。版つきでもよい）にする": "Use a valid arXiv ID (like 2401.00001 or hep-th/9901001; a version suffix is fine)",
     "bad_date: 日付は 2026-11-25、日時は 2026-11-25T07:00:00Z の形で、未来でない値にする": "bad_date: A date must look like 2026-11-25 and a timestamp like 2026-11-25T07:00:00Z, and neither can be in the future",
     "bad_date: 日時は 2026-11-25T07:00:00Z の形にする": "bad_date: A timestamp must look like 2026-11-25T07:00:00Z",

@@ -736,7 +736,7 @@ class WebFetcher:
     def fetch(self, url: str) -> Page:
         """ページを取り、本文のテキストにする。
 
-        arXiv の URL は版つきの ID で HTML 版（無ければ LaTeX のソース）を取る。変換サービスを
+        arXiv の URL は版つきの ID で HTML 版（無いか大きすぎれば LaTeX のソース）を取る。変換サービスを
         設定していれば先に通し、返りがページの本文でなければ直接取得に落ちる。
 
         Args:
@@ -811,20 +811,46 @@ class WebFetcher:
         return Page(url, title, text, "reader")
 
     def _arxiv(self, form: str, given: str, deadline: float) -> Page:
-        """論文（arXiv）を、版つきの ID の HTML 版、無ければ LaTeX のソースで取る。
+        """論文（arXiv）を、版つきの ID の HTML 版、無いか大きすぎれば LaTeX のソースで取る。
 
         Raises:
-            FetchError: どちらも取れない（HTTP_ERROR）・PDF だけの投稿（UNSUPPORTED）。
+            FetchError: どちらも取れない（HTML 版が大きすぎれば TOO_LARGE、ほかは _arxiv_source の理由）・
+                HTML 版の取得が、大きすぎるほかの理由で失敗した。
         """
         aid, title, published = self._arxiv_meta(given, deadline)
         note = tr(t"（arXiv {aid}") + (tr(t"・{published} 投稿）") if published else tr("）"))
+        too_large = False
         if form not in {"e-print", "src"}:
             html_url = f"https://arxiv.org/html/{aid}"
-            reply = self._follow(html_url, deadline)
-            if reply.status == 200:
-                found, text = _convert(reply, lambda: self._left(deadline))
-                if len(text.strip()) >= MIN_CHARS:
-                    return Page(html_url, (title or found) + note, text, "direct")
+            try:
+                reply = self._follow(html_url, deadline)
+                if reply.status == 200:
+                    found, text = _convert(reply, lambda: self._left(deadline))
+                    if len(text.strip()) >= MIN_CHARS:
+                        return Page(html_url, (title or found) + note, text, "direct")
+            except FetchError as error:
+                if error.failure is not FetchFailure.TOO_LARGE:
+                    raise
+                too_large = True
+        try:
+            return self._arxiv_source(aid, title, note, deadline)
+        except FetchError:
+            if not too_large:
+                raise
+        raise FetchError(
+            FetchFailure.TOO_LARGE,
+            tr(
+                t"arXiv の HTML 版が {MAX_BYTES // 1024 // 1024} MiB を超え、",
+                "LaTeX のソースも取れない",
+            ),
+        )
+
+    def _arxiv_source(self, aid: str, title: str, note: str, deadline: float) -> Page:
+        """論文（arXiv）を、LaTeX のソースで取る。
+
+        Raises:
+            FetchError: 取れない（HTTP_ERROR など）・PDF だけの投稿（UNSUPPORTED）。
+        """
         source_url = f"https://arxiv.org/e-print/{aid}"
         reply = self._follow(source_url, deadline)
         _ensure_ok(reply)

@@ -431,7 +431,7 @@ To turn the approval page off, remove both settings, restart relkb, and remove t
 When an agent calls `fetch_doc`, the relkb server fetches the page itself and keeps the text, so that quotes can be checked against it.
 
 - It connects only to public addresses, over HTTP or HTTPS on ports 80 and 443. It does not fetch from your own machine, your local network, or your VPN.
-- It cannot read PDFs, pages that need JavaScript, or pages behind a bot check. For arXiv papers, including links to the PDF, it fetches the HTML version, or the LaTeX source if there is none.
+- It cannot read PDFs, pages that need JavaScript, or pages behind a bot check. For arXiv papers, including links to the PDF, it fetches the HTML version, or the LaTeX source if there is none or it is larger than 5 MiB.
 - It refuses pages that are larger than 5 MiB, take more than 30 seconds, or have fewer than 200 characters of text.
 
 When a page cannot be fetched, the agent can get the text some other way and pass it as `given`. relkb marks claims that cite such a page.
