@@ -93,7 +93,8 @@ class IngestRun:
         Returns:
             作った（足した）実行の id と、入れた・飛ばした操作の数、ゴールに着いたか。
             dry_run なら、操作の一覧（順番・ツール名・当たった語彙か未知の印・対象・コマンドの先頭）。
-            どちらも末尾に、結果を待っているので入れなかった呼び出しの数（あれば）。
+            どちらも末尾に、引いた手順が置き換わっていればいちばん新しい版の id と、結果を待っているので
+            入れなかった呼び出しの数（あれば）。
         """
         now = self._clock()
         try:
@@ -108,6 +109,8 @@ class IngestRun:
             lines = _listing(plan)
         else:
             lines = self._write(plan, request, run, used, to_stamp(now))
+        if used is not None:
+            lines += self._replaced(used)
         if plan.waiting:
             lines.append(
                 tr(
@@ -190,6 +193,30 @@ class IngestRun:
                     t"used には、業務 {shown(task)} で引いた手順の id を渡す",
                 ),
             )
+
+    def _replaced(self, used: int) -> list[str]:
+        """引いた手順が置き換わっていれば、いちばん新しい版を知らせる行を作る。
+
+        実際に引いたのは前の版なので、取り込みは断らず、通った日もその版に付ける。
+
+        Args:
+            used: 引いた手順の id。
+
+        Returns:
+            1 行。置き換わっていなければ空。
+        """
+        (newest,) = self._ops.procedures([used])
+        while newest.replaced_by is not None:
+            (newest,) = self._ops.procedures([newest.replaced_by])
+        if newest.id == used:
+            return []
+        if newest.state == "dropped":
+            return [
+                tr(
+                    t"⚠ p{used} を置き換えた p{newest.id} は捨てられている。read_ops(view=adopted) で今の手順を引き直す"
+                )
+            ]
+        return [tr(t"⚠ p{used} は p{newest.id} に置き換わっている。次からは p{newest.id} を渡す")]
 
     def _plan(self, reader: OpReader, request: IngestRequest, run: Run | None) -> _Plan:
         """記録を読み、範囲を切り、語彙を当て、秘密の値を伏せる。保存先には書かない。

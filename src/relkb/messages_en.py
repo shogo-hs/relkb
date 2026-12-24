@@ -371,6 +371,8 @@ MESSAGES: dict[str, str] = {
     "…（返事の上限で省いた。続きは read_doc の from_line={0} で読む）": "… (cut off at the reply limit; read the rest with read_doc and from_line={0})",
     "…（間の {0} 行は read_doc の from_line={1} で読む）": "… ({0} line(s) skipped; read them with read_doc and from_line={1})",
     "⚠ p{0} に「最後に通った日」を付けたが、この実行はまだゴールに着いていない。続きの記録を run=r{1} で足す": '⚠ Gave p{0} a "last passed" date, but this run has not reached its goal yet. Add the rest of the log with run=r{1}',
+    "⚠ p{0} は p{1} に置き換わっている。次からは p{2} を渡す": "⚠ p{0} was replaced by p{1}. Pass p{2} next time",
+    "⚠ p{0} を置き換えた p{1} は捨てられている。read_ops(view=adopted) で今の手順を引き直す": "⚠ p{1}, which replaced p{0}, has been dropped. Look up the current procedure again with read_ops(view=adopted)",
     "✓{0} 回・✗{1} 回": "✓{0} ✗{1}",
     "、": ", ",
     "、ほか {0} 件（history c{1} で読む）": ", and {0} more (read them with history c{1})",
