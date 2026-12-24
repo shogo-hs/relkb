@@ -617,6 +617,18 @@ def test_originals_written_in_a_note_are_not_candidates_whatever_follows_the_url
     assert candidates(kb) == [10, 11]
 
 
+def test_papers_written_by_their_number_in_a_note_are_not_candidates(
+    kb: KnowledgeBase, clock: FakeClock
+) -> None:
+    for page in ("abs/2401.00001", "html/2401.00002v1", "abs/2401.00003"):
+        fetched(kb, f"https://arxiv.org/{page}")
+    assert kb.write_doc(CALLER, "読んだ論文", "- GEPA（2401.00001）\n- arXiv:2401.00002v2\n").ok
+    clock.now += 8 * DAY
+
+    # まとめのどこにも番号の無い 1 本だけが残る
+    assert candidates(kb) == [3]
+
+
 def test_a_sweep_fixes_the_candidates_into_one_proposal(
     kb: KnowledgeBase, home: Home, clock: FakeClock
 ) -> None:
