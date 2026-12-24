@@ -4,6 +4,13 @@ What changes for people who use relkb, by version. How versions are numbered is 
 
 Entries before 0.5.0 are in Japanese. Numbers such as #97 in them refer to the private repository where relkb was developed until 0.5.0.
 
+## 0.5.6 - 2026-12-24
+
+### Fixed
+
+- Originals of papers that a note mentions only by arXiv number, such as `2401.00001` or `arXiv:2401.00001v2`, are no longer offered for cleanup as unused.
+- `read_ops` with `view=steps` and `q` now compares each draft with every adopted procedure of the same task, not only with those that match `q`. Drafts that are nearly the same as an adopted procedure stay hidden, as they do without `q`.
+
 ## 0.5.5 - 2026-12-24
 
 ### Changed
