@@ -711,14 +711,19 @@ def _preview(text: str) -> list[str]:
         text: 本文。
 
     Returns:
-        先頭の PREVIEW_LINES 行。合わせて PREVIEW_CHARS 字を超える分は切る。
+        先頭の PREVIEW_LINES 行。合わせて PREVIEW_CHARS 字を超える分は切り、切った所に続きの読み方を書く。
     """
     shown_lines = []
     left = PREVIEW_CHARS
     for number, line in enumerate(body_lines(text)[:PREVIEW_LINES], start=1):
-        if left <= 0:
+        if not left:
+            shown_lines.append(
+                tr(t"…（返事の上限で省いた。続きは read_doc の from_line={number} で読む）")
+            )
             break
-        shown_lines.append(f"{number}\t{line[:left]}")
+        shown_lines.append(_numbered(number, line, 0, left))
+        if len(line) > left:
+            break
         left -= len(line)
     return shown_lines
 
