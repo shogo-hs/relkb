@@ -187,7 +187,10 @@ class ShowHistory:
         ]
         if more:
             lines.append(
-                tr(t"  新しい {MAX_ABOUT} 件だけを出した。ほかは search に対象の名前を渡して探す")
+                tr(
+                    t"  新しい {MAX_ABOUT} 件だけを出した。ほかは search に対象の名前を渡して探す",
+                    "（閉じたものも探すなら include_closed=true も渡す）",
+                )
             )
         return lines, ids[:MAX_ABOUT]
 

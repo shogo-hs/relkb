@@ -380,6 +380,118 @@ def test_a_part_of_a_joined_name_is_found_when_nothing_else_matches(
     assert ids(kb.search(CALLER, query).text) == ["c1"]
 
 
+def test_a_name_joined_by_capitals_is_found_by_its_parts(kb: KnowledgeBase) -> None:
+    kb.remember(CALLER, fact("NotesApp の上限は 10 MB である"))
+    about = [{"name": "MCPServer", "definition": "ツールを配る側"}]
+    kb.remember(CALLER, fact("起動は 2 秒で終わる", about=about))
+    kb.remember(CALLER, fact("AppBoard の審査は 2 日かかる"))
+    kb.remember(CALLER, fact("OldTimer は使わなくなった"))
+    assert kb.retire(CALLER, "c4", reason="移行した", valid_to="2026-11-25").ok
+    alias = {"name": "ToolHost", "alias_of": "e1"}
+    kb.remember(CALLER, fact("AppBoard の締め切りは金曜である", about=[alias]))
+
+    for query, claims in (
+        # 1 語なら部品の 1 つに、2 語なら部品の並びに当たる。語形・全角・つなぐ記号は、ほかの問いと同じようにそろえる
+        ("Notes", "c1"),
+        ("notes app", "c1"),
+        ("ＮＯＴＥ　ＡＰＰＳ", "c1"),
+        ("notes-app", "c1"),
+        # 本文に無い、対象の名前と別名にも当たる
+        ("mcp server", "c2 c5"),
+        ("tool host", "c2 c5"),
+    ):
+        reply = kb.search(CALLER, query).text
+        assert sorted(ids(reply)) == claims.split(), query
+        assert "   一致 100% / " in reply
+    # 並びの違うもの、2 語のうち 1 つしか無いもの、閉じた主張には当たらない
+    for query in ("app notes", "notes server", "old timer"):
+        assert kb.search(CALLER, query).text == "当たる主張は無い", query
+    assert ids(kb.search(CALLER, "old timer", include_closed=True).text) == ["c4"]
+
+
+def test_a_name_joined_by_capitals_is_split_only_when_nothing_hits(kb: KnowledgeBase) -> None:
+    kb.remember(CALLER, fact("NotesApp の上限は 10 MB である"))
+    kb.remember(CALLER, fact("費用の上限は月 5 万円である"))
+
+    # 語の一部が重なるだけの主張（c2）しか無いときも、当たりは無い
+    reply = kb.search(CALLER, "notes app 上限").text
+    assert ids(reply) == ["c1", "c2"]
+    assert re.findall(r"一致 (\d+)%", reply) == ["100", "33"]
+    assert ids(kb.search(CALLER, "notes app 上限", offset=1).text) == ["c2"]
+    # 書いたとおりの語で当たる主張があれば、分けない
+    kb.remember(CALLER, fact("notes の書き方は自由である"))
+    assert ids(kb.search(CALLER, "Notes").text) == ["c3"]
+    # 問いの語は、語そのものと名前の両方を書いた主張（c4）でも 1 回だけ数える
+    kb.remember(CALLER, fact("NotesApp の notes 欄には、絵も貼れる"))
+    reply = kb.search(CALLER, "notes app 同期 速度 設定").text
+    assert dict(zip(ids(reply), re.findall(r"一致 (\d+)%", reply), strict=True)) == {
+        "c1": "40",
+        "c3": "20",
+        "c4": "40",
+    }
+
+
+def test_narrowing_does_not_turn_a_part_of_a_name_into_a_hit(kb: KnowledgeBase) -> None:
+    kb.remember(CALLER, fact("git の rebase は、履歴を書き換える"))
+    kb.remember(CALLER, fact("GitHub の Actions は、月 2,000 分まで使える", scope="proj"))
+    said = [{"locator": "person:山田", "quote": "直るまで open のままにする"}]
+    decided = {"kind": "decision", "recheck_days": None, "sources": said}
+    kb.remember(CALLER, fact("Issue は、直るまで open のままにする", **decided))
+    kb.remember(CALLER, fact("OpenAPI の定義は 1 つのファイルに書く"))
+
+    # 絞りを外せば、書いたとおりの語で当たる。名前の一部が合うだけの主張を返して、そのことを隠さない
+    assert kb.search(CALLER, "git", scope="proj").text.splitlines() == [
+        "当たる主張は無い",
+        "範囲「proj」を外すと 1 件当たる（scope を省いて探し直す）",
+    ]
+    assert kb.search(CALLER, "open", kind="fact").text.splitlines() == [
+        "当たる主張は無い",
+        "種類「fact」を外すと 1 件当たる（kind を省いて探し直す）",
+    ]
+    # どこにも書いていない語なら、絞った中の名前も、絞った外の名前も分けて探す
+    assert ids(kb.search(CALLER, "hub", scope="proj").text) == ["c2"]
+    assert kb.search(CALLER, "hub", scope="common").text.splitlines()[-1] == (
+        "範囲「common」を外すと 1 件当たる（scope を省いて探し直す）"
+    )
+
+
+def test_a_name_is_split_unless_dropping_the_filters_would_hit(kb: KnowledgeBase) -> None:
+    kb.remember(CALLER, fact("GitHub の Actions は、月 2,000 分まで使える", scope="proj"))
+    kb.remember(CALLER, fact("git の rebase は、履歴を書き換える"))
+    said = [{"locator": "person:Dana", "quote": "直るまで open のままにする"}]
+    decided = {"kind": "decision", "recheck_days": None, "sources": said}
+    kb.remember(CALLER, fact("Issue は、直るまで open のままにする", **decided))
+    kb.remember(CALLER, fact("DanaNotes の上限は 10 MB である", scope="proj"))
+
+    # 何件当たるかの知らせも、その形で探し直したときの件数にする（範囲だけで絞ると、当たりは無い）
+    assert kb.search(CALLER, "git", scope="proj", kind="lesson").text.splitlines() == [
+        "当たる主張は無い",
+        "範囲「proj」と種類「lesson」の両方を外すと 1 件当たる（scope と kind を省いて探し直す）",
+    ]
+    # 問いと同じ場所を出所にする主張も、外せば当たるもの
+    assert kb.search(CALLER, "person:Dana", scope="proj").text.splitlines() == [
+        "当たる主張は無い",
+        "範囲「proj」を外すと 1 件当たる（scope を省いて探し直す）",
+    ]
+    # 閉じた主張は、外しても返らないので、数えない
+    assert kb.retire(CALLER, "c2", "もう使わない").ok
+    assert ids(kb.search(CALLER, "git", scope="proj").text) == ["c1"]
+    closed_too = kb.search(CALLER, "git", scope="proj", include_closed=True).text
+    assert closed_too.startswith("当たる主張は無い\n範囲「proj」を外すと 1 件当たる")
+
+
+def test_a_part_shared_by_very_many_names_does_not_fail(kb: KnowledgeBase) -> None:
+    # 全文検索が 1 回に受け付ける語は、1,024 種類まで
+    names = [
+        f"Notes{chr(65 + n // 26)}{chr(97 + n % 26)}{end}" for n in range(26 * 26) for end in "xy"
+    ]
+    for start in range(0, len(names), 100):
+        assert kb.remember(CALLER, fact(" ".join(names[start : start + 100]))).ok
+
+    # 名前の順に 256 個までで探す
+    assert sorted(ids(kb.search(CALLER, "Notes").text)) == ["c1", "c2", "c3"]
+
+
 def test_a_url_query_ignores_a_claim_that_only_mentions_another_url(kb: KnowledgeBase) -> None:
     kb.remember(CALLER, fact("論文 arXiv 2512.08296 は、エージェントの数と正確さの関係を測った"))
     kb.remember(CALLER, fact("社内の入口は https://portal.example で開く"))
@@ -400,6 +512,27 @@ def test_a_document_number_does_not_hit_a_claim_about_another_document(kb: Knowl
 
     assert kb.search(CALLER, "doc:d12").text == "当たる主張は無い"
     assert ids(kb.search(CALLER, "doc:d3").text) == ["c1"]
+
+
+def test_a_source_query_ignores_a_claim_that_only_shares_its_head(kb: KnowledgeBase) -> None:
+    kb.remember(CALLER, fact("料金は 1 person あたり月 10 ドルである"))
+    kb.remember(CALLER, fact("command パレットは Ctrl+K で開く"))
+    kb.remember(CALLER, fact("論文 arXiv 2401.12345 は、索引の大きさを測った"))
+
+    people = ("person:山田", "ｐｅｒｓｏｎ：山田", "Person: 山田")
+    for query in (*people, "command:uptime", "command:/usr/bin/uptime", "arxiv:hep-th/9901001"):
+        assert kb.search(CALLER, query).text == "当たる主張は無い", query
+    # 番号の前半（2401）が同じだけの、別の論文にも当てない
+    assert hits(kb.search(CALLER, "arxiv:2401.00001").text) == []
+    assert hits(kb.search(CALLER, "arxiv:2401.12345").text) == ["c3"]
+
+    # その人を出所にした主張が先頭で、名前を書いた主張がそのあとに続く
+    kb.remember(CALLER, fact("受付は山田さんが担当する"))
+    said = [{"locator": "person:山田", "quote": "会議は月曜にする"}]
+    kb.remember(CALLER, fact("会議は月曜に開く", sources=said))
+    assert ids(kb.search(CALLER, "person:山田").text) == ["c5", "c4"]
+    # 言葉を添えた問いでは、頭も数える。添えた言葉だけの主張（c5）は、半分に届かない
+    assert hits(kb.search(CALLER, "person:山田 会議").text) == []
 
 
 def test_words_added_to_a_url_or_a_document_number_keep_its_claim_a_hit(kb: KnowledgeBase) -> None:
@@ -458,11 +591,6 @@ def test_a_scope_without_a_hit_says_what_is_outside(kb: KnowledgeBase) -> None:
         "当たる主張は無い",
         "範囲「billing」を外すと 2 件当たる（scope を省いて探し直す）",
     ]
-    # 種類の絞り込みは残したまま数える
-    assert lines("リクエストの上限", scope="billing", kind="decision") == [
-        "当たる主張は無い",
-        "範囲「billing」を外しても当たりは無い",
-    ]
     # 語の一部が重なる主張だけのときも知らせる。資料の外（タグの前）に書く
     kb.remember(CALLER, fact("割引の上限は 3 割", scope="billing"))
     weak = lines("リクエストの上限", scope="billing")
@@ -472,6 +600,45 @@ def test_a_scope_without_a_hit_says_what_is_outside(kb: KnowledgeBase) -> None:
     # 範囲の中に当たりがあるとき、範囲で絞らないとき、続きを読むときは知らせない
     for options in ({"scope": "api"}, {}, {"scope": "billing", "offset": 1}):
         assert not any(line.startswith("範囲「") for line in lines("リクエストの上限", **options))
+
+
+def test_a_kind_without_a_hit_says_what_to_drop(kb: KnowledgeBase) -> None:
+    kb.remember(CALLER, fact("アップロードの上限は 10 MB である"))
+    said = [{"locator": "person:山田", "quote": "割引は 3 割まで"}]
+    decided = {"scope": "営業", "kind": "decision", "recheck_days": None, "sources": said}
+    kb.remember(CALLER, fact("割引は 3 割までにする", **decided))
+
+    def notes(query: str, **options: object) -> list[str]:
+        first, *rest = kb.search(CALLER, query, **options).text.splitlines()  # type: ignore[arg-type]
+        assert first == "当たる主張は無い"
+        return rest
+
+    kind_only = "種類「decision」を外すと 1 件当たる（kind を省いて探し直す）"
+    assert notes("アップロードの上限", kind="decision") == [kind_only]
+    assert notes("保証の期間", kind="decision") == ["種類「decision」を外しても当たりは無い"]
+    # 範囲と種類の両方で絞ったときは、片方を外せば当たるなら、当たる外し方だけを書く
+    assert notes("アップロードの上限", kind="decision", scope="common") == [kind_only]
+    assert notes("割引", kind="decision", scope="common") == [
+        "範囲「common」を外すと 1 件当たる（scope を省いて探し直す）"
+    ]
+    # 片方だけ外しても当たらなければ、両方を外した件数を書く
+    assert notes("アップロードの上限", kind="decision", scope="営業") == [
+        "範囲「営業」と種類「decision」の両方を外すと 1 件当たる（scope と kind を省いて探し直す）"
+    ]
+    assert notes("保証の期間", kind="decision", scope="営業") == [
+        "範囲「営業」と種類「decision」の両方を外しても当たりは無い"
+    ]
+    # どちらを外しても当たるときは、両方の行を書く
+    kb.remember(CALLER, fact("割引の対象は、会員だけである"))
+    kb.remember(CALLER, fact("割引の申請は、窓口で受ける", scope="窓口", kind="lesson"))
+    assert notes("割引", kind="lesson", scope="営業") == [
+        "範囲「営業」を外すと 1 件当たる（scope を省いて探し直す）",
+        "種類「lesson」を外すと 1 件当たる（kind を省いて探し直す）",
+    ]
+    # 当たりがあるときと、続きを読むときは知らせない
+    assert "種類「" not in kb.search(CALLER, "割引", kind="decision").text
+    later = kb.search(CALLER, "アップロードの上限", kind="decision", offset=1)
+    assert later.text == "これより後は無い"
 
 
 def test_claims_outside_the_scope_are_counted_like_any_search(kb: KnowledgeBase) -> None:
@@ -515,9 +682,12 @@ def test_count_terms_counts_whole_words_in_the_text_and_the_names(kb: KnowledgeB
     assert kb.remember(CALLER, fact("別の主張")).ok
 
     # 語形をそろえた語で数え、語の途中（key の ke、evict の vict）には当てない。渡していない主張と無い主張は返さない
-    terms = ["evict", "key", "muller", "安定", "ke", "vict", "定安"]
+    terms = [["evict"], ["key"], ["muller"], ["安定"], ["ke"], ["vict"], ["定安"]]
     assert kb.store.count_terms(terms, [1, 9]) == {1: 4}
-    assert kb.store.count_terms(["evict"], [2, 1]) == {1: 1, 2: 0}
+    assert kb.store.count_terms([["evict"]], [2, 1]) == {1: 1, 2: 0}
+    # 代わりの語は、いくつ入っていても 1 と数える
+    either = [["evict", "key"], ["ke", "安定"], ["ke", "vict"]]
+    assert kb.store.count_terms(either, [2, 1]) == {1: 2, 2: 0}
     # 語が多い問いは数え方を変えるが、答えは同じ
-    others = [f"other{n}" for n in range(40)]
-    assert kb.store.count_terms([*terms, *others], [2, 1, 9]) == {1: 4, 2: 0}
+    others = [[f"other{n}"] for n in range(40)]
+    assert kb.store.count_terms([*terms, *either, *others], [2, 1, 9]) == {1: 6, 2: 0}

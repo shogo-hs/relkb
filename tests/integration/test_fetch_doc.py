@@ -146,18 +146,39 @@ def test_fetch_places_a_source_under_the_given_url_and_returns_only_its_head(
     )
 
 
+@pytest.mark.parametrize("given", [False, True])
 @pytest.mark.parametrize(
-    ("width", "expected"),
-    [(300, [300, 300, 300, 100]), (250, [250, 250, 250, 250]), (333, [333, 333, 333, 1])],
+    ("widths", "whole", "rest"),
+    [
+        # 合わせて 1,000 字までは、そのまま出す
+        ([1000], 1, []),
+        ([100] * 11, 10, []),
+        # 行の途中で切れたら、その行に続きの位置を書く
+        (
+            [6000],
+            0,
+            [f"1\t{'あ' * 1000}…（1〜1000 字目。全 6,000 字。続きは from_line=1, from_char=1001）"],
+        ),
+        ([333] * 5, 3, ["4\tあ…（1〜1 字目。全 333 字。続きは from_line=4, from_char=2）"]),
+        # 行の切れ目で終わったら、残りの行があることを書く
+        ([250] * 5, 4, ["…（返事の上限で省いた。続きは read_doc の from_line=5 で読む）"]),
+    ],
 )
-def test_the_preview_stops_at_a_thousand_characters(
-    kb: KnowledgeBase, fake: FakeFetcher, width: int, expected: list[int]
+def test_the_preview_says_where_it_stops_at_a_thousand_characters(
+    kb: KnowledgeBase,
+    fake: FakeFetcher,
+    widths: list[int],
+    whole: int,
+    rest: list[str],
+    given: bool,
 ) -> None:
-    fake.pages[URL] = page("".join("あ" * width + "\n" for _ in range(5)))
+    body = "".join("あ" * width + "\n" for width in widths)
+    fake.pages[URL] = FetchError(FetchFailure.TIMEOUT, "時間切れ") if given else page(body)
 
-    preview = content(fetch(kb).text)[5:]
+    preview = content(fetch(kb, given=body if given else None).text)[5:]
 
-    assert [len(line.split("\t")[1]) for line in preview] == expected
+    shown = [f"{number}\t{'あ' * width}" for number, width in enumerate(widths, start=1)]
+    assert preview == [*shown[:whole], *rest]
 
 
 def test_an_existing_source_is_not_fetched_again_without_refresh(

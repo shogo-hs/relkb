@@ -132,6 +132,7 @@ def test_a_claim_lives_and_dies_in_english(home: Home, clock: FakeClock) -> None
             ("propose_disposal", {"claims": ["c1"], "reason": "Recorded by mistake"}),
             ("read_ops", {"view": "vocab"}),
             ("read_ops", {"view": "nonsense"}),
+            ("search", {"query": "nightly sync", "scope": "sales", "kind": "decision"}),
         ],
     )
 
@@ -139,6 +140,11 @@ def test_a_claim_lives_and_dies_in_english(home: Home, clock: FakeClock) -> None
     assert first[3].splitlines()[0] == "rejected: quote_not_found"
     assert "recheck due" in second[0]
     assert "basis closed" in second[3]
+    assert second[-1].splitlines()[1:] == [
+        'The scope "sales" has no active claims',
+        'Without the scope "sales" and the kind "decision", 1 claim(s) match '
+        "(search again without scope and kind)",
+    ]
     assert [reply for reply in [*first, *second] if JAPANESE.search(reply)] == []
 
 

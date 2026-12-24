@@ -2,10 +2,11 @@
 
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from datetime import date, timedelta
+from datetime import date, timedelta, tzinfo
 
 from relkb.domain.entities.operations import NewStep, Procedure
 from relkb.domain.services.tokenize import index_text
+from relkb.domain.value_objects.dates import stamp_day
 from relkb.domain.value_objects.names import normalize_name
 
 # 新しい手順のステップの列が、採用済みとこれ未満しか一致しなければ「やり方が変わった」と知らせる。
@@ -75,44 +76,48 @@ def retired_since(version: Procedure, draft: Procedure) -> bool:
     )
 
 
-def confirmed_on(procedure: Procedure) -> str:
+def confirmed_on(procedure: Procedure, zone: tzinfo | None) -> str:
     """手順の期限の起点の日を返す。
 
     Args:
         procedure: 手順。
+        zone: 日時を日付にするタイムゾーン（None ならマシンのタイムゾーン）。今日と同じものを渡す。
 
     Returns:
-        引いて通った最後の日、無ければ決めた日、無ければ作った日（UTC の日付）。
+        引いて通った最後の日、無ければ決めた日、無ければ作った日。
     """
-    return (procedure.used_ok_at or procedure.decided_at or procedure.made_at)[:10]
+    stamp = procedure.used_ok_at or procedure.decided_at or procedure.made_at
+    return stamp_day(stamp, zone) or stamp[:10]
 
 
-def recheck_due(procedure: Procedure) -> str | None:
+def recheck_due(procedure: Procedure, zone: tzinfo | None) -> str | None:
     """手順の再確認の期限を返す。
 
     Args:
         procedure: 手順。
+        zone: 日時を日付にするタイムゾーン（None ならマシンのタイムゾーン）。
 
     Returns:
         起点の日 ＋ 再確認の間隔。間隔を持たない手順は None。
     """
     if procedure.recheck_days is None:
         return None
-    due = date.fromisoformat(confirmed_on(procedure)) + timedelta(days=procedure.recheck_days)
-    return due.isoformat()
+    start = date.fromisoformat(confirmed_on(procedure, zone))
+    return (start + timedelta(days=procedure.recheck_days)).isoformat()
 
 
-def is_overdue(procedure: Procedure, today: date) -> bool:
+def is_overdue(procedure: Procedure, today: date, zone: tzinfo | None) -> bool:
     """今日が、手順の再確認の期限を過ぎているかを返す。
 
     Args:
         procedure: 手順。
         today: 今日。
+        zone: 日時を日付にするタイムゾーン（None ならマシンのタイムゾーン）。
 
     Returns:
         期限の日を過ぎていれば真。期限の当日は偽。間隔を持たない手順は偽。
     """
-    due = recheck_due(procedure)
+    due = recheck_due(procedure, zone)
     return due is not None and today.isoformat() > due
 
 

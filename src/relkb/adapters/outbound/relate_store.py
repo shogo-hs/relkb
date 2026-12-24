@@ -400,33 +400,36 @@ class RelateStore(RelateConnection):
         )
         return [int(row["id"]) for row in sorted(rows, key=lambda r: (-r["score"], r["id"]))]
 
-    def count_terms(self, terms: Sequence[str], ids: Sequence[int]) -> dict[int, int]:
+    def count_terms(self, terms: Sequence[Sequence[str]], ids: Sequence[int]) -> dict[int, int]:
         """問いの語のうち、主張に入っているものの数を返す。
 
         語形をそろえ終えた欄（terms）を、ふつうの長さの問いでは relate の中で数える。語の数に比例して遅くなるので、
         長い問い（_FEW_TERMS 語より多い）では、欄を取り出して Python で数える。
 
         Args:
-            terms: 問いの語。
+            terms: 問いの語ごとに、その語と、代わりに書いてあってもよい語。どれかが入っていれば 1 と数える。
             ids: 主張の id。
 
         Returns:
             主張の id から数への対応。無い id は入らない。
         """
-        words = relate_terms(" ".join(terms)).split()
-        if len(words) > _FEW_TERMS:
+        groups = [relate_terms(" ".join(group)).split() for group in terms]
+        if sum(map(len, groups)) > _FEW_TERMS:
             rows = self._rows(
                 "MATCH (c:Claim) WHERE c.id IN $ids RETURN c.id AS id, c.terms AS terms",
                 ids=list(ids),
             )
             held = {int(row["id"]): set(row["terms"].split()) for row in rows}
-            return {i: sum(word in own for word in words) for i, own in held.items()}
+            return {
+                i: sum(not own.isdisjoint(group) for group in groups) for i, own in held.items()
+            }
         rows = self._rows(
             "MATCH (c:Claim) WHERE c.id IN $ids WITH c.id AS id, ' ' + c.terms + ' ' AS words "
-            "RETURN id, size([term IN $terms WHERE words CONTAINS term]) AS count",
+            "RETURN id, size([group IN $groups WHERE any(word IN group WHERE words CONTAINS word)]) "
+            "AS count",
             ids=list(ids),
             # 語の途中に当たらないように、両側の空白まで含めて比べる
-            terms=[f" {word} " for word in words],
+            groups=[[f" {word} " for word in group] for group in groups],
         )
         return {int(row["id"]): int(row["count"]) for row in rows}
 
@@ -518,6 +521,14 @@ class RelateStore(RelateConnection):
             scope=scope,
         )
         return {int(row["id"]): str(row["text"]) for row in rows}
+
+    def texts(self) -> list[str]:
+        """主張の本文を全部返す。閉じた主張も含む。
+
+        Returns:
+            本文。並びは決まっていない。
+        """
+        return [str(row["text"]) for row in self._rows("MATCH (c:Claim) RETURN c.text AS text")]
 
     def citing(self, locator: str) -> list[int]:
         """ある出所を引いている主張の id を返す。

@@ -35,6 +35,7 @@ from relkb.adapters.outbound.web_fetcher import (
     resolve_host,
 )
 from relkb.domain.services.documents import MIN_CHARS
+from relkb.i18n import set_language
 from relkb.ports.outbound.page_fetcher import FetchError, FetchFailure
 
 PUBLIC = "93.184.215.14"
@@ -1491,6 +1492,67 @@ def test_arxiv_uses_the_source_when_the_html_is_too_short(
     site.routes[("arxiv.org", f"/e-print/{AID}v2")] = reply(tar_gz({"a.tex": TEXT}))
     page = fetcher.fetch(f"https://arxiv.org/abs/{AID}")
     assert page.url == f"https://arxiv.org/{form}/{AID}v2"
+
+
+@pytest.mark.parametrize(("size", "form"), [(MAX_BYTES, "html"), (MAX_BYTES + 1, "e-print")])
+def test_arxiv_uses_the_source_when_the_html_is_too_large(
+    arxiv: tuple[Site, WebFetcher], size: int, form: str
+) -> None:
+    site, fetcher = arxiv
+    site.routes[("arxiv.org", f"/html/{AID}v2")] = reply(
+        f"<p>{TEXT}</p>".encode().ljust(size), ctype="text/html; charset=utf-8"
+    )
+    site.routes[("arxiv.org", f"/e-print/{AID}v2")] = reply(tar_gz({"a.tex": TEXT}))
+    page = fetcher.fetch(f"https://arxiv.org/abs/{AID}")
+    assert page.url == f"https://arxiv.org/{form}/{AID}v2"
+    assert TEXT in page.text
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        reply("Not Found", status=404),
+        reply(b"%PDF-1.5 ...", ctype="application/pdf"),
+        reply(b"a" * (MAX_BYTES + 1)),
+        reply(tar_gz({"a.tex": "短い"})),
+    ],
+    ids=["missing", "pdf", "large", "short"],
+)
+def test_arxiv_says_the_html_is_too_large_when_the_source_is_no_use(
+    arxiv: tuple[Site, WebFetcher], source: Route
+) -> None:
+    site, fetcher = arxiv
+    site.routes[("arxiv.org", f"/html/{AID}v2")] = reply(b"a" * (MAX_BYTES + 1))
+    site.routes[("arxiv.org", f"/e-print/{AID}v2")] = source
+    error = failure(fetcher, f"https://arxiv.org/abs/{AID}")
+    assert (error.failure, str(error)) == (
+        FetchFailure.TOO_LARGE,
+        "arXiv の HTML 版が 5 MiB を超え、LaTeX のソースも取れない",
+    )
+
+
+def test_arxiv_says_the_html_is_too_large_in_english(arxiv: tuple[Site, WebFetcher]) -> None:
+    site, fetcher = arxiv
+    site.routes[("arxiv.org", f"/html/{AID}v2")] = reply(b"a" * (MAX_BYTES + 1))
+    set_language("en")
+    try:
+        error = failure(fetcher, f"https://arxiv.org/abs/{AID}")
+    finally:
+        set_language("ja")
+    assert str(error) == (
+        "The arXiv HTML version is larger than 5 MiB,"
+        " and the LaTeX source could not be fetched either"
+    )
+
+
+def test_arxiv_does_not_turn_to_the_source_when_the_html_fails_otherwise(
+    arxiv: tuple[Site, WebFetcher],
+) -> None:
+    site, fetcher = arxiv
+    site.routes[("arxiv.org", f"/html/{AID}v2")] = redirect("ftp://example.org/")
+    site.routes[("arxiv.org", f"/e-print/{AID}v2")] = reply(tar_gz({"a.tex": TEXT}))
+    assert failure(fetcher, f"https://arxiv.org/abs/{AID}").failure is FetchFailure.REDIRECT
+    assert ("arxiv.org", f"/e-print/{AID}v2") not in site.seen
 
 
 @pytest.mark.parametrize("form", ["e-print", "src"])

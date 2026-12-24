@@ -546,6 +546,38 @@ def test_read_doc_find_without_hits_says_so(kb: KnowledgeBase) -> None:
     assert reply.text.splitlines()[-1] == "「無い言葉」を含む行は無い"
 
 
+@pytest.mark.parametrize("find", [" Notes 4", "Notes 4\n", "\u3000Notes 4 "])
+def test_read_doc_find_drops_the_spaces_around_it_when_nothing_matches(
+    kb: KnowledgeBase, find: str
+) -> None:
+    written(kb, body="Notes 4 の設定\n値は 10\nNotes 4 の終わり")
+
+    whole = kb.read_doc(CALLER, "d1", find=find)
+    rest = kb.read_doc(CALLER, "d1", find=find, from_line=2)
+    nothing = kb.read_doc(CALLER, "d1", find=find, from_line=3, from_char=2)
+
+    assert body_of(whole.text) == ["1\tNotes 4 の設定", "2\t値は 10", "3\tNotes 4 の終わり"]
+    assert body_of(rest.text) == ["2\t値は 10", "3\tNotes 4 の終わり"]
+    assert nothing.text.splitlines()[-1] == (
+        "「Notes 4」は from_line=3, from_char=2 から先には無い（当たる行は 2 行）"
+    )
+
+
+def test_read_doc_find_keeps_the_spaces_around_it_while_they_match(kb: KnowledgeBase) -> None:
+    written(kb, body="\n".join(["## 見出し", *["x"] * 40, "##項目"]))
+
+    # 空白まで含めて当たる行があれば、空白を落とすと当たる行（42 行目）は数えない
+    assert [number for number, _ in pieces(kb.read_doc(CALLER, "d1", find="## ").text)] == [
+        *range(1, 22)
+    ]
+    assert kb.read_doc(CALLER, "d1", find="## ", from_line=2).text.splitlines()[-1] == (
+        "「##」は from_line=2 から先には無い（当たる行は 1 行）"
+    )
+    # 空白だけなら、落とすと探すものが無くなるので、落とさない
+    written(kb, body="x\ny")
+    assert kb.read_doc(CALLER, "d2", find=" ").text.splitlines()[-1] == "「」を含む行は無い"
+
+
 def test_read_doc_keeps_the_reply_within_the_limit(kb: KnowledgeBase) -> None:
     written(kb, "長い", "\n".join("あ" * 1000 for _ in range(50)))
 

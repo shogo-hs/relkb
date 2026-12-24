@@ -38,7 +38,9 @@ class ClaudeCodeRecord:
             source: 記録のファイルのパス。
 
         Returns:
-            ツールの呼び出し。結果が記録に無い呼び出し（途中で止めたもの）は、ダメだったものにする。
+            ツールの呼び出し。結果が記録に無い呼び出しは、記録のいちばん最後の応答のものなら結果を
+            待っているもの（取り込みを呼んだ呼び出し自身など）、それより前なら途中で止めた（ダメだった）
+            ものにする。
 
         Raises:
             RecordError: ファイルが無い・読めないとき。
@@ -49,21 +51,28 @@ class ClaudeCodeRecord:
             raise RecordError(
                 tr(t"記録のファイル（{source}）を読めない（{error.strerror}）")
             ) from None
-        uses: list[tuple[dict[str, Any], str]] = []
+        uses: list[tuple[dict[str, Any], str, object]] = []
         results: dict[str, tuple[bool, str]] = {}
-        for line in lines:
+        response: object = None
+        for number, line in enumerate(lines):
             entry = _entry(line)
             if entry is None or entry.get("isSidechain") or entry.get("type") not in _MESSAGE_TYPES:
                 continue
+            if entry["type"] == "assistant":
+                # 1 つの応答に並んだ呼び出しは別々の行に書かれ、同じ id を持つ（無ければ 1 行を 1 つの応答とみなす）
+                response = _message(entry).get("id") or number
             for block in _blocks(entry):
                 if block.get("type") == "tool_use":
-                    uses.append((block, str(entry.get("timestamp", ""))))
+                    uses.append((block, str(entry.get("timestamp", "")), response))
                 elif block.get("type") == "tool_result":
                     results[str(block.get("tool_use_id"))] = (
                         bool(block.get("is_error")),
                         _text(block.get("content")),
                     )
-        return [_call(position, block, at, results) for position, (block, at) in enumerate(uses, 1)]
+        return [
+            _call(position, block, at, results, last=used_in == response)
+            for position, (block, at, used_in) in enumerate(uses, 1)
+        ]
 
 
 def _entry(line: bytes) -> dict[str, Any] | None:
@@ -85,6 +94,19 @@ def _entry(line: bytes) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
+def _message(entry: dict[str, Any]) -> dict[str, Any]:
+    """記録の 1 行のメッセージを返す。
+
+    Args:
+        entry: 記録の 1 行。
+
+    Returns:
+        メッセージ。辞書でなければ空。
+    """
+    message = entry.get("message")
+    return message if isinstance(message, dict) else {}
+
+
 def _blocks(entry: dict[str, Any]) -> list[dict[str, Any]]:
     """記録の 1 行のメッセージの中身（ブロックの列）を返す。
 
@@ -94,8 +116,7 @@ def _blocks(entry: dict[str, Any]) -> list[dict[str, Any]]:
     Returns:
         辞書のブロック。中身が文字列だけのメッセージは空。
     """
-    message = entry.get("message")
-    content = message.get("content") if isinstance(message, dict) else None
+    content = _message(entry).get("content")
     return (
         [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
     )
@@ -122,7 +143,12 @@ def _text(content: object) -> str:
 
 
 def _call(
-    position: int, block: dict[str, Any], at: str, results: dict[str, tuple[bool, str]]
+    position: int,
+    block: dict[str, Any],
+    at: str,
+    results: dict[str, tuple[bool, str]],
+    *,
+    last: bool,
 ) -> RawCall:
     """ツールの呼び出し 1 件を、結果と合わせて読む。
 
@@ -131,6 +157,7 @@ def _call(
         block: tool_use のブロック。
         at: その行の日時。
         results: 呼び出しの id から（ダメだったか, 結果の文）への対応。
+        last: 記録のいちばん最後の応答の呼び出しか。
 
     Returns:
         呼び出し。
@@ -150,6 +177,7 @@ def _call(
         reason=_reason(text) if failed else "",
         at=_stamp(at),
         trace=trace,
+        waiting=last and trace not in results,
     )
 
 

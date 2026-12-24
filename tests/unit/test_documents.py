@@ -25,11 +25,11 @@ from relkb.domain.services.documents import (
     locate,
     locate_all,
     locator_problems,
-    mentioned_urls,
     parse_doc_id,
     quote_in,
     reader_missed,
     stray_numbers,
+    url_finder,
 )
 from relkb.domain.services.rules import Problem
 
@@ -523,33 +523,148 @@ def test_stray_numbers_looks_at_every_body() -> None:
 
 
 @pytest.mark.parametrize(
-    ("body", "expected"),
+    ("origin", "body"),
     [
-        ("見た https://example.com/a。次", {"https://example.com/a"}),
-        ("https://example.com/a.", {"https://example.com/a"}),
-        ("https://example.com/a?!", {"https://example.com/a"}),
-        # 尻でない句読点は URL のうち
-        ("https://example.com/a,b", {"https://example.com/a,b"}),
-        ("[天気](https://example.com/a)", {"https://example.com/a"}),
-        ("https://example.com/a)).", {"https://example.com/a"}),
-        # 対になっている閉じ括弧は外さない
-        ("https://example.com/wiki/A_(b)", {"https://example.com/wiki/A_(b)"}),
-        ("(https://example.com/wiki/A_(b))", {"https://example.com/wiki/A_(b)"}),
-        # urlsplit が読めない URL は飛ばし、ほかは拾う
-        ("壊れた https://[ と https://example.com/a", {"https://example.com/a"}),
+        ("https://example.com/a", "見た https://example.com/a。次"),
+        ("https://example.com/a", "https://example.com/aを見た"),
+        ("https://example.com/a", "https://example.com/a２０２６年に見た"),
+        ("https://example.com/a", "https://example.com/a."),
+        ("https://example.com/a", "https://example.com/a?!"),
+        ("https://example.com/a", "https://example.com/a/#top"),
+        ("https://example.com/a", "[題](https://example.com/a)s"),
+        ("https://example.com/a", "[https://example.com/a](https://example.com/b)"),
+        ("https://example.com/a", "[https://example.com/a][1]"),
+        ("https://example.com/a", "https://example.com/a[^1]"),
+        ("https://example.com/a", "**https://example.com/a**"),
+        ("https://example.com/a", "_https://example.com/a_"),
+        ("https://example.com/a", "~~https://example.com/a~~"),
+        ("https://example.com/a", "==https://example.com/a=="),
+        ("https://example.com/a", "|https://example.com/a|次の欄|"),
+        ("https://example.com/a", "https://example.com/a,https://example.com/b"),
+        ("https://example.com/a", "https://example.com/a;https://example.com/b"),
+        ("https://example.com/a", "&lt;https://example.com/a/&gt;"),
+        # すぐ後ろに別の URL が続けば、間に何があっても、前の URL はそこで終わっている
+        ("https://example.com/a", "https://example.com/ahttps://example.com/b"),
+        ("https://example.com/a", "https://example.com/a/http://example.com/b"),
+        ("https://example.com/a", "https://example.com/a-https://example.com/b"),
+        # ホストの大文字・スキームと `www.` の違いと、スキームを省いた形
+        ("https://example.com/a", "HTTP://Example.com/a"),
+        ("https://example.com/a", "example.com/a を見た"),
+        ("https://example.com/a", "…example.com/a"),
+        ("https://example.com/a", "続きは...example.com/a"),
+        ("https://example.com/a", "出典-example.com/a"),
+        ("https://example.com/a", "git+https://example.com/a@v1"),
+        ("https://example.com/a", "https://www.example.com/a"),
+        ("https://www.example.com/a", "example.com/a を見た"),
+        ("https://www.example.com/", "出典: example.com（2026-12-01 に見た）"),
+        ("https://example.com/", "見たのは example.com."),
+        ("https://example.com:8080/a", "example.com:8080/a"),
+        ("http://www.local/a", "www.local/a"),
+        # ホストの頭でない `www.` は、URL の終わりと、文の終わりの点
+        ("https://example.com/www", "The site is https://example.com/www. It is new."),
+        # URL の中の記号は、Markdown や HTML のために書き換えてあっても、そのままでも読む
+        ("https://example.com/a_b", r"https://example.com/a\_b"),
+        ("https://example.com/a?x=1&y=2", "https://example.com/a?x=1&amp;y=2"),
+        ("https://example.com/Moore's_law", "https://example.com/Moore's_law"),
+        ("https://example.com/Moore's_law", "https://example.com/Moore&#x27;s_law"),
+        ("https://example.com/a", "https://example.com/a&nbsp;text"),
+        (
+            "https://example.com/a",
+            "&amp;lt;a href=&amp;quot;https://example.com/a&amp;quot;&amp;gt;",
+        ),
+        ("https://example.com/a?x=1&copy=2", "https://example.com/a?x=1&amp;copy=2"),
+        ("https://example.com/1*a,b.png", "https://example.com/1*a,b.png"),
+        ("https://example.com/A_(b)", "(https://example.com/A_(b))"),
+        ("https://example.com/A_(b)", "https://example.com/A_%28b%29"),
+        # ASCII でない字は、そのままと %E6 の形のどちらで書いてあっても、同じ URL
+        ("https://example.com/東京", "https://Example.com/東京の天気"),
+        ("https://example.com/東京", "https://example.com/%E6%9D%B1%E4%BA%AC"),
+        ("https://example.com/%E6%9D%B1%E4%BA%AC", "https://example.com/東京を見た"),
+        ("https://example.com/が", f"https://example.com/{unicodedata.normalize('NFD', 'が')}"),
+        # ASCII でない字を含む URL は、後ろに英数字が続いても、地の文かもしれないので、書かれているほうに数える
+        ("https://example.com/東京", "https://example.com/東京2026年に見た"),
+        ("https://example.com/東京", "https://example.com/東京.Then read on"),
+        # 取得元は、末尾と `?` の前の `/` を落とした形で比べる
+        ("https://example.com/search/?q=東京", "https://example.com/search/?q=東京"),
+        ("https://example.com/a//?x=1", "https://example.com/a//?x=1"),
+        # 見えない字は、URL の中にあっても（取得元からは落としてある）、URL の終わりにあっても読む
+        (f"https://example.com/{ZWSP}long", f"https://example.com/{ZWSP}long"),
+        ("https://example.com/a", f"https://example.com/a{ZWSP}text"),
+        ("https://example.com/", "https://example.com を見た"),
+        # ホスト名に `.` が無くても、ASCII でなくても読む
+        ("http://localhost:8080/a", "http://localhost:8080/a を見た"),
+        ("https://例え.jp/a", "https://例え.jp/aを見た"),
     ],
 )
-def test_mentioned_urls_drops_trailing_marks_and_unpaired_brackets(
-    body: str, expected: set[str]
-) -> None:
-    assert mentioned_urls(body) == expected
+def test_an_origin_written_in_a_note_is_found_in_any_style(origin: str, body: str) -> None:
+    others = {"https://example.com/other", "議事録"}
+    # 返すのは、渡された取得元そのもの
+    assert url_finder({origin, *others})(f"議事録から。{body}\n") == {origin}
 
 
-def test_mentioned_urls_does_not_hang_on_many_brackets() -> None:
-    # 1 字外すたびに括弧を数え直すと、時間が字数の 2 乗で延びる（20 万字で 20 秒を超える）
+def test_every_origin_of_the_same_page_is_found() -> None:
+    same = {"http://example.com/a", "https://example.com/a", "https://www.example.com/a/"}
+    assert url_finder({*same, "https://example.com/b"})("https://example.com/a") == same
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "https://example.com/ab",
+        "https://example.com/a1",
+        "https://example.com/a&b=1",
+        "https://example.com/a/b",
+        "https://example.com/a.md",
+        "https://example.com/a?page=2",
+        "https://example.com/a-b",
+        "https://example.com/a_b",
+        "https://example.com/a%62",
+        "https://example.com",
+        "https://example.org/a",
+        "https://sub.example.com/a",
+        "sub.example.com/a と sub-example.com/a",
+        "example.com/a/b と example.com",
+        "&#" + "1" * 5_000 + ";",
+        "a",
+        "",
+    ],
+)
+def test_a_longer_or_different_url_is_not_taken_for_the_origin(body: str) -> None:
+    assert url_finder({"https://example.com/a"})(body) == set()
+
+
+def test_an_origin_that_wraps_another_url_is_a_page_of_its_own() -> None:
+    saved = "https://archive.example/2026/https://example.com/a"
+    find = url_finder({saved})
+
+    assert find(f"控えは {saved} にある") == {saved}
+    assert find("https://example.com/a を見た") == set()
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        ")" * 200_000,
+        "/" * 200_000,
+        "https://" * 25_000,
+        "a." * 100_000,
+        "a-" * 100_000,
+        "%" * 200_000,
+        "&a" * 100_000,
+        "www." * 50_000,
+        f"{ZWSP}/" * 100_000,
+    ],
+)
+def test_searching_urls_does_not_hang_on_a_long_run_of_marks(tail: str) -> None:
+    # 記号の並びのどこからでも読み直すと、時間が字数の 2 乗で延びる（20 万字で 20 秒を超える）
+    find = url_finder(
+        {"https://example.com/a", *(f"https://example.com/{'b' * n}" for n in range(200))}
+    )
     started = time.process_time()
 
-    assert mentioned_urls("https://example.com/a" + ")" * 200_000) == {"https://example.com/a"}
+    assert "https://example.com/a" in find(
+        f"https://example.com/a {tail} https://example.com/a{tail}"
+    )
     assert time.process_time() - started < 2
 
 

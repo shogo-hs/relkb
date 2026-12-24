@@ -4,6 +4,30 @@ What changes for people who use relkb, by version. How versions are numbered is 
 
 Entries before 0.5.0 are in Japanese. Numbers such as #97 in them refer to the private repository where relkb was developed until 0.5.0.
 
+## 0.5.5 - 2026-12-24
+
+### Changed
+
+- The skill `recording-operations` changed. If you copied the skills with `relkb skills`, copy them again.
+
+### Fixed
+
+- Originals whose URL appears in a note are no longer offered for cleanup as unused when the note writes the URL as `[url](url)`, in bold, in a table cell, right before other text or another URL, without `https://` or `www.`, with escapes such as `\_` or `%E6`, or with non-ASCII characters.
+- `search` now finds names joined by capitals by their parts. When nothing else matches, `notes app` or `Notes` finds a claim that says `NotesApp`.
+- Searching for a source such as `person:Dana`, `command:uptime`, or `arxiv:2401.00001` no longer returns claims that only share the word `person`, `command`, or `arXiv`. Claims that cite the source still come first.
+- When a search filtered by `kind` has no matches, the reply now says how many claims match without the filter, as it already did for `scope`. With both filters, it says which to drop.
+- When an entity has more than 30 claims, `history` now tells you to add `include_closed=true` to `search` to find the closed ones too.
+- `read_doc` now finds text when `find` has extra spaces or a line break around it.
+- After an edit far into a line longer than 2,000 characters, the `edit_doc` reply now shows the part that changed instead of the start of the line.
+- When `fetch_doc` cuts off the first lines of the contents at 1,000 characters, the reply now says so and gives the position to read on from.
+- `fetch_doc` now tries the LaTeX source when an arXiv paper's HTML version is larger than 5 MiB, instead of refusing the paper right away.
+- `read_ops` no longer says that there is no vocabulary or no adopted procedure when it is your filters (`q`, `task`, `env`) that leave the list empty. It says that nothing matched, and how many there are without the filters.
+- `read_ops` with `view=all` and `q` now searches the operations of every run, newest first, not only the latest run.
+- `ingest_run` no longer records calls that are still waiting for a result, such as the `ingest_run` call itself, as failures. It leaves them out and says how many. Calls other than `ingest_run` itself can be added with `run` once they finish.
+- The dates that `read_ops` and `decide_procedure` show for operations and procedures, including recheck due dates, now use the machine's time zone. They were taken from UTC and could be off by one day.
+- When the procedure you pass in `used` has been replaced, `ingest_run` now tells you which id to pass next time.
+- When you add an earlier part of a log to a run with `run`, `ingest_run` now puts the operations in time order and corrects the start time. Runs already out of order are fixed the next time you add to them.
+
 ## 0.5.4 - 2026-12-24
 
 **If a deletion proposal is waiting for approval:** after you update, a waiting proposal that includes documents shows "The contents have changed" and can only be rejected (nothing is deleted). Reject it, then create the cleanup again or ask your agent to propose it again. Originals you marked Keep in a cleanup stay kept.<br>

@@ -1,8 +1,9 @@
 """操作の記録と手順を読む。view ごとに、操作・ダメだった操作・下書き・採用済み・語彙・繰り返しを返す。"""
 
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
-from datetime import date
+from dataclasses import dataclass, replace
+from datetime import date, tzinfo
 from functools import cache
 
 from relkb.application.services.op_inputs import OpReader
@@ -16,17 +17,21 @@ from relkb.application.services.replies import (
     reached,
     rejection,
     wrap,
+    zone_of,
 )
 from relkb.domain.entities.operations import (
     ORIGINS,
     RESULTS,
     STATES,
     VOCAB_KINDS,
+    Failure,
     Op,
     Procedure,
     Run,
     Seen,
     Step,
+    StepTally,
+    Vocab,
 )
 from relkb.domain.entities.records import Claim
 from relkb.domain.services.freshness import stale_claims
@@ -41,6 +46,7 @@ from relkb.domain.services.procedures import (
 )
 from relkb.domain.services.rules import MAX_QUERY, Problem, Rejected, refuse
 from relkb.domain.services.tokenize import search_terms
+from relkb.domain.value_objects.dates import stamp_day
 from relkb.domain.value_objects.names import normalize_name
 from relkb.i18n import tr
 from relkb.ports.outbound.doc_store import DocReader
@@ -170,6 +176,7 @@ class ReadOps:
         """
         seen = {(s.env, s.name): s for s in self._store.seen()}
         reasons = {(f.env, f.name): f.reason for f in self._store.failures()}
+        zone = zone_of(self._clock)
         lines = []
         for name, env in pairs:
             found = seen.get((env, name))
@@ -177,7 +184,7 @@ class ReadOps:
             if found is None:
                 lines.append(tr(t"{head}: 分からない（この環境でのこの操作の記録が無い）"))
                 continue
-            lines.append(f"{head}: {_tally(found)} / {_freshness(found, today)}")
+            lines.append(f"{head}: {_tally(found)} / {_freshness(found, today, zone)}")
             if _last_failed(found):
                 lines.append(
                     tr(t"   ⚠ この環境では最後にダメだった: {flat(reasons.get((env, name), ''))}")
@@ -185,28 +192,38 @@ class ReadOps:
         return wrap(lines)
 
     def _all(self, request: ReadOpsRequest, today: date) -> list[str]:
-        """いちばん新しい実行（業務と環境で絞る）の操作を、順番どおりに返す。
+        """いちばん新しい実行の操作を、順番どおりに返す。q があれば、全部の実行から当たる操作を返す。
 
         Args:
-            request: 入力。q は名前・対象・コマンドに含まれる文字で絞る。
+            request: 入力。業務と環境で実行を絞る。q は名前・対象・コマンドに含まれる文字で操作を絞る。
             today: 今日（使わない。view の関数の形をそろえるため）。
 
         Returns:
-            実行の 1 行と、操作 1 件 1 行（ダメだった操作は理由の行つき）。
+            新しい実行から順に、実行の 1 行と、操作 1 件 1 行（ダメだった操作は理由の行つき）。
         """
-        runs = self._store.runs(task=request.task, env=request.env, limit=1)
+        needle = normalize_name(request.q or "")
+        runs = self._store.runs(task=request.task, env=request.env, limit=None if needle else 1)
         if not runs:
             return [tr("当たる実行は無い")]
-        ops = self._store.ops(runs[0].id)
-        if request.q is not None:
-            needle = normalize_name(request.q)
-            ops = [o for o in ops if needle in normalize_name(f"{o.name} {o.target} {o.command}")]
-        page, more = _page(ops, request)
-        lines = [_run_line(runs[0], len(ops))]
-        for found in page:
-            lines.append(_op_line(found))
-            if not found.ok:
-                lines.append(tr(t"   理由: {flat(found.reason)}"))
+        found = [
+            (run.id, o)
+            for run in runs
+            for o in self._store.ops(run.id)
+            if needle in normalize_name(f"{o.name} {o.target} {o.command}")
+        ]
+        if needle and not found:
+            return [tr(t"当たる操作は無い（実行 {len(runs)} 本を見た）")]
+        totals = Counter(run_id for run_id, _ in found)
+        page, more = _page(found, request)
+        lines = []
+        for run in runs:
+            ops = [o for run_id, o in page if run_id == run.id]
+            if ops or not needle:
+                lines.append(_run_line(run, totals[run.id]))
+            for o in ops:
+                lines.append(_op_line(o))
+                if not o.ok:
+                    lines.append(tr(t"   理由: {flat(o.reason)}"))
         return wrap(lines) + more
 
     def _failed(self, request: ReadOpsRequest, today: date) -> list[str]:
@@ -219,19 +236,25 @@ class ReadOps:
         Returns:
             1 組 2 行（回数と鮮度、いちばん新しい理由）。回数の多い順。
         """
-        seen = {(s.env, s.name): s for s in self._store.seen(task=request.task, env=request.env)}
-        failures = self._store.failures(task=request.task, env=request.env)
-        if request.q is not None:
-            needle = normalize_name(request.q)
-            failures = [f for f in failures if needle in normalize_name(f.name)]
+
+        def find(r: ReadOpsRequest) -> list[Failure]:
+            needle = normalize_name(r.q or "")
+            found = self._store.failures(task=r.task, env=r.env)
+            return [f for f in found if needle in normalize_name(f.name)]
+
+        failures = find(request)
         if not failures:
-            return [tr("ダメだった操作は無い")]
+            return _nothing(
+                request, find, tr("ダメだった操作は無い"), tr("当たる、ダメだった操作は無い")
+            )
+        seen = {(s.env, s.name): s for s in self._store.seen(task=request.task, env=request.env)}
         page, more = _page(failures, request)
+        zone = zone_of(self._clock)
         lines = []
         for failure in page:
             found = seen[failure.env, failure.name]
             lines.append(
-                f"{flat(failure.env)} {flat(failure.name)}: {_tally(found)} / {_freshness(found, today)}"
+                f"{flat(failure.env)} {flat(failure.name)}: {_tally(found)} / {_freshness(found, today, zone)}"
             )
             lines.append(tr(t"   理由: {flat(failure.reason)}"))
         return wrap(lines) + more
@@ -239,16 +262,40 @@ class ReadOps:
     def _steps(self, request: ReadOpsRequest, today: date) -> list[str]:
         """採否を決めていない手順を、新しい順に返す。
 
-        採用済みがある業務の下書きは、採用済みのどれともステップの列が大きく違う（一致の割合が
-        DIFFERENT_BELOW 未満）ものだけを、印つきで出す（やり方が変わったかもしれない）。下書きのあとで退いた
-        手順（retired_since）と近い下書きも出さない（変わったのは採用済みの側で、下書きは前のやり方のまま）。
-
         Args:
             request: 入力。q は手順の全文検索で絞る。
             today: 今日。
 
         Returns:
             手順ごとの行（ステップの列つき）。
+        """
+        drafts = self._drafts(request)
+        if not drafts:
+            return _nothing(
+                request,
+                self._drafts,
+                tr("採否を決めていない手順は無い"),
+                tr("当たる、採否を決めていない手順は無い"),
+            )
+        page, more = _page(drafts, request)
+        zone = zone_of(self._clock)
+        lines = [
+            line for p, s, notes in page for line in _procedure_lines(p, s, today, zone, notes)
+        ]
+        return wrap(lines) + more
+
+    def _drafts(self, request: ReadOpsRequest) -> list[tuple[Procedure, list[Step], list[str]]]:
+        """採否を決めていない手順のうち、一覧に出すものを返す。
+
+        採用済みがある業務の下書きは、採用済みのどれともステップの列が大きく違う（一致の割合が
+        DIFFERENT_BELOW 未満）ものだけを、印つきで出す（やり方が変わったかもしれない）。下書きのあとで退いた
+        手順（retired_since）と近い下書きも出さない（変わったのは採用済みの側で、下書きは前のやり方のまま）。
+
+        Args:
+            request: 入力。
+
+        Returns:
+            手順と、そのステップと、印の行の組。新しい順。
         """
         names_of = cache(lambda number: [s.name for s in self._store.steps(number)])
         versions = self._store.procedures(task=request.task)
@@ -272,11 +319,7 @@ class ReadOps:
                 if v.task == p.task and retired_since(v, p)
             ):
                 shown.append((p, steps, [_differs(best, overlap)]))
-        if not shown:
-            return [tr("採否を決めていない手順は無い")]
-        page, more = _page(shown, request)
-        lines = [line for p, s, notes in page for line in _procedure_lines(p, s, today, notes)]
-        return wrap(lines) + more
+        return shown
 
     def _adopted(self, request: ReadOpsRequest, today: date) -> list[str]:
         """採用済みの手順を、最後に通った日の新しい順に返す。期限を過ぎたものと、根拠の主張が頼れないものに印を付ける。
@@ -294,14 +337,20 @@ class ReadOps:
             reverse=True,
         )
         if not found:
-            return [tr("採用済みの手順は無い")]
+            return _nothing(
+                request,
+                lambda r: self._live(r, "adopted"),
+                tr("採用済みの手順は無い"),
+                tr("当たる採用済みの手順は無い"),
+            )
         page, more = _page(found, request)
         overdue = overdue_check(today, Texts(self._docs), self._claims.locators)
+        zone = zone_of(self._clock)
         lines = [
             line
             for p in page
             for line in _procedure_lines(
-                p, self._store.steps(p.id), today, _basis_marks(p, self._claims, overdue)
+                p, self._store.steps(p.id), today, zone, _basis_marks(p, self._claims, overdue)
             )
         ]
         return wrap(lines) + more
@@ -316,12 +365,14 @@ class ReadOps:
         Returns:
             語彙 1 つ 1 行。
         """
-        entries = self._store.vocab()
-        if request.q is not None:
-            needle = normalize_name(request.q)
-            entries = [v for v in entries if needle in normalize_name(v.name)]
+
+        def find(r: ReadOpsRequest) -> list[Vocab]:
+            needle = normalize_name(r.q or "")
+            return [v for v in self._store.vocab() if needle in normalize_name(v.name)]
+
+        entries = find(request)
         if not entries:
-            return [tr("登録済みの語彙は無い")]
+            return _nothing(request, find, tr("登録済みの語彙は無い"), tr("当たる語彙は無い"))
         page, more = _page(entries, request)
         lines = [
             f"[{tr(VOCAB_KINDS[v.kind])}] {flat(v.name)}"
@@ -341,11 +392,18 @@ class ReadOps:
         Returns:
             ステップの名前 1 つ 1 行。既にスキルを指しているものは、その名前を添える。
         """
-        tallies = [
-            t for t in self._store.step_tallies(task=request.task) if t.times >= REPEAT_TIMES
-        ]
+
+        def find(r: ReadOpsRequest) -> list[StepTally]:
+            return [t for t in self._store.step_tallies(task=r.task) if t.times >= REPEAT_TIMES]
+
+        tallies = find(request)
         if not tallies:
-            return [tr(t"{REPEAT_TIMES} 回以上出ているステップは無い")]
+            return _nothing(
+                request,
+                find,
+                tr(t"{REPEAT_TIMES} 回以上出ているステップは無い"),
+                tr(t"当たる、{REPEAT_TIMES} 回以上出ているステップは無い"),
+            )
         page, more = _page(tallies, request)
         lines = [
             tr(t"{flat(t.name)}: {t.times} 回")
@@ -375,6 +433,29 @@ class ReadOps:
             return found
         hits = set(self._store.search_procedures(search_terms(request.q), _SEARCH_FETCH))
         return [p for p in found if p.id in hits]
+
+
+def _nothing(
+    request: ReadOpsRequest,
+    find: Callable[[ReadOpsRequest], Sequence[object]],
+    nothing: str,
+    missed: str,
+) -> list[str]:
+    """一覧が空のときの 1 行を返す。
+
+    絞ったせいで空なのに「無い」とだけ返すと、まだ 1 件も無いと読まれ、同じ語彙や手順が別の名前で作り直される。
+
+    Args:
+        request: 入力。
+        find: 入力で絞った一覧を返す関数。
+        nothing: 絞らなくても 1 件も無いときの文。
+        missed: 絞ったせいで空のときの文。
+
+    Returns:
+        絞らなければ在るときは missed とその件数、無ければ nothing。
+    """
+    total = len(find(replace(request, task=None, q=None, env=None)))
+    return [tr(t"{missed}（絞らなければ {total} 件）") if total else nothing]
 
 
 def _page[T](items: Sequence[T], request: ReadOpsRequest) -> tuple[Sequence[T], list[str]]:
@@ -446,18 +527,19 @@ def _tally(found: Seen) -> str:
     return tr(t"✓{found.ok_times} 回・✗{found.failed_times} 回")
 
 
-def _freshness(found: Seen, today: date) -> str:
+def _freshness(found: Seen, today: date, zone: tzinfo | None) -> str:
     """鮮度の 3 列（最後に通った日・最後にダメだった日・最後に通ってから何日）を書く。
 
     Args:
         found: 環境と名前の組の回数と最後の日時。
         today: 今日。
+        zone: 日時を日付にするタイムゾーン（zone_of の返り値。今日と同じもの）。
 
     Returns:
         `最後に通った 2026-11-28 / 最後にダメ 2026-11-27 / 通ってから 3 日` の形。無い列は「なし」。
     """
-    ok = found.last_ok[:10] if found.last_ok else None
-    failed = found.last_failed[:10] if found.last_failed else None
+    ok = stamp_day(found.last_ok or "", zone)
+    failed = stamp_day(found.last_failed or "", zone)
     days = tr(t"{(today - date.fromisoformat(ok)).days} 日") if ok else tr("なし")
     return tr(
         t"最後に通った {ok or tr('なし')} / 最後にダメ {failed or tr('なし')} / 通ってから {days}"
@@ -550,7 +632,11 @@ def _basis_marks(
 
 
 def _procedure_lines(
-    procedure: Procedure, steps: Sequence[Step], today: date, notes: Sequence[str]
+    procedure: Procedure,
+    steps: Sequence[Step],
+    today: date,
+    zone: tzinfo | None,
+    notes: Sequence[str],
 ) -> list[str]:
     """手順 1 本の行を作る。
 
@@ -558,22 +644,24 @@ def _procedure_lines(
         procedure: 手順。
         steps: その手順のステップ。
         today: 今日。期限を過ぎたかを見るのに使う。
+        zone: 日時を日付にするタイムゾーン（zone_of の返り値。今日と同じもの）。
         notes: 手順の行のすぐ下に入れる印の行。
 
     Returns:
         手順の 1 行（id・状態・業務・鮮度の 3 列）、根拠の主張（あれば）、期限の印、notes、ステップ 1 つに
         つき 1 行と、やること（body）の行。
     """
-    fresh = tr(
-        t"作った {procedure.made_at[:10]} / 決めた {(procedure.decided_at or tr('なし'))[:10]} / ",
-        t"最後に通った {(procedure.used_ok_at or tr('なし'))[:10]}",
+    made, decided, passed = (
+        stamp_day(at or "", zone) or tr("なし")
+        for at in (procedure.made_at, procedure.decided_at, procedure.used_ok_at)
     )
-    due = recheck_due(procedure)
+    fresh = tr(t"作った {made} / 決めた {decided} / 最後に通った {passed}")
+    due = recheck_due(procedure, zone)
     head = f"p{procedure.id} [{tr(STATES[procedure.state])}] {flat(procedure.task)} / {fresh}"
     lines = [head + (tr(t" / 期限 {due}") if due else "")]
     if procedure.claims:
         lines.append(tr(t"   根拠: {tr('、').join(f'c{i}' for i in procedure.claims)}"))
-    if is_overdue(procedure, today):
+    if is_overdue(procedure, today, zone):
         lines.append(
             tr(
                 t"   ⚠ 要再確認（期限 {due} を過ぎた。確かめながら進め、通ったら引いて通ったことを取り込む）"

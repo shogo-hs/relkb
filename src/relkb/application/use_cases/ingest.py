@@ -54,7 +54,9 @@ class IngestRequest:
 class _Plan:
     """取り込む前に組み立てた中身。"""
 
+    # 範囲の呼び出しのうち取り込むものと、結果を待っているので取り込まないものの数
     calls: list[RawCall]
+    waiting: int
     ops: list[NewOp]
     unknown: list[int]
     new_vocab: list[Vocab]
@@ -91,18 +93,32 @@ class IngestRun:
         Returns:
             作った（足した）実行の id と、入れた・飛ばした操作の数、ゴールに着いたか。
             dry_run なら、操作の一覧（順番・ツール名・当たった語彙か未知の印・対象・コマンドの先頭）。
+            どちらも末尾に、引いた手順が置き換わっていればいちばん新しい版の id と、結果を待っているので
+            入れなかった呼び出しの数（あれば）。
         """
         now = self._clock()
         try:
             reader = OpReader(now.date())
             run, used = self._ids(reader, request)
             plan = self._plan(reader, request, run)
-            if request.dry_run:
-                return Reply(ok=True, text="\n".join(_listing(plan)))
-            self._check_writable(plan, request)
+            if not request.dry_run:
+                self._check_writable(plan, request)
         except Rejected as rejected:
             return rejection(rejected)
-        return Reply(ok=True, text=self._write(plan, request, run, used, to_stamp(now)))
+        if request.dry_run:
+            lines = _listing(plan)
+        else:
+            lines = self._write(plan, request, run, used, to_stamp(now))
+        if used is not None:
+            lines += self._replaced(used)
+        if plan.waiting:
+            lines.append(
+                tr(
+                    t"結果を待っている呼び出し {plan.waiting} 件は入れなかった（この取り込みの呼び出し自身なら、",
+                    "そのままでよい。ほかの呼び出しは、終わってから run で足すと入る）",
+                )
+            )
+        return Reply(ok=True, text="\n".join(lines))
 
     def _ids(self, reader: OpReader, request: IngestRequest) -> tuple[Run | None, int | None]:
         """続きを足す実行と、引いた手順の id を読む。
@@ -179,6 +195,30 @@ class IngestRun:
                 ),
             )
 
+    def _replaced(self, used: int) -> list[str]:
+        """引いた手順が置き換わっていれば、いちばん新しい版を知らせる行を作る。
+
+        実際に引いたのは前の版なので、取り込みは断らず、通った日もその版に付ける。
+
+        Args:
+            used: 引いた手順の id。
+
+        Returns:
+            1 行。置き換わっていなければ空。
+        """
+        (newest,) = self._ops.procedures([used])
+        while newest.replaced_by is not None:
+            (newest,) = self._ops.procedures([newest.replaced_by])
+        if newest.id == used:
+            return []
+        if newest.state == "dropped":
+            return [
+                tr(
+                    t"⚠ p{used} を置き換えた p{newest.id} は捨てられている。read_ops(view=adopted) で今の手順を引き直す"
+                )
+            ]
+        return [tr(t"⚠ p{used} は p{newest.id} に置き換わっている。次からは p{newest.id} を渡す")]
+
     def _plan(self, reader: OpReader, request: IngestRequest, run: Run | None) -> _Plan:
         """記録を読み、範囲を切り、語彙を当て、秘密の値を伏せる。保存先には書かない。
 
@@ -218,9 +258,10 @@ class IngestRun:
         if clashes:
             raise Rejected(clashes)
         try:
-            calls = cut(self._reader.read(request.source), request.start, request.end)
+            found = cut(self._reader.read(request.source), request.start, request.end)
         except RecordError as error:
             raise refuse("bad_source", str(error)) from None
+        calls = [call for call in found if not call.waiting]
         ops, unknown = to_ops(calls, vocab, names)
         # 件数ではなく最後の番号の続きから振る（既に入っていて飛ばした操作の分、番号は件数より先に進む）
         offset = max((o.seq for o in self._ops.ops(run.id)), default=0) if run is not None else 0
@@ -241,6 +282,7 @@ class IngestRun:
         task = next((e for e in vocab if e.kind == "task" and e.name == request.task), None)
         return _Plan(
             calls=calls,
+            waiting=len(found) - len(calls),
             ops=ops,
             unknown=unknown,
             new_vocab=[e for e in new_vocab if e not in mine],
@@ -257,8 +299,16 @@ class IngestRun:
             request: 入力。
 
         Raises:
-            Rejected: 操作の不備（名前の決まらない操作を含む）と、全部が既に入っているとき。
+            Rejected: 操作の不備（名前の決まらない操作を含む）と、全部が既に入っているとき、
+                結果を待っている呼び出ししか無いとき。
         """
+        if plan.waiting and not plan.ops:
+            raise refuse(
+                "empty_run",
+                tr(
+                    t"範囲にあるのは、結果を待っている呼び出し {plan.waiting} 件だけ。終わってから取り込む"
+                ),
+            )
         # 名前の決まらない操作は、下の unknown_name 1 つにまとめる（名前が空という不備を重ねて出さない）
         named = [op for op in plan.ops if op.name]
         problems = op_problems(named, plan.vocab) if named or not plan.ops else []
@@ -288,7 +338,7 @@ class IngestRun:
 
     def _write(
         self, plan: _Plan, request: IngestRequest, run: Run | None, used: int | None, at: str
-    ) -> str:
+    ) -> list[str]:
         """語彙と操作を保存先に入れる。
 
         Args:
@@ -299,7 +349,7 @@ class IngestRun:
             at: 取り込んだ日時。
 
         Returns:
-            返事の文。
+            返事の行。
         """
         if plan.new_vocab:
             self._ops.add_vocab(plan.new_vocab)
@@ -348,7 +398,7 @@ class IngestRun:
                         t"続きの記録を run=r{run_id} で足す",
                     )
                 )
-        return "\n".join(lines)
+        return lines
 
 
 def _names(reader: OpReader, names: Mapping[str, str]) -> dict[int, str]:

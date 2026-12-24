@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -134,6 +135,81 @@ def test_all_filters_runs_and_ops(store: RelateOpsStore, read: Any) -> None:
     assert read(task="無い業務") == ["当たる実行は無い"]
 
 
+@pytest.fixture
+def three_runs(store: RelateOpsStore) -> None:
+    """実行 3 本を入れる。deploy に当たる操作は、いちばん新しい r3 と、前の r1 に在る。"""
+    store.add_run(RUN, [op(1), op(2, command="ls deploy/app", ok=False, reason="r")])
+    second = replace(RUN, started_at="2026-11-24T10:00:00Z")
+    store.add_run(second, [op(3, command="ls docs")])
+    third = replace(RUN, env="mac", started_at="2026-11-24T11:00:00Z")
+    store.add_run(third, [op(4, name="Deploy する"), op(5), op(6, target="DEPLOY.md")])
+
+
+def test_all_with_q_finds_ops_in_every_run_newest_first(three_runs: None, read: Any) -> None:
+    r3 = "r3 見積 / mac（linux） / me / 2026-11-24T11:00:00Z から / ゴールに着いた / 操作 2 件"
+    r1 = "r1 見積 / pi（linux） / me / 2026-11-24T09:00:00Z から / ゴールに着いた / 操作 1 件"
+    o4 = "o4 #4 ✓ Deploy する a4.txt: echo 4 > a4.txt"
+    o6 = "o6 #6 ✓ ファイルを書く DEPLOY.md: echo 6 > a6.txt"
+    o2 = "o2 #2 ✗ ファイルを書く a2.txt: ls deploy/app"
+
+    assert content("\n".join(read(q="deploy"))) == [r3, o4, o6, r1, o2, "   理由: r"]
+    assert content("\n".join(read(q="deploy", env="pi"))) == [r1, o2, "   理由: r"]
+    # limit と offset は、実行ではなく当たった操作に効く。見出しの件数は、その実行で当たった全部
+    first = read(q="deploy", limit=1)
+    assert content("\n".join(first)) == [r3, o4]
+    assert first[-1] == "続きがある（残り 2 件。offset=1 で次を読む）"
+    rest = read(q="deploy", limit=2, offset=1)
+    assert content("\n".join(rest)) == [r3, o6, r1, o2, "   理由: r"]
+    assert not rest[-1].startswith("続き")
+
+
+def test_all_with_q_that_misses_tells_how_many_runs_were_read(three_runs: None, read: Any) -> None:
+    assert read(q="無い語") == ["当たる操作は無い（実行 3 本を見た）"]
+    assert read(q="無い語", env="mac") == ["当たる操作は無い（実行 1 本を見た）"]
+    assert read(q="deploy", task="無い業務") == ["当たる実行は無い"]
+
+
+@pytest.mark.parametrize("q", [None, "", " "])
+def test_all_without_a_word_reads_only_the_newest_run(
+    three_runs: None, read: Any, q: str | None
+) -> None:
+    assert [line.split()[0] for line in content("\n".join(read(q=q)))] == ["r3", "o4", "o5", "o6"]
+
+
+def test_days_are_shown_in_the_zone_of_the_clock(
+    store: RelateOpsStore, read: Any, clock: FakeClock
+) -> None:
+    # 日本時間 11/26 の朝 7 時台に済ませた業務。UTC では、まだ前の日の 22 時台
+    clock.now = datetime(2026, 11, 26, 7, 30, tzinfo=timezone(timedelta(hours=9)))
+    ops = [
+        op(1, at="2026-11-25T22:00:00Z", ok=False, reason="r"),
+        op(2, at="2026-11-25T22:10:00Z"),
+    ]
+    at = "2026-11-25T22:20:00Z"
+    adopted = procedure(
+        store, [step("書く")], made_at=at, recheck_days=1, state="adopted", decided_at=at
+    )
+    run = replace(RUN, started_at="2026-11-25T22:00:00Z")
+    store.add_run(run, ops, used=adopted, used_ok=True)
+    procedure(store, [step("書く")], task="請求", made_at=at)
+
+    fresh = "✓1 回・✗1 回 / 最後に通った 2026-11-26 / 最後にダメ 2026-11-26 / 通ってから 0 日"
+    head = "p1 [採用] 見積 / 作った 2026-11-26 / 決めた 2026-11-26 / 最後に通った 2026-11-26 / 期限 2026-11-27"
+    checked = read(check=[{"name": "ファイルを書く", "env": "pi"}])
+    assert content("\n".join(checked)) == [f"ファイルを書く @ pi: {fresh}"]
+    assert content("\n".join(read(view="failed")))[0] == f"pi ファイルを書く: {fresh}"
+    assert content("\n".join(read(view="steps")))[0] == (
+        "p2 [未] 請求 / 作った 2026-11-26 / 決めた なし / 最後に通った なし"
+    )
+    # 期限も同じ日付から数える。当日は印を付けず、次の日の 0 時から付ける
+    clock.now += timedelta(days=1)
+    assert content("\n".join(read(view="adopted"))) == [head, "   1. 書く"]
+    clock.now = clock.now.replace(day=28, hour=0, minute=0)
+    assert content("\n".join(read(view="adopted")))[1].startswith(
+        "   ⚠ 要再確認（期限 2026-11-27 を過ぎた"
+    )
+
+
 def test_lists_are_paged(store: RelateOpsStore, read: Any) -> None:
     store.add_run(RUN, [op(i) for i in range(1, 6)])
 
@@ -209,7 +285,8 @@ def test_failed_counts_per_env_with_freshness(store: RelateOpsStore, read: Any) 
         "mac ls",
         "pi ls",
     ]
-    assert read(view="failed", task="無い") == ["ダメだった操作は無い"]
+    assert read(view="failed", task="無い") == ["当たる、ダメだった操作は無い（絞らなければ 3 件）"]
+    assert read(view="failed", env="無い") == ["当たる、ダメだった操作は無い（絞らなければ 3 件）"]
 
 
 def test_check_tells_per_env_and_says_unknown_without_records(
@@ -423,7 +500,11 @@ def test_steps_and_adopted_filter_by_full_text(store: RelateOpsStore, read: Any)
 
     assert content("\n".join(read(view="steps", q="見積書")))[0].startswith("p1 ")
     assert content("\n".join(read(view="adopted", q="請求書")))[0].startswith("p3 ")
-    assert read(view="adopted", q="見積書") == ["採用済みの手順は無い"]
+    # 絞ったせいで空のときは、1 件も無いときと違う文にする（まだ無いと読んで作り直さないように）
+    assert read(view="adopted", q="見積書") == ["当たる採用済みの手順は無い（絞らなければ 1 件）"]
+    assert read(view="steps", task="経理") == [
+        "当たる、採否を決めていない手順は無い（絞らなければ 2 件）"
+    ]
 
 
 def test_adopted_is_newest_passed_first_and_marks_overdue(store: RelateOpsStore, read: Any) -> None:
@@ -474,7 +555,7 @@ def test_vocab_lists_entries(store: RelateOpsStore, read: Any) -> None:
     assert content("\n".join(read(view="vocab", q="GIT"))) == [
         "[確かめる操作] git status / 確かめる"
     ]
-    assert read(view="vocab", q="無い") == ["登録済みの語彙は無い"]
+    assert read(view="vocab", q="無い") == ["当たる語彙は無い（絞らなければ 2 件）"]
 
 
 def test_repeats_lists_steps_seen_five_times_or_more(store: RelateOpsStore, read: Any) -> None:
@@ -495,7 +576,41 @@ def test_repeats_lists_steps_seen_five_times_or_more(store: RelateOpsStore, read
         "書く: 5 回（スキル ref-add を指している）",
         "調べる: 5 回",
     ]
-    assert read(view="repeats", task="請求") == ["5 回以上出ているステップは無い"]
+    assert read(view="repeats", task="請求") == [
+        "当たる、5 回以上出ているステップは無い（絞らなければ 2 件）"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("view", "nothing"),
+    [
+        ("failed", "ダメだった操作は無い"),
+        ("steps", "採否を決めていない手順は無い"),
+        ("adopted", "採用済みの手順は無い"),
+        ("vocab", "登録済みの語彙は無い"),
+        ("repeats", "5 回以上出ているステップは無い"),
+    ],
+)
+def test_empty_store_says_the_same_with_and_without_filters(
+    store: RelateOpsStore, read: Any, view: str, nothing: str
+) -> None:
+    store.add_run(RUN, [op(1)])
+
+    assert read(view=view) == [nothing]
+    assert read(view=view, task="見積", q="見積", env="pi") == [nothing]
+
+
+def test_filters_that_miss_are_told_in_english(
+    store: RelateOpsStore, read: Any, english: None
+) -> None:
+    store.add_run(RUN, [op(1, ok=False, reason="r")])
+    store.add_vocab([Vocab("grep", "read", "", "")])
+
+    assert read(q="deploy") == ["No matching operations (searched 1 run(s))"]
+    assert read(view="vocab", q="deploy") == ["No matching vocabulary (1 without the filters)"]
+    assert read(view="failed", q="deploy") == [
+        "No matching failed operations (1 without the filters)"
+    ]
 
 
 @pytest.mark.parametrize(

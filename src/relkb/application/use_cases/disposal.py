@@ -20,8 +20,8 @@ from relkb.domain.entities.records import Claim, NewCall, NewProposal, Proposal,
 from relkb.domain.services.documents import (
     clean_origin,
     mentioned_docs,
-    mentioned_urls,
     parse_doc_id,
+    url_finder,
 )
 from relkb.domain.services.procedures import is_live
 from relkb.domain.services.rules import (
@@ -1274,8 +1274,8 @@ def _references(
     """文書ごとに、それを引いている主張か、本文に書いているまとめを 1 つ返す。
 
     主張の出所は `transfer.cited_by` と同じに読む（`doc:d<番号>` とその文書、URL とその取得元の原文の全部の版）。
-    まとめの本文は、`doc:d<番号>`（全角・大文字もそろえる）と、URL（取得元の形にそろえる）を見る。読めない本文は
-    何も書いていないと読むので、消す前に別に断る（_unreadable）。
+    まとめの本文は、`doc:d<番号>`（全角・大文字もそろえる）と、取得元の URL（書き方の違いを落とす。url_finder）を
+    見る。読めない本文は何も書いていないと読むので、消す前に別に断る（_unreadable）。
 
     Args:
         snapshot: 保存先の中身（閉じた主張も含む）。
@@ -1292,11 +1292,13 @@ def _references(
         if claim.id not in claims:
             for n in cited_by((locators.get(cite.source, "") for cite in claim.cites), docs):
                 refs.setdefault(n, f"c{claim.id}")
+    metas = (docs.meta(n) for n in docs.originals())
+    find_urls = url_finder({meta.origin for meta in metas if meta is not None})
     for note in docs.notes():
         if note not in numbers:
             body = docs.body(note) or ""
-            urls = (n for url in mentioned_urls(body) for n in docs.by_origin(url))
-            for n in sorted({*mentioned_docs(body), *urls}):
+            written = (n for origin in find_urls(body) for n in docs.by_origin(origin))
+            for n in sorted({*mentioned_docs(body), *written}):
                 refs.setdefault(n, tr(t"まとめ d{note}"))
     return refs
 

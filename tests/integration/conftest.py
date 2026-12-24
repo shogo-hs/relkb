@@ -6,12 +6,14 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from relkb.adapters.home import Home, KnowledgeBase, open_knowledge_base
 from relkb.application.services.replies import Caller, Reply
 from relkb.application.use_cases.remember import RememberRequest
+from relkb.i18n import set_language
 
 CALLER = Caller(client="test")
 SOURCE = {"locator": "docs/handbook.md", "quote": "原文のままの引用"}
@@ -50,6 +52,11 @@ def original(
     kb.docs.create(kind="source", title="ページ", origin=url, via=via, at=checked, body=body)
 
 
+def response(id_: str, *rows: dict[str, Any]) -> list[dict[str, Any]]:
+    """Claude Code の記録の行を、1 つの応答の呼び出しにする（1 件ずつ別の行で、同じ message の id を持つ）。"""
+    return [{**row, "message": {**row["message"], "id": id_}} for row in rows]
+
+
 @contextmanager
 def machine_zone(name: str) -> Iterator[None]:
     """機械のタイムゾーンを、中のあいだだけ name にする。"""
@@ -71,6 +78,14 @@ def utc_machine() -> Iterator[None]:
     """機械のタイムゾーンを UTC にする（relkb read のように、機械のタイムゾーンで日付にするものを試すとき）。"""
     with machine_zone("UTC"):
         yield
+
+
+@pytest.fixture
+def english() -> Iterator[None]:
+    """返事の文を、中のあいだだけ英語にする。"""
+    set_language("en")
+    yield
+    set_language("ja")
 
 
 @pytest.fixture

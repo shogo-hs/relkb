@@ -1,5 +1,6 @@
 import sys
 import unicodedata
+from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
@@ -13,6 +14,7 @@ from relkb.domain.services.ranking import (
     word_dice,
 )
 from relkb.domain.services.tokenize import (
+    camel_names,
     index_text,
     index_tokens,
     query_tokens,
@@ -163,6 +165,45 @@ def test_a_version_is_indexed_without_the_leading_v() -> None:
 def test_a_name_or_a_version_is_found_by_itself(text: str, query: str, found: bool) -> None:
     (term,) = search_terms(query)
     assert (term in map(stem, index_tokens(text))) is found
+
+
+@pytest.mark.parametrize(
+    ("text", "query", "name", "held"),
+    [
+        ("NotesApp を使う", "notes app", "notesapp", ["note", "app"]),
+        ("ＮｏｔｅｓＡｐｐを使う", "notes app", "notesapp", ["note", "app"]),
+        ("CaféApp を使う", "cafe", "cafeapp", ["caf"]),
+        ("R2Notes を使う", "r2 notes", "r2notes", ["r2", "note"]),
+        # 大文字の続きは、次の語の頭の前で分ける
+        ("OpenAIClient を使う", "ai client", "openaiclient", ["ai", "client"]),
+        ("MCPServer を使う", "server", "mcpserver", ["server"]),
+        ("OpenAI を使う", "ai", "openai", ["ai"]),
+        # 名前の語形も、索引に入れる語と同じにそろえる
+        ("CodeReviews を使う", "code reviews", "codereview", ["cod", "review"]),
+        # よくある語は、問いと同じように外して並びを見る
+        ("NotesOnTheGo を使う", "notes on the go", "notesonthego", ["note", "go"]),
+        # ほかの語を添えても、並びの合う 2 語は当てる
+        ("NotesApp を使う", "notes app 料金", "notesapp", ["note", "app"]),
+        # 複数形の s・1 字の部品・大文字の境の無い語・問いの語の一部だけのものには当てない
+        ("LLMs を使う", "ms", "", []),
+        ("LaTeX を使う", "x", "", []),
+        ("notesapp を使う", "notes", "", []),
+        ("AppBoard を使う", "notes app", "", []),
+        ("NotesApp を使う", "notes 料金", "", []),
+    ],
+)
+def test_a_name_joined_by_capitals_is_matched_by_its_parts(
+    text: str, query: str, name: str, held: list[str]
+) -> None:
+    assert camel_names(search_terms(query), [text]) == {term: [name] for term in held}
+
+
+def test_texts_are_not_read_when_no_joined_name_can_match() -> None:
+    def texts() -> Iterator[str]:
+        raise AssertionError("読まない")
+        yield
+
+    assert camel_names(search_terms("料金の上限は 5 円"), texts()) == {}
 
 
 def test_version_query_does_not_share_a_token_with_another_version() -> None:
@@ -485,6 +526,21 @@ def test_words_that_only_look_inflected_are_left_alone(word: str) -> None:
         ("http:// と https:// の違い", ["http", "と", "https", "の違", "違い"]),
         ("Streamable HTTP", ["streamabl", "http"]),
         ("doc:deploy", ["doc", "deploy"]),
+        # 人・コマンド・論文の出所の頭は、ほかの語が 1 つだけなら数えない（よくある語でも、その 1 つで探す）
+        ("person:山田", ["山田"]),
+        ("ｐｅｒｓｏｎ：「山田」", ["山田"]),
+        ("person:Will", ["will"]),
+        ("Person: 山田", ["山田"]),
+        ("command:./run.sh", ["runqdqsh"]),
+        ("arXiv:2401.00001", ["2401qdq00001"]),
+        ("arXiv:hep-th/9901001", ["hepqhqthqlq9901001"]),
+        ("arXiv:math.GT/0309136", ["mathqdqgtqlq0309136"]),
+        ("person:山田 料金", ["person", "山田", "料金"]),
+        ("command:git status", ["command", "git", "status"]),
+        # 後ろにすぐ字が続かないものは、ふつうの語
+        ("person:", ["person"]),
+        ("command: uptime", ["command", "uptim"]),
+        ("arxiv:cs/recent", ["arxiv", "csqlqrecent"]),
         # 版の頭ではない v は落とさない
         ("rev1.2.3", ["rev1qdq2qdq3"]),
     ],
@@ -507,6 +563,8 @@ def test_search_terms_split_a_url_without_the_parts_every_url_has() -> None:
     assert search_terms("https://github.com/acme/tool.git", parts=True) == [
         *["githubqdqcomqlqacmeqlqtoolqdqgit", "github", "acm", "tool"],
     ]
+    # 出所の頭も数えず、つないだ 1 語を残す（`2401` だけが同じ、別の論文を当たりにしない）
+    assert search_terms("arxiv:2401.00001", parts=True) == ["2401qdq00001", "2401", "00001"]
     # URL でなければ、部品だけにする
     assert search_terms("www.example.com/faq", parts=True) == ["www", "exampl", "com", "faq"]
 
