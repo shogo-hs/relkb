@@ -209,7 +209,8 @@ def test_failed_counts_per_env_with_freshness(store: RelateOpsStore, read: Any) 
         "mac ls",
         "pi ls",
     ]
-    assert read(view="failed", task="無い") == ["ダメだった操作は無い"]
+    assert read(view="failed", task="無い") == ["当たる、ダメだった操作は無い（絞らなければ 3 件）"]
+    assert read(view="failed", env="無い") == ["当たる、ダメだった操作は無い（絞らなければ 3 件）"]
 
 
 def test_check_tells_per_env_and_says_unknown_without_records(
@@ -423,7 +424,11 @@ def test_steps_and_adopted_filter_by_full_text(store: RelateOpsStore, read: Any)
 
     assert content("\n".join(read(view="steps", q="見積書")))[0].startswith("p1 ")
     assert content("\n".join(read(view="adopted", q="請求書")))[0].startswith("p3 ")
-    assert read(view="adopted", q="見積書") == ["採用済みの手順は無い"]
+    # 絞ったせいで空のときは、1 件も無いときと違う文にする（まだ無いと読んで作り直さないように）
+    assert read(view="adopted", q="見積書") == ["当たる採用済みの手順は無い（絞らなければ 1 件）"]
+    assert read(view="steps", task="経理") == [
+        "当たる、採否を決めていない手順は無い（絞らなければ 2 件）"
+    ]
 
 
 def test_adopted_is_newest_passed_first_and_marks_overdue(store: RelateOpsStore, read: Any) -> None:
@@ -474,7 +479,7 @@ def test_vocab_lists_entries(store: RelateOpsStore, read: Any) -> None:
     assert content("\n".join(read(view="vocab", q="GIT"))) == [
         "[確かめる操作] git status / 確かめる"
     ]
-    assert read(view="vocab", q="無い") == ["登録済みの語彙は無い"]
+    assert read(view="vocab", q="無い") == ["当たる語彙は無い（絞らなければ 2 件）"]
 
 
 def test_repeats_lists_steps_seen_five_times_or_more(store: RelateOpsStore, read: Any) -> None:
@@ -495,7 +500,40 @@ def test_repeats_lists_steps_seen_five_times_or_more(store: RelateOpsStore, read
         "書く: 5 回（スキル ref-add を指している）",
         "調べる: 5 回",
     ]
-    assert read(view="repeats", task="請求") == ["5 回以上出ているステップは無い"]
+    assert read(view="repeats", task="請求") == [
+        "当たる、5 回以上出ているステップは無い（絞らなければ 2 件）"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("view", "nothing"),
+    [
+        ("failed", "ダメだった操作は無い"),
+        ("steps", "採否を決めていない手順は無い"),
+        ("adopted", "採用済みの手順は無い"),
+        ("vocab", "登録済みの語彙は無い"),
+        ("repeats", "5 回以上出ているステップは無い"),
+    ],
+)
+def test_empty_store_says_the_same_with_and_without_filters(
+    store: RelateOpsStore, read: Any, view: str, nothing: str
+) -> None:
+    store.add_run(RUN, [op(1)])
+
+    assert read(view=view) == [nothing]
+    assert read(view=view, task="見積", q="見積", env="pi") == [nothing]
+
+
+def test_filters_that_miss_are_told_in_english(
+    store: RelateOpsStore, read: Any, english: None
+) -> None:
+    store.add_run(RUN, [op(1, ok=False, reason="r")])
+    store.add_vocab([Vocab("grep", "read", "", "")])
+
+    assert read(view="vocab", q="deploy") == ["No matching vocabulary (1 without the filters)"]
+    assert read(view="failed", q="deploy") == [
+        "No matching failed operations (1 without the filters)"
+    ]
 
 
 @pytest.mark.parametrize(

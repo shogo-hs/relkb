@@ -12,6 +12,7 @@ import pytest
 from relkb.adapters.home import Home, KnowledgeBase, open_knowledge_base
 from relkb.application.services.replies import Caller, Reply
 from relkb.application.use_cases.remember import RememberRequest
+from relkb.i18n import set_language
 
 CALLER = Caller(client="test")
 SOURCE = {"locator": "docs/handbook.md", "quote": "原文のままの引用"}
@@ -71,6 +72,14 @@ def utc_machine() -> Iterator[None]:
     """機械のタイムゾーンを UTC にする（relkb read のように、機械のタイムゾーンで日付にするものを試すとき）。"""
     with machine_zone("UTC"):
         yield
+
+
+@pytest.fixture
+def english() -> Iterator[None]:
+    """返事の文を、中のあいだだけ英語にする。"""
+    set_language("en")
+    yield
+    set_language("ja")
 
 
 @pytest.fixture
