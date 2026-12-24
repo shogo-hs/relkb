@@ -114,12 +114,15 @@ class SearchClaims:
 
         limit, offset = max(1, min(limit, MAX_LIMIT)), max(0, offset)
 
-        def keep(claim: Claim, within: str | None = scope) -> bool:
+        def keep(claim: Claim, within: str | None = scope, sort: str | None = kind) -> bool:
             return (
                 (include_closed or claim.closed_at is None)
                 and within in (None, claim.scope)
-                and kind in (None, claim.kind)
+                and sort in (None, claim.kind)
             )
+
+        def count(within: str | None, sort: str | None) -> int:
+            return self._by_words(query, lambda claim: keep(claim, within, sort), 0, _ALL_HITS)[1]
 
         # ベクトルにするのは、渡された探す言葉そのまま。計算に失敗したら全文検索だけで探す
         vector = embed_one(self._embedder, query) if self._embedder is not None else None
@@ -133,10 +136,9 @@ class SearchClaims:
             strong, total = len(page), len(hits)
         self._log(caller, query, "ok", [claim.id for claim, _ in page])
         lines = self._render(query, page, strong, offset, total)
-        if scope is not None and not strong and not offset:
-            # 範囲が合わないだけのときに、前に調べた結果が「無い」と読ませない。1 行目のすぐ下（資料の外）に書く
-            _, outside, _ = self._by_words(query, lambda claim: keep(claim, None), 0, _ALL_HITS)
-            lines[1:1] = self._scope_note(scope, outside)
+        if not strong and not offset:
+            # 範囲や種類が合わないだけのときに、前に調べた結果が「無い」と読ませない。1 行目のすぐ下（資料の外）に書く
+            lines[1:1] = self._filter_notes(scope, kind, count)
         if len(all_terms) > _MAX_TERMS:
             # 黙って切ると、後ろの語でしか当たらない主張を「無い」と読ませてしまう
             lines.append(
@@ -216,25 +218,38 @@ class SearchClaims:
         for entity in self._store.entities():
             yield from (entity.name, *entity.aliases)
 
-    def _scope_note(self, scope: str, outside: int) -> list[str]:
-        """範囲の中に当たりが無いときに、範囲のせいかどうかを知らせる行を作る。
+    def _filter_notes(
+        self, scope: str | None, kind: str | None, count: Callable[[str | None, str | None], int]
+    ) -> list[str]:
+        """範囲や種類で絞って当たりが無いときに、絞ったせいかどうかを知らせる行を作る。
 
         Args:
-            scope: 絞った範囲。
-            outside: 範囲を外したときの、全文検索の当たりの件数。
+            scope: 絞った範囲。None なら絞っていない。
+            kind: 絞った種類。None なら絞っていない。
+            count: 範囲と種類を渡すと、それで絞ったときの、全文検索の当たりの件数を返す関数。
 
         Returns:
-            その範囲に有効な主張が無いことと、範囲を外したときの件数の行。
+            その範囲に有効な主張が無いことと、何を外すと何件当たるかの行。絞っていなければ空。
         """
-        name = flat(scope)
+        name = flat(scope or "")
         lines = []
-        if not self._store.open_texts(scope):
-            lines.append(tr(t"範囲「{name}」に有効な主張は 1 件も無い"))
-        if outside:
-            lines.append(tr(t"範囲「{name}」を外すと {outside} 件当たる（scope を省いて探し直す）"))
-        elif self._embedder is None:
-            # 埋め込みを使うときは、範囲を外せば、語が重ならなくても意味の近い主張が返る
-            lines.append(tr(t"範囲「{name}」を外しても当たりは無い"))
+        # 外すもの・省く引数の名前・外したときの件数
+        ways: list[tuple[str, str, int]] = []
+        if scope is not None:
+            if not self._store.open_texts(scope):
+                lines.append(tr(t"範囲「{name}」に有効な主張は 1 件も無い"))
+            ways.append((tr(t"範囲「{name}」"), "scope", count(None, kind)))
+        if kind is not None:
+            ways.append((tr(t"種類「{kind}」"), "kind", count(scope, None)))
+        if len(ways) > 1 and not any(found for *_, found in ways):
+            both = tr(t"範囲「{name}」と種類「{kind}」の両方")
+            ways = [(both, tr("scope と kind"), count(None, None))]
+        for what, given, found in ways:
+            if found:
+                lines.append(tr(t"{what}を外すと {found} 件当たる（{given} を省いて探し直す）"))
+            elif len(ways) == 1 and self._embedder is None:
+                # 埋め込みを使うときは、外せば、語が重ならなくても意味の近い主張が返る
+                lines.append(tr(t"{what}を外しても当たりは無い"))
         return lines
 
     def _split(

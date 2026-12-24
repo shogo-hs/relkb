@@ -538,11 +538,6 @@ def test_a_scope_without_a_hit_says_what_is_outside(kb: KnowledgeBase) -> None:
         "当たる主張は無い",
         "範囲「billing」を外すと 2 件当たる（scope を省いて探し直す）",
     ]
-    # 種類の絞り込みは残したまま数える
-    assert lines("リクエストの上限", scope="billing", kind="decision") == [
-        "当たる主張は無い",
-        "範囲「billing」を外しても当たりは無い",
-    ]
     # 語の一部が重なる主張だけのときも知らせる。資料の外（タグの前）に書く
     kb.remember(CALLER, fact("割引の上限は 3 割", scope="billing"))
     weak = lines("リクエストの上限", scope="billing")
@@ -552,6 +547,45 @@ def test_a_scope_without_a_hit_says_what_is_outside(kb: KnowledgeBase) -> None:
     # 範囲の中に当たりがあるとき、範囲で絞らないとき、続きを読むときは知らせない
     for options in ({"scope": "api"}, {}, {"scope": "billing", "offset": 1}):
         assert not any(line.startswith("範囲「") for line in lines("リクエストの上限", **options))
+
+
+def test_a_kind_without_a_hit_says_what_to_drop(kb: KnowledgeBase) -> None:
+    kb.remember(CALLER, fact("アップロードの上限は 10 MB である"))
+    said = [{"locator": "person:山田", "quote": "割引は 3 割まで"}]
+    decided = {"scope": "営業", "kind": "decision", "recheck_days": None, "sources": said}
+    kb.remember(CALLER, fact("割引は 3 割までにする", **decided))
+
+    def notes(query: str, **options: object) -> list[str]:
+        first, *rest = kb.search(CALLER, query, **options).text.splitlines()  # type: ignore[arg-type]
+        assert first == "当たる主張は無い"
+        return rest
+
+    kind_only = "種類「decision」を外すと 1 件当たる（kind を省いて探し直す）"
+    assert notes("アップロードの上限", kind="decision") == [kind_only]
+    assert notes("保証の期間", kind="decision") == ["種類「decision」を外しても当たりは無い"]
+    # 範囲と種類の両方で絞ったときは、片方を外せば当たるなら、当たる外し方だけを書く
+    assert notes("アップロードの上限", kind="decision", scope="common") == [kind_only]
+    assert notes("割引", kind="decision", scope="common") == [
+        "範囲「common」を外すと 1 件当たる（scope を省いて探し直す）"
+    ]
+    # 片方だけ外しても当たらなければ、両方を外した件数を書く
+    assert notes("アップロードの上限", kind="decision", scope="営業") == [
+        "範囲「営業」と種類「decision」の両方を外すと 1 件当たる（scope と kind を省いて探し直す）"
+    ]
+    assert notes("保証の期間", kind="decision", scope="営業") == [
+        "範囲「営業」と種類「decision」の両方を外しても当たりは無い"
+    ]
+    # どちらを外しても当たるときは、両方の行を書く
+    kb.remember(CALLER, fact("割引の対象は、会員だけである"))
+    kb.remember(CALLER, fact("割引の申請は、窓口で受ける", scope="窓口", kind="lesson"))
+    assert notes("割引", kind="lesson", scope="営業") == [
+        "範囲「営業」を外すと 1 件当たる（scope を省いて探し直す）",
+        "種類「lesson」を外すと 1 件当たる（kind を省いて探し直す）",
+    ]
+    # 当たりがあるときと、続きを読むときは知らせない
+    assert "種類「" not in kb.search(CALLER, "割引", kind="decision").text
+    later = kb.search(CALLER, "アップロードの上限", kind="decision", offset=1)
+    assert later.text == "これより後は無い"
 
 
 def test_claims_outside_the_scope_are_counted_like_any_search(kb: KnowledgeBase) -> None:

@@ -228,11 +228,12 @@ def test_an_empty_scope_is_told_with_a_model_too(home: Home, clock: FakeClock) -
             "範囲「garden」に有効な主張は 1 件も無い",
             "範囲「garden」を外すと 1 件当たる（scope を省いて探し直す）",
         ]
-        # 語が重ならなくても、範囲を外せば意味の近い主張が返るので、「外しても無い」とは言わない
+        # 語が重ならなくても、範囲や種類を外せば意味の近い主張が返るので、「外しても無い」とは言わない
         assert kb.search(CALLER, "わんこ", scope="garden").text.splitlines() == [
             "当たる主張は無い",
             "範囲「garden」に有効な主張は 1 件も無い",
         ]
+        assert kb.search(CALLER, "わんこ", kind="decision").text == "当たる主張は無い"
     kb.close()
 
 
