@@ -23,7 +23,7 @@ Entries before 0.5.0 are in Japanese. Numbers such as #97 in them refer to the p
 - `fetch_doc` now tries the LaTeX source when an arXiv paper's HTML version is larger than 5 MiB, instead of refusing the paper right away.
 - `read_ops` no longer says that there is no vocabulary or no adopted procedure when it is your filters (`q`, `task`, `env`) that leave the list empty. It says that nothing matched, and how many there are without the filters.
 - `read_ops` with `view=all` and `q` now searches the operations of every run, newest first, not only the latest run.
-- `ingest_run` no longer records calls that are still waiting for a result, such as the `ingest_run` call itself, as failures. It leaves them out and says how many; add them later with `run`.
+- `ingest_run` no longer records calls that are still waiting for a result, such as the `ingest_run` call itself, as failures. It leaves them out and says how many. Calls other than `ingest_run` itself can be added with `run` once they finish.
 - The dates that `read_ops` and `decide_procedure` show for operations and procedures, including recheck due dates, now use the machine's time zone. They were taken from UTC and could be off by one day.
 - When the procedure you pass in `used` has been replaced, `ingest_run` now tells you which id to pass next time.
 - When you add an earlier part of a log to a run with `run`, `ingest_run` now puts the operations in time order and corrects the start time. Runs already out of order are fixed the next time you add to them.

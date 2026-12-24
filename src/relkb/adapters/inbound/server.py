@@ -1165,7 +1165,10 @@ def _ops_tools(kb: KnowledgeBase) -> list[tuple[Callable[..., ToolResult], dict[
             bool, Field(description="真なら、引いた手順で最後まで通った（used と一緒に使う）")
         ] = False,
         run: Annotated[
-            str | None, Field(description="続きを足す実行の id（例: r12）。省くと新しい実行を作る")
+            str | None,
+            Field(
+                description="操作を足す実行の id（例: r12）。前の部分を足しても、時刻の順に並ぶ。省くと新しい実行を作る"
+            ),
         ] = None,
         dry_run: Annotated[
             bool, Field(description="真なら入れずに、操作の一覧と当たった語彙を返す")

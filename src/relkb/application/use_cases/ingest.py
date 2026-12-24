@@ -114,7 +114,8 @@ class IngestRun:
         if plan.waiting:
             lines.append(
                 tr(
-                    t"結果を待っている呼び出し {plan.waiting} 件は入れなかった（終わってから run で続きを足すと入る）"
+                    t"結果を待っている呼び出し {plan.waiting} 件は入れなかった（この取り込みの呼び出し自身なら、",
+                    "そのままでよい。ほかの呼び出しは、終わってから run で足すと入る）",
                 )
             )
         return Reply(ok=True, text="\n".join(lines))

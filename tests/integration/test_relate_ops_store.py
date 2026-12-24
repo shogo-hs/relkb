@@ -208,6 +208,12 @@ def test_ops_without_a_time_stay_behind_the_one_before(store: RelateOpsStore) ->
     assert [(o.seq, o.trace) for o in store.ops(1)] == [(1, "t1"), (2, "t2"), (3, "t3"), (4, "t4")]
     assert store.runs()[0].started_at == op(1).at
 
+    # 先頭の操作に日時が無ければ、始まりの日時は、日時のある最初の操作に合わせる
+    store.add_run(RUN, [op(1, trace="u1", at=""), op(2, trace="u2", at=op(4).at)])
+    store.extend_run(2, [op(3, trace="u3", at=op(2).at)], reached=False)
+    assert [(o.seq, o.trace) for o in store.ops(2)] == [(1, "u1"), (2, "u3"), (3, "u2")]
+    assert store.runs()[0].started_at == op(2).at
+
 
 def test_extend_empty_run_has_nothing_to_chain_from(store: RelateOpsStore) -> None:
     store.add_run(RUN, [])

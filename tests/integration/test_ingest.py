@@ -256,7 +256,10 @@ def test_calls_still_waiting_for_a_result_are_left_out_and_told(
         result("t2", "ok"),
     ]
     source = write(tmp_path / "s.jsonl", rows)
-    waiting = "結果を待っている呼び出し 1 件は入れなかった（終わってから run で続きを足すと入る）"
+    waiting = (
+        "結果を待っている呼び出し 1 件は入れなかった（この取り込みの呼び出し自身なら、そのままでよい。"
+        "ほかの呼び出しは、終わってから run で足すと入る）"
+    )
 
     dry = kb.ingest(request(source, end=None, dry_run=True))
     reply = kb.ingest(request(source, end=None))
@@ -301,7 +304,8 @@ def test_a_range_with_only_waiting_calls_is_refused(
     assert dry.text.splitlines()[0].startswith("0 operation(s)")
     assert dry.text.splitlines()[-1] == (
         "1 call(s) still waiting for a result were not ingested "
-        "(once they finish, ingest them into this run with run)"
+        "(if it is this ingest_run call itself, leave it out; "
+        "once any others finish, ingest them into this run with run)"
     )
 
 
