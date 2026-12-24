@@ -1342,8 +1342,10 @@ def _found(
 ) -> tuple[list[str], list[str]]:
     """Find が当たる所を 5 か所まで、前後 20 行ずつ（枠に収まらなければ減らす）と返す。重なる範囲は 1 つにまとめる。
 
-    含むかは、見分けのつかない字（U+00A0 など）の違いを許して見る（quote_in）。1 か所は、短い行なら 1 行、長い行なら
-    切り出した範囲 1 つ（_cuts）。6 か所目からも、前後の行として入ったものは返したとみなす（その後ろの行は足さない）。
+    含むかは、見分けのつかない字（U+00A0 など）の違いを許して見る（quote_in）。渡されたままで当たる行が本文に 1 つも
+    無いときだけ、前後の空白を落として探し直す（写すときに付いた空白と改行で外さないように）。
+    1 か所は、短い行なら 1 行、長い行なら切り出した範囲 1 つ（_cuts）。6 か所目からも、前後の行として入ったものは
+    返したとみなす（その後ろの行は足さない）。
 
     Args:
         lines: 本文の行。
@@ -1355,6 +1357,8 @@ def _found(
         囲みの中に入れる行と、囲みの後ろに付ける案内（当たりが無い・ほかに当たる所の数と続きの位置・枠で減らした）。
     """
     matched = [index for index, line in enumerate(lines) if quote_in(line, find)]
+    if not matched and (bare := find.strip()) not in {"", find}:
+        return _found(lines, bare, budget, since)
     if not matched:
         return [], [tr(t"「{shown(clean_line(find))}」を含む行は無い")]
     top, start = since or (0, 0)
