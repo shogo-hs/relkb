@@ -844,7 +844,7 @@ MESSAGES: dict[str, str] = {
     "範囲（scope）": "scope",
     "結果": "Result",
     "結果が記録に無い（途中で止めた）": "No result in the log (interrupted)",
-    "結果を待っている呼び出し {0} 件は入れなかった（この取り込みの呼び出し自身なら、そのままでよい。ほかの呼び出しは、終わってから run で足すと入る）": "{0} call(s) still waiting for a result were not ingested (if it is this ingest_run call itself, leave it out; once any others finish, ingest them into this run with run)",
+    "結果を待っている呼び出し {0} 件は入れなかった（この取り込みの呼び出し自身なら、そのままでよい。ほかの呼び出しは、終わってから run で足すと入る）": "{0} call(s) still waiting for a result were not ingested (if it is this ingest_run call itself, leave it out; once any others finish, add them with run)",
     "絞る言葉。all は名前・対象・コマンド（全部の実行から探す）、failed と vocab は名前に含まれる文字、steps と adopted は手順の全文検索": "Text to filter by. With view all, matches names, targets, and commands in every run; with failed and vocab, matches part of the name; with steps and adopted, runs a full-text search of procedures",
     "続きがある（offset={0} で次を読む。絞るなら scope・kind）": "There is more (use offset={0} to read on; use scope or kind to narrow it down)",
     "続きがある（残り {0} 件。offset={1} で次を読む）": "There is more ({0} left; use offset={1} to read on)",

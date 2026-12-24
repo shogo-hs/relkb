@@ -305,7 +305,7 @@ def test_a_range_with_only_waiting_calls_is_refused(
     assert dry.text.splitlines()[-1] == (
         "1 call(s) still waiting for a result were not ingested "
         "(if it is this ingest_run call itself, leave it out; "
-        "once any others finish, ingest them into this run with run)"
+        "once any others finish, add them with run)"
     )
 
 
