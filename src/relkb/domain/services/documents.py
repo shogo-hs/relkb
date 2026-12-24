@@ -163,12 +163,12 @@ def doc_number(locator: str) -> int | None:
 
 
 def mentioned_docs(body: str) -> set[int]:
-    """まとめの本文に `doc:d<番号>` で書かれた文書の番号を返す（消してよいかを決めるのに使う。ADR 0038）。
+    """まとめなどの文に `doc:d<番号>` で書かれた文書の番号を返す（消してよいかを決めるのに使う。ADR 0038）。
 
     read_doc が受ける番号と同じく、全角半角と大文字小文字をそろえて読む（`ＤＯＣ：Ｄ１２` も `DOC:D12` も d12）。
 
     Args:
-        body: まとめの本文。
+        body: まとめの題と本文か、URL でない出所。
 
     Returns:
         番号。`doc:d12` の後ろに数字が続くもの（`doc:d1234567890`）は当てない。

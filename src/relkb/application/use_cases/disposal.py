@@ -627,8 +627,8 @@ def select(
     掃除で自動で残すのは、提案のあとで使われて、今は掃除の候補でない原文（sweep_candidates）。
 
     束で自動で残すのは、人が残すにしたものが頼っているもの。
-    頼っているものは、残す主張が出所にしている文書（同じ取得元の別の版を含む）・残すまとめが本文に書いている
-    文書・残す主張が根拠か置き換え元として指している主張。断る条件（still_cited・depended_on）と同じ関数で、
+    頼っているものは、残す主張が出所にしている文書（同じ取得元の別の版を含む）・残すまとめが題か本文に
+    書いている文書・残す主張が根拠か置き換え元として指している主張。断る条件（still_cited・depended_on）と同じ関数で、
     残すものからの参照だけを見る。新しく残すものが出なくなるまで繰り返す（残すことになったものが、さらに別の
     ものに頼っていることがある）。提案の外からの参照はここでは見ない（実行のときに check が断る）。
 
@@ -1274,9 +1274,9 @@ def _references(
     """文書ごとに、それを出所にしている主張か、題か本文に書いているまとめを 1 つ返す。
 
     主張の出所は `transfer.cited_by` と同じに読む（`doc:d<番号>` とその文書、URL とその取得元の原文の全部の版）。
-    まとめの題と本文は、`doc:d<番号>`（全角・大文字もそろえる）と、取得元の URL か、URL に入っている論文の番号
-    （url_finder）を見る。URL でない出所（`arXiv:2401.00001`・`command:curl https://…`）も、url_finder で見る。
-    読めないまとめは何も書いていないと読むので、消す前に別に断る（_unreadable）。
+    まとめの題と本文と、URL でない出所（`arXiv:2401.00001`・`command:curl https://…`）は、`doc:d<番号>`（全角・
+    大文字もそろえる）と、取得元の URL か、URL に入っている論文の番号（url_finder）を見る。読めないまとめは
+    何も書いていないと読むので、消す前に別に断る（_unreadable）。
 
     Args:
         snapshot: 保存先の中身（閉じた主張も含む）。
@@ -1292,7 +1292,7 @@ def _references(
     find_origins = url_finder({meta.origin for meta in metas if meta is not None})
 
     def written(text: str) -> set[int]:
-        return {n for origin in find_origins(text) for n in docs.by_origin(origin)}
+        return mentioned_docs(text).union(*map(docs.by_origin, find_origins(text)))
 
     refs: dict[int, str] = {}
     for claim in snapshot.claims:
@@ -1304,7 +1304,7 @@ def _references(
     for note in docs.notes():
         if note not in numbers and (found := docs.read(note)) is not None:
             text = f"{found[0].title}\n{found[1]}"
-            for n in sorted(mentioned_docs(text) | written(text)):
+            for n in sorted(written(text)):
                 refs.setdefault(n, tr(t"まとめ d{note}"))
     return refs
 

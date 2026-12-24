@@ -622,11 +622,12 @@ def test_originals_written_in_a_title_or_in_another_source_are_not_candidates(
 ) -> None:
     for page in ("abs/2401.00001", "html/2401.00002v1", "abs/2401.00003", "abs/2401.00004"):
         fetched(kb, f"https://arxiv.org/{page}")
-    fetched(kb, "https://example.com/price")
+    for page in ("title", "chapter", "price"):
+        fetched(kb, f"https://example.com/{page}")
     assert kb.write_doc(CALLER, "読んだ論文", "- GEPA（2401.00001）\n- arXiv:2401.00002v2\n").ok
-    # まとめの題と、主張の URL でない出所も、まとめの本文と同じに読む
-    assert kb.write_doc(CALLER, "arXiv 2401.00003 の要点", "天気を当てる\n").ok
-    others = ("arXiv:2401.00004", "command:curl -s https://example.com/price")
+    # まとめの題と、主張の URL でない出所も、まとめの本文と同じに読む。番号のすぐ次の欄は、数字で始まってもよい
+    assert kb.write_doc(CALLER, "doc:d5 と GEPA 2401.00003", "2 日先の天気を当てる\n").ok
+    others = ("arXiv:2401.00004", "2 章 doc:d6", "command:curl -s https://example.com/price")
     sources = [{"locator": locator, "quote": "天気を当てる"} for locator in others]
     assert kb.remember(CALLER, fact("論文の方法は天気を当てる", sources=sources)).ok
     # URL で引いた主張は、引用を照らした原文だけを引いている。同じ論文の、別のページは引いていない
