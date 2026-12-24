@@ -717,6 +717,55 @@ def test_a_long_edit_of_long_lines_is_cut_at_the_reply_limit(kb: KnowledgeBase) 
     assert content(rest.text)[2] == "2\t…" + "あ" * 1_000 + "（2001〜3000 字目。全 3,000 字）"
 
 
+@pytest.mark.parametrize(
+    ("before", "new", "after", "expected"),
+    [
+        # 直した所を真ん中にした 2,000 字と、続きの読み方
+        (
+            5_400,
+            "高橋さん",
+            3_000,
+            f"…{'あ' * 998}高橋さん{'い' * 998}…"
+            "（4403〜6402 字目。全 8,404 字。続きは from_line=2, from_char=6403）",
+        ),
+        # 消したときは、消した所を真ん中にする
+        (
+            5_400,
+            "",
+            3_000,
+            f"…{'あ' * 1_000}{'い' * 1_000}…"
+            "（4401〜6400 字目。全 8,400 字。続きは from_line=2, from_char=6401）",
+        ),
+        # 新しい文字列が 2,000 字を超えるなら、その頭から 2,000 字
+        (
+            5_400,
+            "う" * 2_001,
+            3_000,
+            f"…{'う' * 2_000}…"
+            "（5401〜7400 字目。全 10,401 字。続きは from_line=2, from_char=7401）",
+        ),
+        # 行の頭に近ければ頭から。2,000 字までの行は切らない
+        (
+            10,
+            "高橋さん",
+            3_000,
+            f"{'あ' * 10}高橋さん{'い' * 1_986}…"
+            "（1〜2000 字目。全 3,014 字。続きは from_line=2, from_char=2001）",
+        ),
+        (1_996, "高橋さん", 0, f"{'あ' * 1_996}高橋さん"),
+    ],
+    ids=["middle", "deleted", "longer-than-the-cut", "near-the-head", "short-line"],
+)
+def test_an_edit_in_a_long_line_shows_the_place_it_changed(
+    kb: KnowledgeBase, before: int, new: str, after: int, expected: str
+) -> None:
+    locator = note(kb, f"前の行\n{'あ' * before}佐藤{'い' * after}\n後の行\n")
+
+    reply = edit(kb, locator, old="佐藤", new=new)
+
+    assert content(reply.text) == ["1\t前の行", f"2\t{expected}", "3\t後の行"]
+
+
 def test_edit_doc_lists_only_claims_that_this_edit_broke(kb: KnowledgeBase) -> None:
     locator = note(kb)
     assert kb.remember(CALLER, fact("東京の主張", sources=[cite(locator, LINE)])).ok

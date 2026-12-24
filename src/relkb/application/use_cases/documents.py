@@ -329,6 +329,8 @@ class EditDoc:
         lines = body_lines(changed)
         first = changed[:start].count("\n")
         last = first + new.removesuffix("\n").count("\n")
+        at = start - changed.rfind("\n", 0, start) - 1
+        span = (at, at + len(new.removesuffix("\n")))
         head = tr(
             t"{doc_locator(meta.id)} を書き換えた（版 {edited.rev}。",
             t"{first + 1}〜{last + 1} 行目。全 {len(lines)} 行）",
@@ -336,7 +338,7 @@ class EditDoc:
         broken = _broken(self._store, doc_locator(meta.id), body, changed, tr("この書き換え"))
         # 囲みの 3 行と、書き出しに失敗したときの 1 行の分も、上限から引く
         budget = MAX_REPLY - len(head) - len(broken) - _FOOTER_ROOM - 200
-        reply = [head, *wrap(_excerpt(lines, first, last, budget)), broken]
+        reply = [head, *wrap(_excerpt(lines, first, last, span, budget)), broken]
         text = self._docs.file_text(meta.id)
         warning = (
             None
@@ -1069,18 +1071,21 @@ def _check_size(body: str) -> None:
         )
 
 
-def _excerpt(lines: Sequence[str], first: int, last: int, budget: int) -> list[str]:
+def _excerpt(
+    lines: Sequence[str], first: int, last: int, span: tuple[int, int], budget: int
+) -> list[str]:
     """書き換えた範囲の前後の行を、字数の枠に収めて返す。
 
     Args:
         lines: 書き換えたあとの本文の行。
         first: 書き換えた範囲の最初の行（0 から）。
         last: 書き換えた範囲の最後の行（0 から）。
+        span: 書き換えた範囲が 1 行の中なら、その行での始まりと終わり（0 から）。
         budget: 枠（字数）。
 
     Returns:
         行番号つきの行。範囲が長ければ、始まりと終わりのそれぞれ前後 3 行だけにし、間は行数で伝える。
-        枠を超える分は省き、省いたことを書く。
+        1 行の中を書き換えた長い行は、書き換えた所の前後を切り出す。枠を超える分は省き、省いたことを書く。
     """
     low, high = max(0, first - EDIT_AROUND), min(len(lines), last + EDIT_AROUND + 1)
     parts = [range(low, high)]
@@ -1095,7 +1100,9 @@ def _excerpt(lines: Sequence[str], first: int, last: int, budget: int) -> list[s
                 tr(t"…（間の {skipped} 行は read_doc の from_line={parts[0].stop + 1} で読む）")
             )
         for index in part:
-            line = _numbered(index + 1, lines[index])
+            within = index == first == last and len(lines[index]) > LONG_LINE
+            start, end = _around(*span) if within else (0, LONG_LINE)
+            line = _numbered(index + 1, lines[index], start, end)
             if not _fits(shown_lines, line, budget):
                 shown_lines.append(
                     tr(t"…（返事の上限で省いた。続きは read_doc の from_line={index + 1} で読む）")
@@ -1238,12 +1245,25 @@ def _cuts(line: str, find: str, start: int = 0) -> Iterator[tuple[int, int]]:
     low = high = 0
     for first, last in locate_all(rest, find) if len(rest) > LONG_LINE else ():
         if last > high:
-            # 前の範囲とは重ねない。当たりのほうが長ければ、当たりの頭から切る
-            low = min(first, max(high, first - max(0, LONG_LINE - (last - first)) // 2))
-            high = low + LONG_LINE
+            low, high = _around(first, last, high)
             yield start + low, start + high
     if not high:
         yield start, start + LONG_LINE
+
+
+def _around(first: int, last: int, since: int = 0) -> tuple[int, int]:
+    """長い行のうち、見せたい所を真ん中に置いた LONG_LINE 字の範囲を返す。
+
+    Args:
+        first: 見せたい所の始まり（0 から）。
+        last: 見せたい所の終わり。
+        since: これより前には広げない（前に返した範囲の終わり）。
+
+    Returns:
+        範囲の始まりと終わり（行の長さを超えることがある）。見せたい所のほうが長ければ、その頭から切る。
+    """
+    low = min(first, max(since, first - max(0, LONG_LINE - (last - first)) // 2))
+    return low, low + LONG_LINE
 
 
 def _onward(index: int, start: int) -> str:
