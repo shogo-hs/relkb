@@ -8,6 +8,8 @@ import pytest
 from relkb.adapters.outbound.claude_code_record import ClaudeCodeRecord
 from relkb.ports.outbound.record_reader import RecordError
 
+from .conftest import response
+
 
 def use(id_: str, name: str, at: str, **given: Any) -> dict[str, Any]:
     block = {"type": "tool_use", "id": id_, "name": name, "input": given}
@@ -36,11 +38,13 @@ def test_reads_calls_in_order_with_their_results(tmp_path: Path) -> None:
             use("t3", "Bash", "2026-11-28T09:25:00Z", command=heredoc),
             result("t3", "Exit code 2\nNo such file\n", error=True),
             use("t4", "Agent", "2026-11-28T09:26:00Z", description="調べる"),
+            {"type": "assistant", "message": {"content": [{"type": "text", "text": "止めた"}]}},
         ],
     )
 
     calls = ClaudeCodeRecord().read(source)
 
+    assert not any(c.waiting for c in calls)
     assert [(c.position, c.tool, c.trace) for c in calls] == [
         (1, "Bash", "t1"),
         (2, "Write", "t2"),
@@ -65,6 +69,38 @@ def test_reads_calls_in_order_with_their_results(tmp_path: Path) -> None:
     assert failed.command == heredoc
     assert (failed.ok, failed.reason) == (False, "No such file（Exit code 2）")
     assert (agent.ok, agent.reason, agent.target) == (False, "結果が記録に無い（途中で止めた）", "")
+
+
+def test_only_calls_of_the_last_response_wait_for_their_results(tmp_path: Path) -> None:
+    at = "2026-11-28T09:00:00Z"
+    side = {**use("s1", "Bash", at, command="ls"), "isSidechain": True}
+    rows = [
+        *response("m1", use("t1", "Bash", at, command="ls a"), use("t2", "Bash", at)),
+        result("t2", "ok"),
+        *response("m2", *(use(id_, "Bash", at, command="ls b") for id_ in ("t3", "t4", "t5"))),
+        result("t4", "ok"),
+        # 呼び出した係の行は、後ろの応答に数えない
+        side,
+    ]
+
+    calls = ClaudeCodeRecord().read(write(tmp_path / "s.jsonl", rows))
+
+    # t1 は、後ろに別の応答があるので途中で止めたもの。順番は、待っている呼び出しも数える
+    assert [(c.position, c.trace, c.ok, c.waiting) for c in calls] == [
+        (1, "t1", False, False),
+        (2, "t2", True, False),
+        (3, "t3", False, True),
+        (4, "t4", True, False),
+        (5, "t5", False, True),
+    ]
+
+
+def test_lines_without_a_message_id_are_separate_responses(tmp_path: Path) -> None:
+    rows = [use(id_, "Bash", "2026-11-28T09:00:00Z", command="ls") for id_ in ("t1", "t2")]
+
+    calls = ClaudeCodeRecord().read(write(tmp_path / "s.jsonl", rows))
+
+    assert [(c.trace, c.waiting) for c in calls] == [("t1", False), ("t2", True)]
 
 
 def test_skips_broken_lines_and_sidechains(tmp_path: Path) -> None:

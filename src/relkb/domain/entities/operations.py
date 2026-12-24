@@ -48,6 +48,8 @@ class RawCall:
     reason: str
     at: str
     trace: str
+    # 結果をまだ待っている（記録のいちばん最後の応答の呼び出しで、結果が無い）。取り込まない
+    waiting: bool = False
 
 
 @dataclass(frozen=True)

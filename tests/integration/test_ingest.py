@@ -8,7 +8,7 @@ from relkb.adapters.home import KnowledgeBase
 from relkb.application.use_cases.ingest import IngestRequest
 from relkb.domain.entities.operations import NewProcedure, NewStep, Vocab
 
-from .conftest import content, reason
+from .conftest import content, reason, response
 from .test_claude_code_record import result, use, write
 
 VOCAB = [
@@ -227,6 +227,68 @@ def test_overlapping_extensions_keep_the_order(kb: KnowledgeBase, tmp_path: Path
     ops = kb.ops.ops(1)
     assert [o.trace for o in ops] == ["a1", "a2", "a3", "a4", "b1", "b2", "b3"]
     assert len({o.seq for o in ops}) == 7
+
+
+def test_calls_still_waiting_for_a_result_are_left_out_and_told(
+    kb: KnowledgeBase, tmp_path: Path
+) -> None:
+    rows = [
+        use("t1", "Bash", "2026-11-25T10:00:00Z", command="ls a.md"),
+        *response(
+            "m2",
+            use("t2", "Bash", "2026-11-25T10:01:00Z", command="ls b.md"),
+            use("t3", "mcp__relkb__ingest_run", "2026-11-25T10:01:01Z"),
+        ),
+        result("t2", "ok"),
+    ]
+    source = write(tmp_path / "s.jsonl", rows)
+    waiting = "結果を待っている呼び出し 1 件は入れなかった（終わってから run で続きを足すと入る）"
+
+    dry = kb.ingest(request(source, end=None, dry_run=True))
+    reply = kb.ingest(request(source, end=None))
+
+    # t1 は、後ろに別の応答があるので、途中で止めたものとして入れる
+    assert content(dry.text) == [
+        "1 Bash [探す]（ダメだった） a.md | ls a.md",
+        "2 Bash [探す] b.md | ls b.md",
+    ]
+    assert dry.text.splitlines()[-1] == reply.text.splitlines()[-1] == waiting
+    assert [(o.trace, o.ok, o.reason) for o in kb.ops.ops(1)] == [
+        ("t1", False, "結果が記録に無い（途中で止めた）"),
+        ("t2", True, ""),
+    ]
+
+    # 終わってから同じ記録を足すと、入れなかった 1 件だけが入る
+    write(tmp_path / "s.jsonl", [*rows, result("t3", "r1 を作った")])
+    vocab = [{"name": "記録を取り込む", "kind": "action", "raw": "ingest_run"}]
+    again = kb.ingest(request(source, end=None, vocab=vocab, run="r1"))
+
+    assert again.text.splitlines()[0] == (
+        "r1 に続きを足した: 操作 1 件を入れた（既に入っていたので飛ばした 2 件）"
+    )
+    assert "結果を待っている" not in again.text
+    assert [(o.trace, o.ok) for o in kb.ops.ops(1)][2:] == [("t3", True)]
+
+
+def test_a_range_with_only_waiting_calls_is_refused(
+    kb: KnowledgeBase, tmp_path: Path, english: None
+) -> None:
+    source = write(tmp_path / "s.jsonl", [use("t1", "Bash", "2026-11-25T10:00:00Z", command="ls")])
+
+    reply = kb.ingest(request(source, end=None))
+    dry = kb.ingest(request(source, end=None, dry_run=True))
+
+    assert reply.text.splitlines() == [
+        "rejected: empty_run",
+        "empty_run: The range has only 1 call(s) still waiting for a result. "
+        "Ingest it after they finish",
+    ]
+    assert kb.ops.runs() == []
+    assert dry.text.splitlines()[0].startswith("0 operation(s)")
+    assert dry.text.splitlines()[-1] == (
+        "1 call(s) still waiting for a result were not ingested "
+        "(once they finish, ingest them into this run with run)"
+    )
 
 
 @pytest.mark.parametrize(

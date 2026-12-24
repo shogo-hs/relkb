@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -49,6 +50,11 @@ def original(
 ) -> None:
     """URL の原文を置き場に置く（URL を出所にした引用は、その URL の原文が無いと断られる）。"""
     kb.docs.create(kind="source", title="ページ", origin=url, via=via, at=checked, body=body)
+
+
+def response(id_: str, *rows: dict[str, Any]) -> list[dict[str, Any]]:
+    """Claude Code の記録の行を、1 つの応答の呼び出しにする（1 件ずつ別の行で、同じ message の id を持つ）。"""
+    return [{**row, "message": {**row["message"], "id": id_}} for row in rows]
 
 
 @contextmanager
