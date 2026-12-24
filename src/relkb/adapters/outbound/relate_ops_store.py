@@ -128,7 +128,7 @@ class RelateOpsStore(RelateConnection):
         return run_id, added
 
     def extend_run(self, run_id: int, ops: Sequence[NewOp], *, reached: bool) -> int:
-        """既にある実行に、続きの操作を足す。最後の操作から「次はこれ」でつなぐ。
+        """既にある実行に操作を足し、時刻の順に「次はこれ」でつなぐ。
 
         Args:
             run_id: 実行の id。
@@ -147,7 +147,39 @@ class RelateOpsStore(RelateConnection):
             )
             if reached:
                 self._rows("MATCH (r:Run {id: $id}) SET r.reached = true", id=run_id)
-            return self._add_ops(run_id, ops, after=int(rows[0]["id"]) if rows else None)
+            added = self._add_ops(run_id, ops, after=int(rows[0]["id"]) if rows else None)
+            self._sort_by_time(run_id)
+        return added
+
+    def _sort_by_time(self, run_id: int) -> None:
+        """実行の操作が時刻の順でなければ、番号と「次はこれ」を振り直し、始まりの日時を合わせる。
+
+        後ろに足しただけなら時刻の順なので、何も変えない。同じ時刻の操作は今の順のままにし、日時の
+        読めなかった操作は、前の操作と同じ時刻とみなす。トランザクションの中で呼ぶ。
+
+        Args:
+            run_id: 実行の id。
+        """
+        ops = self.ops(run_id)
+        times: dict[int, str] = {}
+        at = ""
+        for op in ops:
+            at = times[op.id] = op.at or at
+        ordered = sorted(ops, key=lambda op: times[op.id])
+        if ordered == ops:
+            return
+        ids = [op.id for op in ordered]
+        self._rows(
+            "UNWIND $rows AS row MATCH (o:Op {id: row.id}) SET o.seq = row.seq",
+            rows=[{"id": op_id, "seq": seq} for seq, op_id in enumerate(ids, 1)],
+        )
+        self._rows("MATCH (o:Op)-[n:NEXT]->(:Op) WHERE o.id IN $ids DELETE n", ids=ids)
+        self._create("NEXT", [{"a": a, "b": b} for a, b in pairwise(ids)])
+        self._rows(
+            "MATCH (r:Run {id: $id}) SET r.started_at = $at",
+            id=run_id,
+            at=next(op.at for op in ordered if op.at),
+        )
 
     def known_traces(self, traces: Sequence[str]) -> set[str]:
         """渡した trace のうち、保存先に既にあるものを返す。

@@ -165,6 +165,50 @@ def test_extend_run_chains_from_the_last_op(store: RelateOpsStore) -> None:
     assert next_pairs(store) == [(1, 2), (2, 4), (4, 5)]
 
 
+def test_extend_run_puts_an_earlier_part_in_time_order(store: RelateOpsStore) -> None:
+    # 後ろの 2 件（3 分と 4 分）を先に入れ、前の部分（1 分と、2 件目と同じ 3 分）を後から足す
+    three, four = op(3).at, op(4).at
+    later = [op(1, trace="t3", at=three), op(2, trace="t4", at=four)]
+    store.add_run(replace(RUN, started_at=three), later)
+    other = replace(RUN, started_at=op(9).at)
+    store.add_run(other, [op(8, trace="o8"), op(9, trace="o9", at=op(1).at)])
+
+    earlier = [op(3, trace="t1", at=op(1).at), op(4, trace="t2", at=three)]
+    assert store.extend_run(1, earlier, reached=False) == 2
+
+    # 同じ時刻なら、先に入れたほう（t3）が前。操作の id は変えない（手順のステップが指している）
+    assert [(o.id, o.seq, o.trace) for o in store.ops(1)] == [
+        (5, 1, "t1"),
+        (1, 2, "t3"),
+        (6, 3, "t2"),
+        (2, 4, "t4"),
+    ]
+    # ほかの実行は、時刻の順でなくても触らない
+    assert [(o.id, o.seq) for o in store.ops(2)] == [(3, 8), (4, 9)]
+    assert next_pairs(store) == [(1, 6), (3, 4), (5, 1), (6, 2)]
+    assert {r.id: r.started_at for r in store.runs()} == {1: op(1).at, 2: op(9).at}
+
+
+def test_extend_run_at_the_end_keeps_the_numbers_as_they_are(store: RelateOpsStore) -> None:
+    # 飛ばした操作の分、番号は空いている。日時の読めなかった操作は、前の操作のすぐ後ろのまま
+    store.add_run(RUN, [op(1), op(4)])
+
+    store.extend_run(1, [op(7, at=""), op(9)], reached=False)
+
+    assert [(o.id, o.seq) for o in store.ops(1)] == [(1, 1), (2, 4), (3, 7), (4, 9)]
+    assert next_pairs(store) == [(1, 2), (2, 3), (3, 4)]
+    assert store.runs()[0].started_at == RUN.started_at
+
+
+def test_ops_without_a_time_stay_behind_the_one_before(store: RelateOpsStore) -> None:
+    store.add_run(replace(RUN, started_at=op(3).at), [op(3), op(4, at="")])
+
+    store.extend_run(1, [op(5, trace="t1", at=op(1).at), op(6, trace="t2", at="")], reached=False)
+
+    assert [(o.seq, o.trace) for o in store.ops(1)] == [(1, "t1"), (2, "t2"), (3, "t3"), (4, "t4")]
+    assert store.runs()[0].started_at == op(1).at
+
+
 def test_extend_empty_run_has_nothing_to_chain_from(store: RelateOpsStore) -> None:
     store.add_run(RUN, [])
 

@@ -56,7 +56,10 @@ class OpsStore(Protocol):
         ...
 
     def extend_run(self, run_id: int, ops: Sequence[NewOp], *, reached: bool) -> int:
-        """既にある実行に、続きの操作を足す。最後の操作から「次はこれ」でつなぐ。
+        """既にある実行に操作を足し、時刻の順に「次はこれ」でつなぐ。
+
+        前の部分を後から足したら、実行の操作の番号（seq）を時刻の順に 1 から振り直し、始まりの日時を
+        いちばん早い操作に合わせる。後ろに足しただけなら、前からある番号は変えない。操作の id は変えない。
 
         Args:
             run_id: 実行の id。

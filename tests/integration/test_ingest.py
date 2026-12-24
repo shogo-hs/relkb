@@ -209,6 +209,20 @@ def test_run_extends_an_existing_run(kb: KnowledgeBase, record: str) -> None:
     assert run.reached is True
 
 
+def test_an_earlier_part_added_later_comes_first(kb: KnowledgeBase, record: str) -> None:
+    kb.ingest(request(record, start=3, end=4))
+    kb.ingest(request(record, start=1, end=2, vocab=[], run="r1"))
+
+    # 1 回で取り込んだときと同じ番号と、始まりの日時になる
+    assert [(o.seq, o.trace) for o in kb.ops.ops(1)] == [
+        (1, "t1"),
+        (2, "t2"),
+        (3, "t3"),
+        (4, "t4"),
+    ]
+    assert kb.ops.runs()[0].started_at == "2026-11-25T10:00:00Z"
+
+
 def test_overlapping_extensions_keep_the_order(kb: KnowledgeBase, tmp_path: Path) -> None:
     def session(name: str, count: int) -> str:
         rows: list[Any] = []
