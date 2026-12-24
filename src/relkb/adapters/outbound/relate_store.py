@@ -519,6 +519,14 @@ class RelateStore(RelateConnection):
         )
         return {int(row["id"]): str(row["text"]) for row in rows}
 
+    def texts(self) -> list[str]:
+        """主張の本文を全部返す。閉じた主張も含む。
+
+        Returns:
+            本文。並びは決まっていない。
+        """
+        return [str(row["text"]) for row in self._rows("MATCH (c:Claim) RETURN c.text AS text")]
+
     def citing(self, locator: str) -> list[int]:
         """ある出所を引いている主張の id を返す。
 

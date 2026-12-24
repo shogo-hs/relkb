@@ -130,6 +130,14 @@ class Store(Protocol):
         """
         ...
 
+    def texts(self) -> list[str]:
+        """主張の本文を全部返す。閉じた主張も含む。
+
+        Returns:
+            本文。並びは決まっていない。
+        """
+        ...
+
     def citing(self, locator: str) -> list[int]:
         """ある出所を引いている主張の id を返す。
 

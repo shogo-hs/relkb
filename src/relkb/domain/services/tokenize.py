@@ -3,7 +3,7 @@
 import functools
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Sequence
 from itertools import pairwise
 
 from relkb.domain.entities.records import Entity, NewEntity
@@ -30,6 +30,14 @@ _LONG_VERSION = re.compile(rf"(?<!{_LETTER})v(?=\d+\.\d+\.\d)")
 _VERSIONS = re.compile(
     rf"(?<!{_LETTER})(?<!\d\.)(?:v|(?=\d+\.\d+\.\d))(\d+(?:\.\d+)++)(?!{_LETTER})"
 )
+# 大文字と小文字（全角も）。大文字の境は、大文字小文字をそろえる前の字で見つける
+_UPPER, _LOWER = (
+    "".join(filter(case, map(chr, [*range(0x800), *range(0xFF21, 0xFF5B)])))
+    for case in (str.isupper, str.islower)
+)
+_CASED = re.compile(rf"[\d{_UPPER}{_LOWER}]+")
+# 大文字でつないだ語の境（`NotesApp` の s と A の間、`MCPServer` の P と S の間）。`APIs` の I の前では分けない
+_HUMP = re.compile(rf"(?<=[\d{_LOWER}])(?=[{_UPPER}])|(?<=[{_UPPER}])(?=[{_UPPER}][{_LOWER}]{{2}})")
 # 字に付くアクセント（é・ü・й の印）。日本語の濁点はこの範囲に無い
 _ACCENTS = re.compile(r"[\u0300-\u036f]")
 # 問いから外す、英語のよくある語（冠詞・前置詞・代名詞・助動詞・疑問詞）。どの主張にも出てくるので、当たりの割合を乱す
@@ -249,6 +257,31 @@ def search_terms(text: str, *, parts: bool = False) -> list[str]:
             tokens += [_cited(word), _joined(_plain(word))] if head else [_joined(_plain(word))]
     kept = [token for token in tokens if token not in _STOP] or tokens
     return list(dict.fromkeys(map(stem, kept)))
+
+
+def camel_names(terms: Sequence[str], texts: Iterable[str]) -> dict[str, list[str]]:
+    """大文字でつないだ名前（`NotesApp`）のうち、大文字の境で分けると問いの語が出てくるものを、文から拾う。
+
+    分けた部品を索引に入れると、`git` の問いに GitHub の主張が全部当たるので、当たりの無い問いでだけ拾う。
+
+    Args:
+        terms: 問いの語（`search_terms` の結果）。
+        texts: 名前を拾う文。合う名前のありえない問いでは読まない。
+
+    Returns:
+        問いの語から、その語を部品に持つ名前（索引に入れる語の形）への対応。問いが 1 語なら部品の 1 つ、
+        2 語以上なら隣り合う 2 語の並びが合うものだけを入れる（`notes app` に AppBoard は当たらない）。
+    """
+    cut: Callable[[Iterable[str]], Iterable[tuple[str, ...]]] = pairwise if len(terms) > 1 else zip
+    # 1 字の部品（`LaTeX` の X）は名前の切れ端なので、1 字だけの問いには当てない
+    wanted = {run for run in cut(terms) if all(map(_PART.fullmatch, run)) and len("".join(run)) > 1}
+    found: dict[str, list[str]] = {}
+    for name in dict.fromkeys(_CASED.findall("\n".join(texts))) if wanted else ():
+        if _HUMP.search(name):
+            runs = wanted.intersection(cut(search_terms(_HUMP.sub(" ", name))))
+            for term in {term for run in runs for term in run}:
+                found.setdefault(term, []).append(stem(_folded(name)))
+    return found
 
 
 def stem(word: str) -> str:

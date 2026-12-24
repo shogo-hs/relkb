@@ -380,6 +380,66 @@ def test_a_part_of_a_joined_name_is_found_when_nothing_else_matches(
     assert ids(kb.search(CALLER, query).text) == ["c1"]
 
 
+def test_a_name_joined_by_capitals_is_found_by_its_parts(kb: KnowledgeBase) -> None:
+    kb.remember(CALLER, fact("NotesApp の上限は 10 MB である"))
+    about = [{"name": "MCPServer", "definition": "ツールを配る側"}]
+    kb.remember(CALLER, fact("起動は 2 秒で終わる", about=about))
+    kb.remember(CALLER, fact("AppBoard の審査は 2 日かかる"))
+    kb.remember(CALLER, fact("OldTimer は使わなくなった"))
+    assert kb.retire(CALLER, "c4", reason="移行した", valid_to="2026-11-25").ok
+
+    for query, claim in (
+        # 1 語なら部品の 1 つに、2 語なら部品の並びに当たる。語形・全角・つなぐ記号は、ほかの問いと同じようにそろえる
+        ("Notes", "c1"),
+        ("notes app", "c1"),
+        ("ＮＯＴＥ　ＡＰＰＳ", "c1"),
+        ("notes-app", "c1"),
+        # 本文に無い、対象の名前にも当たる
+        ("mcp server", "c2"),
+    ):
+        reply = kb.search(CALLER, query).text
+        assert ids(reply) == [claim], query
+        assert "   一致 100% / " in reply
+    # 並びの違うもの、2 語のうち 1 つしか無いもの、閉じた主張には当たらない
+    for query in ("app notes", "notes server", "old timer"):
+        assert kb.search(CALLER, query).text == "当たる主張は無い", query
+    assert ids(kb.search(CALLER, "old timer", include_closed=True).text) == ["c4"]
+
+
+def test_a_name_joined_by_capitals_is_split_only_when_nothing_hits(kb: KnowledgeBase) -> None:
+    kb.remember(CALLER, fact("NotesApp の上限は 10 MB である"))
+    kb.remember(CALLER, fact("費用の上限は月 5 万円である"))
+
+    # 語の一部が重なるだけの主張（c2）しか無いときも、当たりは無い
+    reply = kb.search(CALLER, "notes app 上限").text
+    assert ids(reply) == ["c1", "c2"]
+    assert re.findall(r"一致 (\d+)%", reply) == ["100", "33"]
+    assert ids(kb.search(CALLER, "notes app 上限", offset=1).text) == ["c2"]
+    # 書いたとおりの語で当たる主張があれば、分けない
+    kb.remember(CALLER, fact("notes の書き方は自由である"))
+    assert ids(kb.search(CALLER, "Notes").text) == ["c3"]
+    # 問いの語は、語そのものと名前の両方を書いた主張（c4）でも 1 回だけ数える
+    kb.remember(CALLER, fact("NotesApp の notes 欄には、絵も貼れる"))
+    reply = kb.search(CALLER, "notes app 同期 速度 設定").text
+    assert dict(zip(ids(reply), re.findall(r"一致 (\d+)%", reply), strict=True)) == {
+        "c1": "40",
+        "c3": "20",
+        "c4": "40",
+    }
+
+
+def test_a_part_shared_by_very_many_names_does_not_fail(kb: KnowledgeBase) -> None:
+    # 全文検索が 1 回に受け付ける語は、1,024 種類まで
+    names = [
+        f"Notes{chr(65 + n // 26)}{chr(97 + n % 26)}{end}" for n in range(26 * 26) for end in "xy"
+    ]
+    for start in range(0, len(names), 100):
+        assert kb.remember(CALLER, fact(" ".join(names[start : start + 100]))).ok
+
+    # 名前の順に 256 個までで探す
+    assert sorted(ids(kb.search(CALLER, "Notes").text)) == ["c1", "c2", "c3"]
+
+
 def test_a_url_query_ignores_a_claim_that_only_mentions_another_url(kb: KnowledgeBase) -> None:
     kb.remember(CALLER, fact("論文 arXiv 2512.08296 は、エージェントの数と正確さの関係を測った"))
     kb.remember(CALLER, fact("社内の入口は https://portal.example で開く"))

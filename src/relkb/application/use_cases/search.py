@@ -1,6 +1,7 @@
 """探す。主張を、問いに合う順に決まった件数だけ返す。"""
 
-from collections.abc import Callable, Mapping, Sequence
+from collections import Counter
+from collections.abc import Callable, Iterator, Mapping, Sequence
 
 from relkb.application.services.embeddings import embed_one
 from relkb.application.services.quotes import Texts
@@ -21,7 +22,7 @@ from relkb.domain.entities.records import KINDS, Claim, Entity, NewCall
 from relkb.domain.services.freshness import StaleBases, stale_bases
 from relkb.domain.services.ranking import fuse, split_by_match
 from relkb.domain.services.rules import MAX_QUERY, Problem, Rejected, length_problems
-from relkb.domain.services.tokenize import search_terms
+from relkb.domain.services.tokenize import camel_names, search_terms
 from relkb.domain.value_objects.dates import to_stamp
 from relkb.domain.value_objects.names import mentions, normalize_locator, normalize_name
 from relkb.i18n import tr
@@ -39,6 +40,8 @@ MAX_WEAK = 3
 # ponytail: 当たりの数に比例して遅くなる（主張 約 6,000 件で中央値 0.24 秒）。数万件で遅くなったら、当たった主張を
 # 全部読むのをやめ、範囲・種類・閉じたかも保存先の中で絞る
 _ALL_HITS = 100_000
+# 主張と、問いの語のうちその主張に入っている割合（分けないときは None）
+type _Rated = list[tuple[Claim, float | None]]
 
 
 class SearchClaims:
@@ -169,11 +172,16 @@ class SearchClaims:
 
     def _by_words(
         self, query: str, keep: Callable[[Claim], bool], offset: int, limit: int
-    ) -> tuple[list[tuple[Claim, float | None]], int, int]:
-        """全文検索だけで探す。1 件も無ければ、つながった語を部品に分けて探し直す。
+    ) -> tuple[_Rated, int, int]:
+        """全文検索だけで探し、当たりを先に、それ以外を後ろに並べて offset から返す。
 
-        `GPT-5.2` で `gpt-5.2-mini` の主張が当たらないときのためで、はじめから分けると、`1.2.0` が `1.0.1` にも
-        当たる（ADR 0006）。
+        1 件も無ければ、記号でつながった語を部品に分けて探し直す。`GPT-5.2` で `gpt-5.2-mini` の主張が当たらない
+        ときのためで、はじめから分けると、`1.2.0` が `1.0.1` にも当たる。それでも当たりが無ければ、大文字で
+        つないだ名前（`NotesApp`）も、問いの語（`notes app`）を含むとみなして探し直す（ADR 0006）。
+
+        並びは offset によらず決まるので、続きを読んでも主張が抜けたり 2 回出たりしない。
+        当たりの続きとしてそれ以外を出すときは MAX_WEAK 件までにする。当たりの境を越えて
+        読み進めた（offset が当たりの件数より大きい）ときは、limit 件まで出す。
 
         Args:
             query: 探す言葉。
@@ -182,14 +190,31 @@ class SearchClaims:
             limit: 返す件数の上限。
 
         Returns:
-            `_split_page` と同じ。
+            返す主張と割合、そのうち先頭から何件が当たりか、並べた主張の全部の件数。
         """
         first = self._store.citing(normalize_locator(query))
         terms = search_terms(query)[:_MAX_TERMS]
-        page, strong, total = self._split_page(terms, first, keep, offset, limit)
-        if not total and (split := search_terms(query, parts=True)[:_MAX_TERMS]) != terms:
-            page, strong, total = self._split_page(split, first, keep, offset, limit)
-        return page, strong, total
+        strong, weak = self._split(terms, first, keep, {})
+        if not strong and not weak:
+            split = search_terms(query, parts=True)[:_MAX_TERMS]
+            if split != terms:
+                terms = split
+                strong, weak = self._split(terms, first, keep, {})
+        # ponytail: 当たりの無い問いのたびに、本文を全部読む（主張 約 6,000 件で 0.17 秒）。遅くなったら、名前の一覧を
+        # 保存先に持つ
+        if not strong and (names := camel_names(terms, self._written())):
+            strong, weak = self._split(terms, first, keep, names)
+        end = offset + limit
+        if offset <= len(strong):
+            end = min(end, len(strong) + MAX_WEAK)
+        page = [*strong, *weak][offset:end]
+        return page, max(0, min(len(strong) - offset, len(page))), len(strong) + len(weak)
+
+    def _written(self) -> Iterator[str]:
+        """主張の本文と、対象の名前・別名を全部返す。閉じた主張も含む。"""
+        yield from self._store.texts()
+        for entity in self._store.entities():
+            yield from (entity.name, *entity.aliases)
 
     def _scope_note(self, scope: str, outside: int) -> list[str]:
         """範囲の中に当たりが無いときに、範囲のせいかどうかを知らせる行を作る。
@@ -212,41 +237,36 @@ class SearchClaims:
             lines.append(tr(t"範囲「{name}」を外しても当たりは無い"))
         return lines
 
-    def _split_page(
+    def _split(
         self,
         terms: Sequence[str],
         first: Sequence[int],
         keep: Callable[[Claim], bool],
-        offset: int,
-        limit: int,
-    ) -> tuple[list[tuple[Claim, float | None]], int, int]:
-        """全文検索の当たりを全部取り、当たりを先に、それ以外を後ろに並べて offset から返す。
-
-        並びは offset によらず決まるので、続きを読んでも主張が抜けたり 2 回出たりしない。
-        当たりの続きとしてそれ以外を出すときは MAX_WEAK 件までにする。当たりの境を越えて
-        読み進めた（offset が当たりの件数より大きい）ときは、limit 件まで出す。
+        names: Mapping[str, Sequence[str]],
+    ) -> tuple[_Rated, _Rated]:
+        """全文検索で当たった主張を全部取り、当たりとそれ以外に分ける。
 
         Args:
             terms: 問いの語。
             first: 問いが出所の場所と一致した主張の id。割合によらず当たりにする。
             keep: 残す主張なら真を返す関数。
-            offset: 飛ばす件数。
-            limit: 返す件数の上限。
+            names: 問いの語から、その語の代わりに書いてあってもよい名前への対応。
 
         Returns:
-            返す主張と割合、そのうち先頭から何件が当たりか、並べた主張の全部の件数。
+            当たりと、それ以外。どちらも主張と割合の組で、全文検索の得点の順。
         """
-        ids = list(dict.fromkeys([*first, *self._store.search_text(terms, _ALL_HITS)]))
+        # 1 つの語に合う名前がいくつあっても、relate が受け付ける語の数を超えないようにする
+        also = sorted({name for found in names.values() for name in found})[:_MAX_TERMS]
+        found_ids = self._store.search_text([*terms, *also], _ALL_HITS)
+        ids = list(dict.fromkeys([*first, *found_ids]))
         hits = {claim.id: claim for claim in self._store.claims(ids) if keep(claim)}
-        counts = self._store.count_terms(terms, list(hits))
+        counts = Counter(self._store.count_terms([t for t in terms if t not in names], list(hits)))
+        for term, found in names.items():
+            held = self._store.count_terms([term, *found], list(hits))
+            counts.update(i for i, count in held.items() if count)
         rates = {i: counts[i] / len(terms) for i in hits}
         strong, weak = split_by_match(list(hits), rates, set(first))
-        end = offset + limit
-        if offset <= len(strong):
-            end = min(end, len(strong) + MAX_WEAK)
-        page = [*strong, *weak][offset:end]
-        count = max(0, min(len(strong) - offset, len(page)))
-        return [(hits[i], rates[i]) for i in page], count, len(hits)
+        return [(hits[i], rates[i]) for i in strong], [(hits[i], rates[i]) for i in weak]
 
     def _render(
         self,

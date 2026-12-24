@@ -1,5 +1,6 @@
 import sys
 import unicodedata
+from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
@@ -13,6 +14,7 @@ from relkb.domain.services.ranking import (
     word_dice,
 )
 from relkb.domain.services.tokenize import (
+    camel_names,
     index_text,
     index_tokens,
     query_tokens,
@@ -163,6 +165,42 @@ def test_a_version_is_indexed_without_the_leading_v() -> None:
 def test_a_name_or_a_version_is_found_by_itself(text: str, query: str, found: bool) -> None:
     (term,) = search_terms(query)
     assert (term in map(stem, index_tokens(text))) is found
+
+
+@pytest.mark.parametrize(
+    ("text", "query", "name", "held"),
+    [
+        ("NotesApp を使う", "notes app", "notesapp", ["note", "app"]),
+        ("ＮｏｔｅｓＡｐｐを使う", "notes app", "notesapp", ["note", "app"]),
+        ("CaféApp を使う", "cafe", "cafeapp", ["caf"]),
+        ("R2Notes を使う", "r2 notes", "r2notes", ["r2", "note"]),
+        # 大文字の続きは、次の語の頭の前で分ける
+        ("OpenAIClient を使う", "ai client", "openaiclient", ["ai", "client"]),
+        ("MCPServer を使う", "server", "mcpserver", ["server"]),
+        # よくある語は、問いと同じように外して並びを見る
+        ("NotesOnTheGo を使う", "notes on the go", "notesonthego", ["note", "go"]),
+        # ほかの語を添えても、並びの合う 2 語は当てる
+        ("NotesApp を使う", "notes app 料金", "notesapp", ["note", "app"]),
+        # 複数形の s・1 字の部品・大文字の境の無い語・問いの語の一部だけのものには当てない
+        ("LLMs を使う", "ms", "", []),
+        ("LaTeX を使う", "x", "", []),
+        ("notesapp を使う", "notes", "", []),
+        ("AppBoard を使う", "notes app", "", []),
+        ("NotesApp を使う", "notes 料金", "", []),
+    ],
+)
+def test_a_name_joined_by_capitals_is_matched_by_its_parts(
+    text: str, query: str, name: str, held: list[str]
+) -> None:
+    assert camel_names(search_terms(query), [text]) == {term: [name] for term in held}
+
+
+def test_texts_are_not_read_when_no_joined_name_can_match() -> None:
+    def texts() -> Iterator[str]:
+        raise AssertionError("読まない")
+        yield
+
+    assert camel_names(search_terms("料金の上限は 5 円"), texts()) == {}
 
 
 def test_version_query_does_not_share_a_token_with_another_version() -> None:
