@@ -300,7 +300,8 @@ class ReadOps:
         names_of = cache(lambda number: [s.name for s in self._store.steps(number)])
         versions = self._store.procedures(task=request.task)
         adopted: dict[str, list[tuple[Procedure, list[str]]]] = {}
-        for p in self._live(request, "adopted"):
+        # 比べる相手は q で絞らない。絞ると、採用済みとほぼ同じ下書きが、比べる相手の無いものとして出る
+        for p in self._live(replace(request, q=None), "adopted"):
             adopted.setdefault(p.task, []).append((p, names_of(p.id)))
         shown: list[tuple[Procedure, list[Step], list[str]]] = []
         for p in self._live(request, "pending"):

@@ -507,6 +507,21 @@ def test_steps_and_adopted_filter_by_full_text(store: RelateOpsStore, read: Any)
     ]
 
 
+def test_steps_with_q_hides_and_marks_the_same_drafts_as_without_it(
+    store: RelateOpsStore, read: Any
+) -> None:
+    adopt(store, [step("書く", body="仕様を書く")])
+    # q の語があるのは下書きだけ。採用済みが q で当たらなくても、比べる相手から落とさない
+    procedure(store, [step("書く", body="仕様を raspberry で書く")])
+    procedure(store, [step("測る", body="raspberry で測る")])
+
+    narrowed = content("\n".join(read(view="steps", q="raspberry")))
+
+    assert narrowed == content("\n".join(read(view="steps")))
+    assert [line.split()[0] for line in narrowed if line.startswith("p")] == ["p3"]
+    assert any("いちばん近い p1 とも一致は 0%" in line for line in narrowed)
+
+
 def test_adopted_is_newest_passed_first_and_marks_overdue(store: RelateOpsStore, read: Any) -> None:
     never = adopt(store, [step("a")], made_at="2026-11-23T00:00:00Z")
     older = adopt(store, [step("b")], recheck_days=3)
