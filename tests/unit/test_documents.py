@@ -527,6 +527,7 @@ def test_stray_numbers_looks_at_every_body() -> None:
     [
         ("https://example.com/a", "見た https://example.com/a。次"),
         ("https://example.com/a", "https://example.com/aを見た"),
+        ("https://example.com/a", "https://example.com/a２０２６年に見た"),
         ("https://example.com/a", "https://example.com/a."),
         ("https://example.com/a", "https://example.com/a?!"),
         ("https://example.com/a", "https://example.com/a/#top"),
@@ -542,15 +543,27 @@ def test_stray_numbers_looks_at_every_body() -> None:
         ("https://example.com/a", "https://example.com/a,https://example.com/b"),
         ("https://example.com/a", "https://example.com/a;https://example.com/b"),
         ("https://example.com/a", "&lt;https://example.com/a/&gt;"),
-        # ホストの大文字・スキームの違いと、スキームを省いた形
+        # すぐ後ろに別の URL が続けば、間に何があっても、前の URL はそこで終わっている
+        ("https://example.com/a", "https://example.com/ahttps://example.com/b"),
+        ("https://example.com/a", "https://example.com/a/http://example.com/b"),
+        ("https://example.com/a", "https://example.com/a-https://example.com/b"),
+        # ホストの大文字・スキームと `www.` の違いと、スキームを省いた形
         ("https://example.com/a", "HTTP://Example.com/a"),
         ("https://example.com/a", "example.com/a を見た"),
         ("https://example.com/a", "…example.com/a"),
         ("https://example.com/a", "git+https://example.com/a@v1"),
+        ("https://example.com/a", "https://www.example.com/a"),
+        ("https://www.example.com/a", "example.com/a を見た"),
+        ("https://www.example.com/", "出典: example.com（2026-12-01 に見た）"),
+        ("https://example.com/", "見たのは example.com."),
+        ("https://example.com:8080/a", "example.com:8080/a"),
         # URL の中の記号は、Markdown や HTML のために書き換えてあっても、そのままでも読む
         ("https://example.com/a_b", r"https://example.com/a\_b"),
         ("https://example.com/a?x=1&y=2", "https://example.com/a?x=1&amp;y=2"),
         ("https://example.com/Moore's_law", "https://example.com/Moore's_law"),
+        ("https://example.com/Moore's_law", "https://example.com/Moore&#x27;s_law"),
+        ("https://example.com/a", "https://example.com/a&nbsp;text"),
+        ("https://example.com/a?x=1&copy=2", "https://example.com/a?x=1&amp;copy=2"),
         ("https://example.com/1*a,b.png", "https://example.com/1*a,b.png"),
         ("https://example.com/A_(b)", "(https://example.com/A_(b))"),
         ("https://example.com/A_(b)", "https://example.com/A_%28b%29"),
@@ -559,8 +572,15 @@ def test_stray_numbers_looks_at_every_body() -> None:
         ("https://example.com/東京", "https://example.com/%E6%9D%B1%E4%BA%AC"),
         ("https://example.com/%E6%9D%B1%E4%BA%AC", "https://example.com/東京を見た"),
         ("https://example.com/が", f"https://example.com/{unicodedata.normalize('NFD', 'が')}"),
+        # ASCII でない字を含む URL は、後ろに英数字が続いても、地の文かもしれないので、書かれているほうに数える
+        ("https://example.com/東京", "https://example.com/東京2026年に見た"),
+        ("https://example.com/東京", "https://example.com/東京.Then read on"),
         # 取得元は、末尾と `?` の前の `/` を落とした形で比べる
         ("https://example.com/search/?q=東京", "https://example.com/search/?q=東京"),
+        ("https://example.com/a//?x=1", "https://example.com/a//?x=1"),
+        # 見えない字は、URL の中にあっても（取得元からは落としてある）、URL の終わりにあっても読む
+        (f"https://example.com/{ZWSP}long", f"https://example.com/{ZWSP}long"),
+        ("https://example.com/a", f"https://example.com/a{ZWSP}text"),
         ("https://example.com/", "https://example.com を見た"),
         # ホスト名に `.` が無くても、ASCII でなくても読む
         ("http://localhost:8080/a", "http://localhost:8080/a を見た"),
@@ -573,10 +593,17 @@ def test_an_origin_written_in_a_note_is_found_in_any_style(origin: str, body: st
     assert url_finder({origin, *others})(f"議事録から。{body}\n") == {origin}
 
 
+def test_every_origin_of_the_same_page_is_found() -> None:
+    same = {"http://example.com/a", "https://example.com/a", "https://www.example.com/a/"}
+    assert url_finder({*same, "https://example.com/b"})("https://example.com/a") == same
+
+
 @pytest.mark.parametrize(
     "body",
     [
         "https://example.com/ab",
+        "https://example.com/a1",
+        "https://example.com/a&b=1",
         "https://example.com/a/b",
         "https://example.com/a.md",
         "https://example.com/a?page=2",
@@ -596,6 +623,14 @@ def test_a_longer_or_different_url_is_not_taken_for_the_origin(body: str) -> Non
     assert url_finder({"https://example.com/a"})(body) == set()
 
 
+def test_an_origin_that_wraps_another_url_is_a_page_of_its_own() -> None:
+    saved = "https://archive.example/2026/https://example.com/a"
+    find = url_finder({saved})
+
+    assert find(f"控えは {saved} にある") == {saved}
+    assert find("https://example.com/a を見た") == set()
+
+
 @pytest.mark.parametrize(
     "tail",
     [
@@ -605,6 +640,9 @@ def test_a_longer_or_different_url_is_not_taken_for_the_origin(body: str) -> Non
         "a." * 100_000,
         "a-" * 100_000,
         "%" * 200_000,
+        "&a" * 100_000,
+        "www." * 50_000,
+        f"{ZWSP}/" * 100_000,
     ],
 )
 def test_searching_urls_does_not_hang_on_a_long_run_of_marks(tail: str) -> None:

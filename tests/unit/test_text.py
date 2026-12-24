@@ -177,6 +177,7 @@ def test_a_name_or_a_version_is_found_by_itself(text: str, query: str, found: bo
         # 大文字の続きは、次の語の頭の前で分ける
         ("OpenAIClient を使う", "ai client", "openaiclient", ["ai", "client"]),
         ("MCPServer を使う", "server", "mcpserver", ["server"]),
+        ("OpenAI を使う", "ai", "openai", ["ai"]),
         # 名前の語形も、索引に入れる語と同じにそろえる
         ("CodeReviews を使う", "code reviews", "codereview", ["cod", "review"]),
         # よくある語は、問いと同じように外して並びを見る

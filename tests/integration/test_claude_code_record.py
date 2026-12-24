@@ -215,7 +215,7 @@ def test_odd_entries_are_read_without_failing(tmp_path: Path) -> None:
     source = write(
         tmp_path / "s.jsonl",
         [
-            {"type": "x", "message": "文字のメッセージ"},
+            {"type": "assistant", "message": "文字のメッセージ"},
             {"type": "assistant", "timestamp": "いつか", "message": {"content": [nameless]}},
             use("m", "mcp__x__run", "2026-11-28T09:00:00Z", command="rm -r /"),
             result(

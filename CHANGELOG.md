@@ -12,7 +12,7 @@ Entries before 0.5.0 are in Japanese. Numbers such as #97 in them refer to the p
 
 ### Fixed
 
-- Originals whose URL appears in a note are no longer offered for cleanup as unused, however the note writes the URL: as `[url](url)`, in bold, in a table cell, right before other text or another URL, without `https://`, with escapes such as `\_` or `%E6`, or with non-ASCII characters.
+- Originals whose URL appears in a note are no longer offered for cleanup as unused when the note writes the URL as `[url](url)`, in bold, in a table cell, right before other text or another URL, without `https://` or `www.`, with escapes such as `\_` or `%E6`, or with non-ASCII characters.
 - `search` now finds names joined by capitals by their parts. When nothing else matches, `notes app` or `Notes` finds a claim that says `NotesApp`.
 - Searching for a source such as `person:Dana`, `command:uptime`, or `arxiv:2401.00001` no longer returns claims that only share the word `person`, `command`, or `arXiv`. Claims that cite the source still come first.
 - When a search filtered by `kind` has no matches, the reply now says how many claims match without the filter, as it already did for `scope`. With both filters, it says which to drop.

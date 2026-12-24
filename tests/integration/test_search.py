@@ -455,6 +455,31 @@ def test_narrowing_does_not_turn_a_part_of_a_name_into_a_hit(kb: KnowledgeBase) 
     )
 
 
+def test_a_name_is_split_unless_dropping_the_filters_would_hit(kb: KnowledgeBase) -> None:
+    kb.remember(CALLER, fact("GitHub の Actions は、月 2,000 分まで使える", scope="proj"))
+    kb.remember(CALLER, fact("git の rebase は、履歴を書き換える"))
+    said = [{"locator": "person:Dana", "quote": "直るまで open のままにする"}]
+    decided = {"kind": "decision", "recheck_days": None, "sources": said}
+    kb.remember(CALLER, fact("Issue は、直るまで open のままにする", **decided))
+    kb.remember(CALLER, fact("DanaNotes の上限は 10 MB である", scope="proj"))
+
+    # 何件当たるかの知らせも、その形で探し直したときの件数にする（範囲だけで絞ると、当たりは無い）
+    assert kb.search(CALLER, "git", scope="proj", kind="lesson").text.splitlines() == [
+        "当たる主張は無い",
+        "範囲「proj」と種類「lesson」の両方を外すと 1 件当たる（scope と kind を省いて探し直す）",
+    ]
+    # 問いと同じ場所を出所にする主張も、外せば当たるもの
+    assert kb.search(CALLER, "person:Dana", scope="proj").text.splitlines() == [
+        "当たる主張は無い",
+        "範囲「proj」を外すと 1 件当たる（scope を省いて探し直す）",
+    ]
+    # 閉じた主張は、外しても返らないので、数えない
+    assert kb.retire(CALLER, "c2", "もう使わない").ok
+    assert ids(kb.search(CALLER, "git", scope="proj").text) == ["c1"]
+    closed_too = kb.search(CALLER, "git", scope="proj", include_closed=True).text
+    assert closed_too.startswith("当たる主張は無い\n範囲「proj」を外すと 1 件当たる")
+
+
 def test_a_part_shared_by_very_many_names_does_not_fail(kb: KnowledgeBase) -> None:
     # 全文検索が 1 回に受け付ける語は、1,024 種類まで
     names = [

@@ -1,6 +1,7 @@
 """文書（まとめと原文）が守る決まりと、出所の `doc:d12` の読み方（ADR 0024）。"""
 
 import functools
+import html
 import json
 import re
 import unicodedata
@@ -27,17 +28,20 @@ _DOC_ID = re.compile(r"(?:doc:)?d([1-9][0-9]{0,8})")
 # まとめの本文に書かれた文書の番号（後ろに数字が続くものは別の番号なので当てない）
 _MENTION = re.compile(r"doc:d([1-9][0-9]{0,8})(?![0-9])")
 _SCHEME = re.compile(r"https?://")
-# スキームを省いた URL（`example.com/a`）のホスト名を、本文を逆順にして、後ろの `/` から読む形。前から読むと、英数字の
-# 続くところごとに試すので、10 倍以上遅い
-_BARE_HOST = re.compile(r"/(?:[0-9a-z-]++\.)+[0-9a-z-]*[0-9a-z]")
+# スキームを省いた URL（`example.com/a`・`example.com`）の始まりを、本文を逆順にして、`.` から読む形。前から読むと、
+# 英数字の続くところごとに試すので遅い
+_BARE_HOST = re.compile(r"\.(?<=[0-9a-z]\.)[0-9a-z-]++(?!\.)")
 _NOT_LABEL = re.compile(r"[^0-9a-z-]")
 # `%E6%9D%B1` の形の符号の続き
 _PERCENT = re.compile(r"%[0-9a-fA-F]{2}(?:%[0-9a-fA-F]{2})*")
 # Markdown で、記号の前に付ける `\`（`a\_b`）
 _ESCAPE = re.compile(r"\\(?=[!-/:-@\[-`{-~])")
-# 取得元と同じ字のすぐ後ろにあれば、別の（もっと長い）URL とみなすもの。英数字と、その前に挟まる記号。`&gt;` の `&` は
-# 挟まる記号に数えない
-_LONGER = re.compile(r"(?:[/.?_-]|&(?!#?\w+;))*+[0-9a-z]")
+# HTML の文字参照（`&amp;`・`&#x27;`）。`;` の無いもの（`?a=1&copy=2`）は、URL の引数なので当てない
+_ENTITY = re.compile(r"&#?\w++;")
+_BEFORE_QUERY = re.compile(r"(?<!/)/++\?")
+# 取得元と同じ字のすぐ後ろにあれば、別の（もっと長い）URL とみなすもの。英数字と、その前に挟まる記号。続くのが別の URL の
+# 始まりなら、前の URL はそこで終わっている
+_LONGER = re.compile(r"[/.?&_-]*+(?!https?://)[0-9a-z]")
 # 頭の `doc:` を忘れた出所（ファイルのパスや URL と取り違えないよう、`d` と数字だけのもの）
 _BARE = re.compile(r"d[0-9]+")
 MAX_TITLE = MAX_NAME
@@ -190,14 +194,17 @@ def url_finder(origins: Iterable[str]) -> Callable[[str], set[str]]:
         sizes[_first_label(url)].add(len(url))
 
     def find(body: str) -> set[str]:
-        text = _url_form(body)
-        starts = {match.end() for match in _SCHEME.finditer(text)}
-        starts |= {len(text) - match.end() for match in _BARE_HOST.finditer(text[::-1])}
         found: set[str] = set()
-        for start in starts:
-            for end in (start + size for size in sizes.get(_first_label(text, start), ())):
-                if (url := text[start:end]) in known and not _LONGER.match(text, end):
-                    found |= known[url]
+        # 見えない字は、URL の中に混ざったのか、URL の終わりに置いたのかを決められないので、両方で読む
+        for text in map(_url_form, {body, re.sub(_HIDDEN, "", body)}):
+            starts = {match.end() for match in _SCHEME.finditer(text)}
+            starts |= {len(text) - match.end() for match in _BARE_HOST.finditer(text[::-1])}
+            for start in starts:
+                for end in (start + size for size in sizes.get(_first_label(text, start), ())):
+                    url = text[start:end]
+                    # ASCII でない字を含む URL は、続く英数字も地の文かもしれない（`…/東京2026年に見た`）
+                    if url in known and not (url.isascii() and _LONGER.match(text, end)):
+                        found |= known[url]
         return found
 
     return find
@@ -223,13 +230,13 @@ def _url_form(text: str) -> str:
         text: 取得元か、まとめの本文。
 
     Returns:
-        Markdown で記号の前に付ける字・HTML の `&amp;`・`%E6` の形の符号・大文字小文字・`?` の前の `/` を
-        そろえたもの。
+        Markdown で記号の前に付ける字・HTML の文字参照・`%E6` の形の符号・Unicode の正規形・大文字小文字・`?` の前の
+        `/`・`www.` の有無をそろえたもの。
     """
-    plain = _ESCAPE.sub("", text).replace("&amp;", "&")
+    plain = _ENTITY.sub(lambda match: html.unescape(match[0]), _ESCAPE.sub("", text))
     # unquote に全部を渡すと、符号の無い長い本文でも、作り直すのに時間がかかる
     plain = _PERCENT.sub(lambda match: unquote(match[0]), plain)
-    return unify(plain, "NFC").casefold().replace("/?", "?")
+    return _BEFORE_QUERY.sub("?", unify(plain, "NFC").casefold()).replace("www.", "")
 
 
 def parse_doc_id(value: str) -> int | None:

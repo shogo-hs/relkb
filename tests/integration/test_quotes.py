@@ -726,7 +726,7 @@ def test_a_long_edit_of_long_lines_is_cut_at_the_reply_limit(kb: KnowledgeBase) 
             "高橋さん",
             3_000,
             f"…{'あ' * 998}高橋さん{'い' * 998}…"
-            "（4403〜6402 字目。全 8,404 字。続きは from_line=2, from_char=6403）",
+            "（4403〜6402 字目。全 8,404 字。続きは from_line=3, from_char=6403）",
         ),
         # 消したときは、消した所を真ん中にする
         (
@@ -734,7 +734,7 @@ def test_a_long_edit_of_long_lines_is_cut_at_the_reply_limit(kb: KnowledgeBase) 
             "",
             3_000,
             f"…{'あ' * 1_000}{'い' * 1_000}…"
-            "（4401〜6400 字目。全 8,400 字。続きは from_line=2, from_char=6401）",
+            "（4401〜6400 字目。全 8,400 字。続きは from_line=3, from_char=6401）",
         ),
         # 新しい文字列が 2,000 字を超えるなら、その頭から 2,000 字
         (
@@ -742,7 +742,7 @@ def test_a_long_edit_of_long_lines_is_cut_at_the_reply_limit(kb: KnowledgeBase) 
             "う" * 2_001,
             3_000,
             f"…{'う' * 2_000}…"
-            "（5401〜7400 字目。全 10,401 字。続きは from_line=2, from_char=7401）",
+            "（5401〜7400 字目。全 10,401 字。続きは from_line=3, from_char=7401）",
         ),
         # 行の頭に近ければ頭から。2,000 字までの行は切らない
         (
@@ -750,7 +750,7 @@ def test_a_long_edit_of_long_lines_is_cut_at_the_reply_limit(kb: KnowledgeBase) 
             "高橋さん",
             3_000,
             f"{'あ' * 10}高橋さん{'い' * 1_986}…"
-            "（1〜2000 字目。全 3,014 字。続きは from_line=2, from_char=2001）",
+            "（1〜2000 字目。全 3,014 字。続きは from_line=3, from_char=2001）",
         ),
         (1_996, "高橋さん", 0, f"{'あ' * 1_996}高橋さん"),
     ],
@@ -759,11 +759,11 @@ def test_a_long_edit_of_long_lines_is_cut_at_the_reply_limit(kb: KnowledgeBase) 
 def test_an_edit_in_a_long_line_shows_the_place_it_changed(
     kb: KnowledgeBase, before: int, new: str, after: int, expected: str
 ) -> None:
-    locator = note(kb, f"前の行\n{'あ' * before}佐藤{'い' * after}\n後の行\n")
+    locator = note(kb, f"題\n前の行\n{'あ' * before}佐藤{'い' * after}\n後の行\n")
 
     reply = edit(kb, locator, old="佐藤", new=new)
 
-    assert content(reply.text) == ["1\t前の行", f"2\t{expected}", "3\t後の行"]
+    assert content(reply.text) == ["1\t題", "2\t前の行", f"3\t{expected}", "4\t後の行"]
 
 
 def test_an_edit_over_some_lines_shows_where_it_starts_in_a_long_line(kb: KnowledgeBase) -> None:
