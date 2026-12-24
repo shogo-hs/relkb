@@ -617,16 +617,30 @@ def test_originals_written_in_a_note_are_not_candidates_whatever_follows_the_url
     assert candidates(kb) == [10, 11]
 
 
-def test_papers_written_by_their_number_in_a_note_are_not_candidates(
+def test_originals_written_in_a_title_or_in_another_source_are_not_candidates(
     kb: KnowledgeBase, clock: FakeClock
 ) -> None:
-    for page in ("abs/2401.00001", "html/2401.00002v1", "abs/2401.00003"):
+    for page in ("abs/2401.00001", "html/2401.00002v1", "abs/2401.00003", "abs/2401.00004"):
         fetched(kb, f"https://arxiv.org/{page}")
+    fetched(kb, "https://example.com/price")
     assert kb.write_doc(CALLER, "読んだ論文", "- GEPA（2401.00001）\n- arXiv:2401.00002v2\n").ok
+    # まとめの題と、主張の URL でない出所も、まとめの本文と同じに読む
+    assert kb.write_doc(CALLER, "arXiv 2401.00003 の要点", "天気を当てる\n").ok
+    others = ("arXiv:2401.00004", "command:curl -s https://example.com/price")
+    sources = [{"locator": locator, "quote": "天気を当てる"} for locator in others]
+    assert kb.remember(CALLER, fact("論文の方法は天気を当てる", sources=sources)).ok
+    # URL で引いた主張は、引用を照らした原文だけを引いている。同じ論文の、別のページは引いていない
+    fetched(kb, "https://arxiv.org/pdf/2401.00005")
+    original(kb, "https://arxiv.org/abs/2401.00005", PAGE)
+    abstract = {
+        "locator": "https://arxiv.org/abs/2401.00005",
+        "quote": "東京の天気は晴れ。最高気温",
+    }
+    assert kb.remember(CALLER, fact("東京の天気は晴れ", sources=[abstract])).ok
     clock.now += 8 * DAY
 
-    # まとめのどこにも番号の無い 1 本だけが残る
-    assert candidates(kb) == [3]
+    left = [meta.origin for n in candidates(kb) if (meta := kb.docs.meta(n))]
+    assert left == ["https://arxiv.org/pdf/2401.00005"]
 
 
 def test_a_sweep_fixes_the_candidates_into_one_proposal(

@@ -608,6 +608,7 @@ def test_an_origin_written_in_a_note_is_found_in_any_style(origin: str, body: st
         ("https://arxiv.org/abs/2401.00001", "GEPA（2401.00001）を読んだ"),
         ("https://arxiv.org/abs/2401.00001", "arXiv:2401.00001"),
         ("https://arxiv.org/abs/2401.00001", r"[arXiv 2401\.00001]"),
+        ("https://arxiv.org/abs/2401.00001", "2401.\u200b00001"),
         # 版（v2）は見分けない
         ("https://arxiv.org/abs/2401.00001", "arXiv 2401.00001v3 の 3 章"),
         ("https://arxiv.org/pdf/2401.00001v2.pdf", "2401.00001"),
@@ -646,6 +647,8 @@ def test_a_number_that_only_contains_the_number_of_a_paper_is_another_one(body: 
 def test_every_origin_of_the_same_page_is_found() -> None:
     same = {"http://example.com/a", "https://example.com/a", "https://www.example.com/a/"}
     assert url_finder({*same, "https://example.com/b"})("https://example.com/a") == same
+    paper = {f"https://arxiv.org/{page}" for page in ("abs/2401.00001", "pdf/2401.00001v2")}
+    assert url_finder({*paper, "https://arxiv.org/abs/2401.00002"})("2401.00001") == paper
 
 
 @pytest.mark.parametrize(

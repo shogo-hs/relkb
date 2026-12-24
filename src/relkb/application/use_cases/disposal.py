@@ -721,10 +721,9 @@ def sweep_candidates(
     """引かれていない原文の掃除の候補を返す。MCP にも CLI にも出さない（承認画面が使う）。
 
     候補は、サーバーが取った原文（入り方が direct か reader）のうち、同じ取得元のどの版も、どの主張（閉じた
-    ものも含む）からも URL と `doc:d<番号>` のどちらでも引かれておらず、どのまとめの本文にも `doc:d<番号>`・
-    URL・論文の番号のどれでも書かれておらず、この SWEEP_DAYS 日に fetch_doc・read_doc に渡されておらず、全部の
-    版が原文で最後に確かめた日時の形が正しく、その最大が SWEEP_DAYS 日以上前のもの。渡された本文（given）の版は
-    候補にしない。
+    ものも含む）の出所にも、どのまとめの題と本文にも書かれておらず（読み方は _references）、この SWEEP_DAYS 日に
+    fetch_doc・read_doc に渡されておらず、全部の版が原文で最後に確かめた日時の形が正しく、その最大が
+    SWEEP_DAYS 日以上前のもの。渡された本文（given）の版は候補にしない。
     本文の読めないまとめがどの原文を書いているかは分からないので、消す前に別に断る（_unreadable）。
 
     Args:
@@ -1272,11 +1271,12 @@ def _still_cited(
 def _references(
     snapshot: Snapshot, docs: DocStore, claims: Set[int], numbers: Set[int]
 ) -> dict[int, str]:
-    """文書ごとに、それを引いている主張か、本文に書いているまとめを 1 つ返す。
+    """文書ごとに、それを出所にしている主張か、題か本文に書いているまとめを 1 つ返す。
 
     主張の出所は `transfer.cited_by` と同じに読む（`doc:d<番号>` とその文書、URL とその取得元の原文の全部の版）。
-    まとめの本文は、`doc:d<番号>`（全角・大文字もそろえる）と、取得元の URL か、URL に入っている論文の番号
-    （url_finder）を見る。読めない本文は何も書いていないと読むので、消す前に別に断る（_unreadable）。
+    まとめの題と本文は、`doc:d<番号>`（全角・大文字もそろえる）と、取得元の URL か、URL に入っている論文の番号
+    （url_finder）を見る。URL でない出所（`arXiv:2401.00001`・`command:curl https://…`）も、url_finder で見る。
+    読めないまとめは何も書いていないと読むので、消す前に別に断る（_unreadable）。
 
     Args:
         snapshot: 保存先の中身（閉じた主張も含む）。
@@ -1288,18 +1288,23 @@ def _references(
         文書の番号から、引いているもの（`c12` か `まとめ d30`）への対応。番号の小さい主張、まとめの順に先のもの。
     """
     locators = {source.id: source.locator for source in snapshot.sources}
+    metas = (docs.meta(n) for n in docs.originals())
+    find_origins = url_finder({meta.origin for meta in metas if meta is not None})
+
+    def written(text: str) -> set[int]:
+        return {n for origin in find_origins(text) for n in docs.by_origin(origin)}
+
     refs: dict[int, str] = {}
     for claim in snapshot.claims:
         if claim.id not in claims:
-            for n in cited_by((locators.get(cite.source, "") for cite in claim.cites), docs):
+            cited = [locators.get(cite.source, "") for cite in claim.cites]
+            others = "\n".join(locator for locator in cited if not is_url(locator))
+            for n in cited_by(cited, docs) | written(others):
                 refs.setdefault(n, f"c{claim.id}")
-    metas = (docs.meta(n) for n in docs.originals())
-    find_urls = url_finder({meta.origin for meta in metas if meta is not None})
     for note in docs.notes():
-        if note not in numbers:
-            body = docs.body(note) or ""
-            written = (n for origin in find_urls(body) for n in docs.by_origin(origin))
-            for n in sorted({*mentioned_docs(body), *written}):
+        if note not in numbers and (found := docs.read(note)) is not None:
+            text = f"{found[0].title}\n{found[1]}"
+            for n in sorted(mentioned_docs(text) | written(text)):
                 refs.setdefault(n, tr(t"まとめ d{note}"))
     return refs
 

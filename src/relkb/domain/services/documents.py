@@ -177,7 +177,7 @@ def mentioned_docs(body: str) -> set[int]:
 
 
 def url_finder(origins: Iterable[str]) -> Callable[[str], set[str]]:
-    """原文の取得元のうち、まとめの本文に URL か論文の番号で書かれているものを探す関数を作る（ADR 0038）。
+    """原文の取得元のうち、まとめなどの文に URL か論文の番号で書かれているものを探す関数を作る（ADR 0038）。
 
     本文だけを見ても、どこまでが URL かは決められない（すぐ後ろに、地の文や Markdown の記号が続く）ので、取得元の
     ほうを本文に当てる。書かれているのに見落とすと原文が消えるので、別の URL と言い切れない書き方は、書かれている
@@ -187,7 +187,7 @@ def url_finder(origins: Iterable[str]) -> Callable[[str], set[str]]:
         origins: 取得元。URL でないものは探さない（「議事録」など、ふつうの言葉と見分けがつかない）。
 
     Returns:
-        まとめの本文を渡すと、書かれている取得元を、渡されたときの形で返す関数。
+        文を渡すと、書かれている取得元を、渡されたときの形で返す関数。
     """
     known: defaultdict[str, set[str]] = defaultdict(set)
     # 本文に当ててみる長さ。ホスト名の最初の部分（`docs.example.com` の `docs`）ごとに分けて、試す数を減らす
