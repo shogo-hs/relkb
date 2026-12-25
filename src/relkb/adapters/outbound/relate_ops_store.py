@@ -458,11 +458,15 @@ class RelateOpsStore(RelateConnection):
         )
 
     def step_tallies(self, *, task: str | None = None) -> list[StepTally]:
-        """同じ名前のステップが出た回数を数える。
+        """採用済みの手順の同じ名前のステップを、業務の実行でたどった回数を数える。
 
-        捨てた手順と、置き換えられた手順のステップは数えない（置き換えは同じ実行の手順を直したもので、
-        数えると 1 回の業務を 2 回と数える）。名前は全角半角と大文字小文字をそろえて比べる（ステップの列の
-        一致の割合と同じ）。
+        採った手順を引いて業務を進めても新しい手順はできないので、手順の本数ではなく実行を数える。ステップの
+        元の操作と同じ名前の操作が出た、同じ業務の実行を「たどった」と見る。名前が同じ別の操作も当たるので、
+        回数は多めに出ることがある。元の操作が無いか、当たる実行が無いステップ（配られた手順など）は、
+        その手順を書いた 1 回と数える。
+
+        採用済みの手順だけを見る（採っていない下書きは引かれず、置き換えられた手順は同じ業務の前の版）。
+        ダメだった・要らなかったステップも、次に通らない道なので数えない。名前は全角半角と大文字小文字をそろえて比べる（ステップの列の一致の割合と同じ）。
 
         Args:
             task: 業務で絞る。
@@ -471,21 +475,40 @@ class RelateOpsStore(RelateConnection):
             回数の多い順（同じなら名前の順）。名前はいちばん多く出た書き方（同数なら先に並ぶ方）、
             スキルはいちばん多く指された名前（指したステップが無ければ空）。
         """
+        runs: defaultdict[tuple[str, str], set[str]] = defaultdict(set)
+        for row in self._rows(
+            "MATCH (o:Op)-[:IN_RUN]->(r:Run) WHERE $task IS NULL OR r.task = $task "
+            "RETURN DISTINCT r.task AS task, o.name AS name, r.id AS run",
+            task=task,
+        ):
+            runs[row["task"], row["name"]].add(f"r{row['run']}")
         rows = self._rows(
-            "MATCH (p:Procedure)-[:HAS_STEP]->(s:Step) WHERE p.state <> 'dropped' "
-            "AND p.replaced_by IS NULL AND ($task IS NULL OR p.task = $task) "
-            "RETURN s.name AS name, s.skill AS skill",
+            "MATCH (p:Procedure)-[:HAS_STEP]->(s:Step) WHERE p.state = 'adopted' "
+            "AND p.replaced_by IS NULL AND s.result = 'ok' AND ($task IS NULL OR p.task = $task) "
+            "OPTIONAL MATCH (s)-[:FROM_OP]->(o:Op) "
+            "RETURN p.id AS procedure, p.task AS task, s.id AS step, s.name AS name, "
+            "s.skill AS skill, collect(DISTINCT o.name) AS ops",
             task=task,
         )
         names: defaultdict[str, Counter[str]] = defaultdict(Counter)
         skills: defaultdict[str, Counter[str]] = defaultdict(Counter)
+        procedures: defaultdict[str, set[int]] = defaultdict(set)
+        times: defaultdict[str, set[str]] = defaultdict(set)
         for row in rows:
             key = normalize_name(row["name"])
             names[key][row["name"]] += 1
+            procedures[key].add(row["procedure"])
+            passed = {run for op in row["ops"] for run in runs.get((row["task"], op), ())}
+            times[key] |= passed or {f"s{row['step']}"}
             if row["skill"]:
                 skills[key][row["skill"]] += 1
         tallies = [
-            StepTally(name=_most(names[key]), times=names[key].total(), skill=_most(skills[key]))
+            StepTally(
+                name=_most(names[key]),
+                times=len(times[key]),
+                skill=_most(skills[key]),
+                procedures=tuple(sorted(procedures[key])),
+            )
             for key in names
         ]
         return sorted(tallies, key=lambda tally: (-tally.times, tally.name))

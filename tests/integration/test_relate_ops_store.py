@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from dataclasses import asdict, replace
+from itertools import count
 from pathlib import Path
 
 import pytest
@@ -404,22 +405,56 @@ def test_decide_sets_state_and_keeps_what_is_not_given(store: RelateOpsStore) ->
     )
 
 
-def test_step_tallies_count_live_procedures(store: RelateOpsStore) -> None:
-    store.add_procedure(draft(), [step("ＰＲを出す"), step("調べる", skill="ref-add")])
-    store.add_procedure(draft(), [step("prを出す"), step("prを出す", skill="a")])
-    store.add_procedure(draft(), [step("PRを出す"), step("調べる", skill="ref-add")])
-    store.add_procedure(draft(), [step("調べる", skill="b")])
-    dropped = store.add_procedure(draft(), [step("調べる"), step("調べる")])
-    store.decide(dropped, state="dropped", at="x")
-    old = store.add_procedure(draft(), [step("調べる")])
-    store.add_procedure(draft(), [step("調べる")], replaces=old)
-    store.add_procedure(draft("請求"), [step("請求する")])
+def test_step_tallies_count_adopted_procedures(store: RelateOpsStore) -> None:
+    def adopted(steps: list[NewStep], task: str = "見積", **options: int) -> int:
+        return store.add_procedure(draft(task), steps, state="adopted", decided_at="x", **options)
+
+    adopted([step("ＰＲを出す"), step("調べる", skill="ref-add")])
+    adopted([step("prを出す"), step("prを出す", skill="a")])
+    adopted([step("PRを出す"), step("調べる", skill="ref-add")])
+    old = adopted([step("調べる", skill="b")])
+    adopted([step("調べる", skill="b")], replaces=old)
+    store.decide(adopted([step("調べる")]), state="dropped", at="x")
+    store.add_procedure(draft(), [step("調べる")])
+    adopted([step("請求する")], "請求")
 
     assert store.step_tallies(task="見積") == [
-        StepTally(name="prを出す", times=4, skill="a"),
-        StepTally(name="調べる", times=4, skill="ref-add"),
+        StepTally(name="prを出す", times=4, skill="a", procedures=(1, 2, 3)),
+        StepTally(name="調べる", times=3, skill="ref-add", procedures=(1, 3, 5)),
     ]
-    assert store.step_tallies()[-1] == StepTally(name="請求する", times=1, skill="")
+    assert store.step_tallies()[-1] == StepTally(
+        name="請求する", times=1, skill="", procedures=(8,)
+    )
+
+
+def test_step_tallies_count_the_runs_that_went_through_a_step(store: RelateOpsStore) -> None:
+    def run(task: str, *names: str) -> None:
+        ops = [op(n, name=name, trace=f"{task}{next(trace)}") for n, name in enumerate(names, 1)]
+        store.add_run(replace(RUN, task=task), ops)
+
+    trace = count()
+    run("見積", "調べる操作", "書く操作", "書く操作", "失敗する操作")
+    run("見積", "書く操作")
+    run("見積", "調べる操作")
+    run("請求", "書く操作")
+    steps = [step("調べて書く", 1, 2), step("書く", 2), step("判断する"), step("止まった", 4)]
+    steps[3] = replace(steps[3], result="failed")
+    store.add_procedure(draft(), steps, state="adopted", decided_at="x")
+    store.add_procedure(draft("請求"), [step("書く", 7)], state="adopted", decided_at="x")
+    # 配られた手順は、同じ業務の実行に同じ名前の操作が無いので、書いた 1 回と数える
+    shared = store.add_shared(
+        draft("監査"), [step("書く", 1)], [op(1, name="書く操作", trace="s", origin="shared")]
+    )
+    store.decide(shared, state="adopted", at="x")
+
+    assert store.step_tallies() == [
+        StepTally(name="書く", times=4, skill="", procedures=(1, 2, 3)),
+        StepTally(name="調べて書く", times=3, skill="", procedures=(1,)),
+        StepTally(name="判断する", times=1, skill="", procedures=(1,)),
+    ]
+    assert store.step_tallies(task="見積")[1] == StepTally(
+        name="書く", times=2, skill="", procedures=(1,)
+    )
 
 
 def test_search_procedures_finds_japanese_words(store: RelateOpsStore) -> None:

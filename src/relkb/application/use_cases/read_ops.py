@@ -384,14 +384,15 @@ class ReadOps:
         return wrap(lines) + more
 
     def _repeats(self, request: ReadOpsRequest, today: date) -> list[str]:
-        """REPEAT_TIMES 回以上出ているステップを、回数の多い順に返す（スキルに昇格する候補）。
+        """REPEAT_TIMES 回以上たどったステップを、回数の多い順に返す（スキルやフックにする候補）。
 
         Args:
             request: 入力。
             today: 今日（使わない）。
 
         Returns:
-            ステップの名前 1 つ 1 行。既にスキルを指しているものは、その名前を添える。
+            ステップの名前 1 つ 1 行（持っている手順の id と回数つき）。既にスキルを指しているものは、その
+            名前を添える。指していないものがあれば、最後に人への聞き方の 1 行。
         """
 
         def find(r: ReadOpsRequest) -> list[StepTally]:
@@ -407,17 +408,17 @@ class ReadOps:
             )
         page, more = _page(tallies, request)
         lines = [
-            tr(t"{flat(t.name)}: {t.times} 回")
-            + (
-                tr(t"（スキル {flat(t.skill)} を指している）")
-                if t.skill
-                else tr(
-                    "。スキルにするかを人に聞く（決まったら書き出し、以後のステップは skill で指す）"
-                )
+            tr(
+                t"{flat(t.name)}（{tr('・').join(f'p{i}' for i in t.procedures)}）: {t.times} 回",
             )
+            + (tr(t"（スキル {flat(t.skill)} を指している）") if t.skill else "")
             for t in page
         ]
-        return wrap(lines) + more
+        ask = tr(
+            "スキルやフックにするかは人が決める。手順の本文を読み、種類・理由・見込む効果・手間を添えて聞く"
+            "（書き方はスキル recording-operations の「スキルやフックにする」）"
+        )
+        return wrap(lines) + ([ask] if any(not t.skill for t in page) else []) + more
 
     def _live(self, request: ReadOpsRequest, state: str) -> list[Procedure]:
         """業務と状態で絞った、置き換えられていない手順を返す。q があれば全文検索で絞る。

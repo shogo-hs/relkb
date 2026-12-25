@@ -176,12 +176,14 @@ class Failure:
 
 @dataclass(frozen=True)
 class StepTally:
-    """同じ名前のステップが出た回数（スキルに昇格する候補）。"""
+    """同じ名前のステップをたどった回数（スキルやフックにする候補）。"""
 
     name: str
     times: int
     # そのステップが指している既存のスキル。無ければ空
     skill: str
+    # そのステップを持つ手順の id（番号の順）
+    procedures: tuple[int, ...]
 
 
 @dataclass(frozen=True)
