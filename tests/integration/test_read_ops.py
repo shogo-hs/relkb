@@ -590,21 +590,23 @@ def test_vocab_lists_entries(store: RelateOpsStore, read: Any) -> None:
 
 def test_repeats_lists_steps_seen_five_times_or_more(store: RelateOpsStore, read: Any) -> None:
     for _ in range(5):
-        procedure(store, [step("調べる"), step("書く", skill="ref-add")])
-    procedure(store, [step("調べる"), step("一度だけ")], task="請求")
-    procedure(store, [step("四回")])
+        adopt(store, [step("調べる"), step("書く", skill="ref-add")])
+    adopt(store, [step("調べる"), step("一度だけ")], task="請求")
+    adopt(store, [step("四回")])
     for _ in range(3):
-        procedure(store, [step("四回")])
+        adopt(store, [step("四回")])
 
-    assert content("\n".join(read(view="repeats"))) == [
-        "調べる: 6 回。スキルにするかを人に聞く（決まったら書き出し、以後のステップは skill で指す）",
-        "書く: 5 回（スキル ref-add を指している）",
+    lines = read(view="repeats")
+    assert content("\n".join(lines)) == [
+        "調べる（p1・p2・p3・p4・p5・p6）: 6 回",
+        "書く（p1・p2・p3・p4・p5）: 5 回（スキル ref-add を指している）",
     ]
-    assert [
-        line.split("。")[0] for line in content("\n".join(read(view="repeats", task="見積")))
-    ] == [
-        "書く: 5 回（スキル ref-add を指している）",
-        "調べる: 5 回",
+    assert lines[-1].startswith("スキルやフックにするかは人が決める。")
+    # スキルを指していないステップが見えていなければ、聞き方は出さない
+    assert read(view="repeats", offset=1)[-1].startswith("</kb_content")
+    assert content("\n".join(read(view="repeats", task="見積"))) == [
+        "書く（p1・p2・p3・p4・p5）: 5 回（スキル ref-add を指している）",
+        "調べる（p1・p2・p3・p4・p5）: 5 回",
     ]
     assert read(view="repeats", task="請求") == [
         "当たる、5 回以上出ているステップは無い（絞らなければ 2 件）"

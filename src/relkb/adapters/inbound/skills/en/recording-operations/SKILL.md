@@ -74,7 +74,7 @@ There are two ways to decide. Either you decide and a person can review and over
 | Adopt a procedure for a new task for the first time | A person |
 | Delete a step, or drop a procedure (`state=dropped`) | A person |
 | A draft that matches the adopted procedures by less than 70% (see the paragraph below) | A person |
-| Turn a step into a skill | A person (see "Turning a step into a skill" below) |
+| Turn a step into a skill or a hook | A person (see "Turning a step into a skill or a hook" below) |
 
 When you decide, make sure a person can review it later and overturn it. When you revise and adopt a procedure, the old one is replaced and no longer appears in any list. So before you revise it, save the full text you got from `read_ops(view=adopted, task=…)` as a backup somewhere the user can look at later (follow the user's rules if there are any), and leave one line on what you changed and how. The person looks at the "decided" date in `read_ops(view=adopted)` to find recently adopted procedures. To overturn one, they revise and adopt it again with the full text from the backup. **If you decide without leaving them a place to look, the person is involved in name only.** If the user's rules say to ask a person, follow those rules over the table.
 
@@ -86,9 +86,23 @@ Before you start a task, look up its procedure with `read_ops(view=adopted, task
 
 When the task is finished, pass `used` (the id of the procedure you looked up, which must be for the same task) when you ingest it, and also `used_ok=true` if you got through to the end. This gives the procedure a "last passed" date (the time of the first operation in that run), and the recheck date is counted again from there. You can pass `used` only when you create a new run (not together with `run`, which adds to an existing one).
 
-## Turning a step into a skill
+## Turning a step into a skill or a hook
 
-`read_ops(view=repeats)` returns the steps that have appeared 5 or more times, most frequent first. When it shows candidates, ask the person, "Do you want to turn this step into a skill?" If they say yes, write it to the place where your client keeps its skills. From then on, point to it with `skill` in that step. The machine only suggests candidates. A person decides whether to make a skill.
+`read_ops(view=repeats)` returns the steps of adopted procedures that runs of the task went through 5 or more times, most frequent first. The count is the number of runs that contain an operation with the same name as one of the step's source operations. Other operations with that name also match, so the count can be on the high side. The machine only suggests candidates. A person decides what to do with them.
+
+Before you ask the person, read the step's text with `read_ops(view=adopted, task=…)` and decide which of these it is.
+
+| Kind | Steps it suits |
+|---|---|
+| Hook (a script the client runs by itself at a set point) | Needs no judgment, happens at a set point, and causes trouble when forgotten |
+| Skill | Nearly the same actions every time, with only the values changing. It can come with a script |
+| Leave as is | Takes a single call, consists of a judgment made each time, or only has a count that came out high |
+
+Ask about at most 3 steps, those with the largest benefit first. For each one, write the kind, why you chose that kind, the expected benefit (the count, and the calls it saves or the failures it prevents), and the effort. Do not ask about steps to leave as is. Say in one line why you left them out.
+
+- If they choose a skill, write it to the place where your client keeps its skills, and from then on point to it with `skill` in that step. Write only that step, not the whole task.
+- If they choose a hook, add it to the client's settings, and write in the step's `body` what the hook does.
+- If they decline, add "Not turned into a skill or a hook (date, reason)" to the end of the step's `body`, and revise and adopt the procedure. Do not ask again unless something has changed.
 
 ## Sharing
 

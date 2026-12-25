@@ -4,6 +4,17 @@ What changes for people who use relkb, by version. How versions are numbered is 
 
 Entries before 0.5.0 are in Japanese. Numbers such as #97 in them refer to the private repository where relkb was developed until 0.5.0.
 
+## 0.5.7 - 2026-12-25
+
+### Changed
+
+- The skill `recording-operations` changed. It now tells the agent to suggest turning a step into a skill or a hook with the kind, the reason, the expected benefit, and the effort, and to note in the step when you decline. If you copied the skills with `relkb skills`, copy them again.
+- `read_ops` with `view=repeats` now shows which procedures have each step, and covers only adopted procedures, without the steps that failed or were not needed.
+
+### Fixed
+
+- `read_ops` with `view=repeats` now counts the runs that went through a step. It used to count procedures, so the steps of an adopted procedure never became candidates, however often you used it.
+
 ## 0.5.6 - 2026-12-24
 
 ### Fixed
