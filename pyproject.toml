@@ -126,8 +126,9 @@ testpaths = ["tests"]
 [tool.mutmut]
 # テスト全体が確かめていない振る舞いを、コードをわざと壊して見つける（テンプレート ADR 0010）
 source_paths = ["src/"]
-# mutmut は mutants/ にコピーを作ってそこでテストを流す。tests/tools が import する tools/ も要る
-also_copy = ["tools/"]
+# mutmut は mutants/ にコピーを作ってそこでテストを流す。tests/tools が import する tools/ と、
+# 画面に出す文と同じかを test_setup.py が比べる docs/ も要る
+also_copy = ["tools/", "docs/"]
 # 変異を入れたコードではカバレッジの門（80%）を通らないので、mutmut の中では測らない
 # 英訳の抜けを調べるテストは src/ の文を読むので、変異を入れた文まで「英訳が無い」と数えて必ず落ちる。mutmut の中では流さない
 pytest_add_cli_args = [
