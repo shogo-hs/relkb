@@ -105,6 +105,26 @@ def test_timeout_forces_a_group_that_ignores_the_stop_signal(
     assert 2 <= elapsed < 10
 
 
+def test_a_forced_stop_does_not_leave_locks_that_block_later_commits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(kb_folder, "_STOP_GRACE", 1)
+    folder = _folder(tmp_path)
+    inside = tmp_path / "kb" / ".git"
+    # 前からあるロックは、ほかの git が使っているかもしれない
+    (inside / "other.lock").touch()
+    # コミットの途中で、終わりの合図に応じないまま強制で止められた git と同じものを残す
+    names = "index.lock next-index-1.lock HEAD.lock refs/heads/main.lock"
+    stuck = f"!trap '' TERM; cd .git && touch {names}; sleep 30 & wait"
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        folder._git("-c", f"alias.stuck={stuck}", "stuck", timeout=1)
+
+    assert [path.name for path in inside.rglob("*.lock")] == ["other.lock"]
+    assert folder.sync(Snapshot((), (), ()), "after") == (None, True)
+    assert git(tmp_path / "kb", "log", "-1", "--format=%s").strip() == "after"
+
+
 def test_stopping_a_group_that_already_ended_does_not_raise(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
