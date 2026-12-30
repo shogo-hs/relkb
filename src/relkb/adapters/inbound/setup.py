@@ -99,6 +99,7 @@ def _agreed(steps: list[_Step]) -> bool:
     for number, step in enumerate(steps, 1):
         print(f"\n{number}. {step.title}")
         print("".join(f"     {line}\n" for line in step.detail.splitlines()), end="")
+    print("\n" + tr(t"足した物は {_record_file()} に控え、元に戻し終えたら消す"))
     try:
         return input("\n" + tr("この内容で変える? [y/N] ")).strip().lower() in ("y", "yes")
     except EOFError, KeyboardInterrupt:
@@ -198,7 +199,7 @@ def _check_untouched() -> dict[str, Any] | None:
         raise _by_hand(tr(t"環境変数 {', '.join(sorted(ours))} が設定してある"))
     record, file = _json(_record_file()), _service_file()
     changed = file.exists() and file.read_bytes() != record.get("service", "").encode()
-    if changed or file.with_name(f"{file.name}.d").exists():
+    if changed or _drop_ins().exists():
         raise _by_hand(tr(t"自分で書いたか書き直したサービスの設定（{file}）がある"))
     entry = _registered() if _claude() else None
     others = [entry] if entry and record.get("mcp") != _digest(entry) else []
@@ -225,22 +226,48 @@ def _undo_steps() -> list[_Step]:
         command = ("loginctl", "disable-linger")
         title = tr("ログアウトすると、この利用者のサービスが止まる設定に戻す")
         steps.append(_Step(title, _shell(command), lambda: _do(*command)))
-    block = _BLOCK.search(guide.read_bytes()) if "guide" in record and guide.exists() else None
-    if block:
-        lines = block[0].decode(errors="replace").strip()
-        # エディタが変えうる改行と空白の違いは、書き直したとみなさない
-        if lines.split() == f"{_START}\n{record['guide']}{_END}".split():
-            title = tr(t"{guide} から relkb の指示を外す")
-            steps.append(_Step(title, lines, _remove_guide))
-        else:
-            print(_kept(str(guide), lines))
+    if "guide" in record and guide.exists():
+        steps += _undo_guide(record["guide"])
     entry = _registered()
-    if entry and record.get("mcp") == _digest(entry):
+    if entry and "mcp" in record and shutil.which("claude") is None:
+        print(
+            tr(
+                "claude コマンドが無いので、Claude Code に登録した relkb は残す。",
+                t"要らなければ、{_claude_config()} の mcpServers から relkb を消す",
+            )
+        )
+    elif entry and record.get("mcp") == _digest(entry):
         title = tr("Claude Code の接続を外す")
         steps.append(_Step(title, _shell(_MCP_REMOVE), lambda: _do(*_MCP_REMOVE)))
     elif entry and "mcp" in record:
         print(_kept(tr("Claude Code に登録した relkb"), _shell(_MCP_REMOVE)))
     return steps
+
+
+def _undo_guide(added: str) -> list[_Step]:
+    """指示を外す変更を作る。使う人が書き直してあれば、消す行を見せて残す。
+
+    Args:
+        added: 前の setup が足した指示。
+
+    Returns:
+        変更 1 つ。残すか、もう無いなら空。
+    """
+    file = _guide_file()
+    text = file.read_bytes()
+    if block := _BLOCK.search(text):
+        lines = block[0].decode(errors="replace").strip()
+        # エディタが変えうる改行と空白の違いは、書き直したとみなさない
+        if lines.split() == f"{_START}\n{added}{_END}".split():
+            return [_Step(tr(t"{file} から relkb の指示を外す"), lines, _remove_guide)]
+    else:
+        # 目印の行だけが消してあると、どこまでが足した所か決められないので、残っている行を見せる
+        ours = added.splitlines()
+        found = text.decode(errors="replace").splitlines()
+        lines = "\n".join(line for line in found if line in ours or "relkb" in line)
+    if lines:
+        print(_kept(str(file), lines))
+    return []
 
 
 def _undo_service(text: str) -> list[_Step]:
@@ -253,12 +280,14 @@ def _undo_service(text: str) -> list[_Step]:
         変更 1 つ。残すなら空。
     """
     file = _service_file()
+    extra = _drop_ins()
     stop = [_systemctl("disable", "--now", "relkb")]
     if _mac():
         # 止めてあると、登録を外すコマンドは失敗する
         stop = [("launchctl", "bootout", _job())] if _output(*_print_job()) else []
     after = [] if _mac() else [_systemctl("daemon-reload")]
-    shown = "\n".join([*map(_shell, stop), f"$ rm {file}", *map(_shell, after)])
+    delete = f"$ rm -r {file} {extra}" if extra.exists() else f"$ rm {file}"
+    shown = "\n".join([*map(_shell, stop), delete, *map(_shell, after)])
 
     def remove() -> None:
         for command in stop:
@@ -267,7 +296,7 @@ def _undo_service(text: str) -> list[_Step]:
         for command in after:
             _do(*command)
 
-    if file.read_bytes() == text.encode():
+    if file.read_bytes() == text.encode() and not extra.exists():
         return [_Step(tr("サーバーを止め、自動の起動をやめる"), shown, remove)]
     print(_kept(str(file), shown))
     return []
@@ -312,6 +341,11 @@ def _service_file() -> Path:
     """サービスのファイルを返す（docs/operations.md の手で書く手順と同じ場所）。"""
     unit = "Library/LaunchAgents/relkb.plist" if _mac() else ".config/systemd/user/relkb.service"
     return Path.home() / unit
+
+
+def _drop_ins() -> Path:
+    """`systemctl --user edit relkb` が、使う人の足した設定を置くフォルダを返す。"""
+    return _service_file().with_name(f"{_service_file().name}.d")
 
 
 def _systemctl(*args: str) -> tuple[str, ...]:

@@ -263,6 +263,7 @@ def test_setup_shows_every_change_and_changes_nothing_when_refused(
         f"$ claude mcp add --transport http --scope user relkb {machine.url}",
         str(machine.guide),
         "- 調べ物を始める前に",
+        f"足した物は {machine.root / '.config/relkb-setup.json'} に控え",
     ):
         assert shown in out
     assert out.endswith("何も変えていない\n")
@@ -513,6 +514,56 @@ def test_setup_and_undo_leave_what_the_user_changed_after_setup(
     # 控えの無いマシンでは、よそから持ってきた指示にも触らない
     assert machine.run("--undo") == 0
     assert machine.files() == kept
+
+
+def test_undo_tells_about_instructions_left_without_their_markers(machine: Machine) -> None:
+    assert machine.run() == 0
+    items = "".join(
+        line for line in machine.guide.read_text().splitlines(True) if "relkb:" not in line
+    )
+    machine.guide.write_text(f"- my rule\n{items}")
+
+    assert machine.run("--undo") == 0
+
+    out = machine.capsys.readouterr().out
+    assert (
+        f"{machine.guide} は書き直してあるので残す。要らなければ、次を自分で外す:\n{items}" in out
+    )
+    assert machine.guide.read_text() == f"- my rule\n{items}"
+    # 3 項目も自分で消してあれば、何も言わない
+    machine.guide.unlink()
+    assert machine.run() == 0
+    machine.guide.write_text("- my rule\n")
+    assert machine.run("--undo") == 0
+    assert "書き直してある" not in machine.capsys.readouterr().out
+
+
+def test_undo_leaves_a_service_with_a_drop_in(machine: Machine) -> None:
+    assert machine.run() == 0
+    added = machine.root / f"{UNIT}.d/override.conf"
+    added.parent.mkdir()
+    added.write_text("[Service]\nMemoryMax=2G\n")
+
+    assert machine.run("--undo") == 0
+
+    # setup の再実行と同じく、書き直したサービスとみなして、動かしたまま残す
+    assert (machine.root / UNIT).exists()
+    os.kill(int((machine.fake / "pid").read_text()), 0)
+    out = machine.capsys.readouterr().out
+    assert f"$ rm -r {machine.root / UNIT} {added.parent}\n" in out
+
+
+def test_undo_finishes_after_claude_code_was_uninstalled(machine: Machine) -> None:
+    assert machine.run() == 0
+    connection = machine.server
+    (machine.fake / "claude").unlink()
+
+    assert machine.run("--undo") == 0
+
+    assert machine.files().keys() == {".claude.json"}
+    assert machine.server == connection
+    out = machine.capsys.readouterr().out
+    assert f"{machine.root / '.claude.json'} の mcpServers から relkb を消す" in out
 
 
 def test_setup_refuses_a_used_port_and_a_missing_service_manager(machine: Machine) -> None:
