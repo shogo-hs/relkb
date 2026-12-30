@@ -91,7 +91,7 @@ uv tool install git+https://github.com/shogo-hs/relkb && RELKB_LANG=en "$(uv too
 
 If you do not have Claude Code, setup still runs the server in the background. Then it shows the URL to set in your MCP client and the file that holds the access token. Copy the three items from [Set it up by hand](docs/operations.md#set-it-up-by-hand) into your agent's instructions.
 
-Running it again does not add anything twice. To undo it, run `RELKB_LANG=en relkb setup --undo`. That removes only the settings that setup added, and keeps what relkb has stored.
+Running it again does not add anything twice. Setup keeps a list of what it added in `~/.config/relkb-setup.json`. To undo it, run `RELKB_LANG=en relkb setup --undo`. That removes only the settings that setup added, and keeps what relkb has stored. The list is deleted once everything is undone.
 
 relkb's messages are in Japanese by default, and `RELKB_LANG=en` switches them to English. The server that setup starts keeps using the language you ran setup with.
 

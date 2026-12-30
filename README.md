@@ -91,7 +91,7 @@ uv tool install git+https://github.com/shogo-hs/relkb && "$(uv tool dir --bin)/r
 
 Claude Code が無ければ、サーバーを常駐させたあとに、お使いの MCP クライアントに設定する URL と、合言葉のあるファイルを表示します。指示の 3 項目は、[手で設定する](docs/operations.ja.md#手で設定する)からコピーして足してください。
 
-もう一度実行しても、二重にはなりません。元に戻すには `relkb setup --undo` を実行します。外すのは setup が足した設定だけで、relkb に覚えさせた記録は残ります。
+もう一度実行しても、二重にはなりません。setup は、足した物を `~/.config/relkb-setup.json` に控えます。元に戻すには `relkb setup --undo` を実行します。外すのは setup が足した設定だけで、relkb に覚えさせた記録は残ります。控えのファイルも、元に戻し終えると消えます。
 
 あとは、エージェントに何か調べさせ、新しいセッションで同じことを聞いてみてください。
 

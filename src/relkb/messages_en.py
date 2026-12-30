@@ -982,6 +982,8 @@ MESSAGES: dict[str, str] = {
     "ポート {0} を、ほかのプログラムが使っている。手で起動した relkb serve なら、止めてからやり直す。別のポートで使うなら、手で設定する: {1}": "Port {0} is in use by another program. If it is a relkb serve you started by hand, stop it and try again. To use another port, set relkb up by hand: {1}",
     "サーバーが {0} 秒たっても受け付けない。理由はログに出る（{1}）。直してから、もう一度 relkb setup を実行する": "The server did not answer within {0} seconds. The log says why ({1}). Fix it, then run relkb setup again",
     "{0} は書き直してあるので残す。要らなければ、次を自分で外す:\n{1}\n": "{0} was edited after setup, so it stays. If you do not need it, remove it yourself:\n{1}\n",
+    "足した物は {0} に控え、元に戻し終えたら消す": "{0} keeps a list of what setup added. It is deleted once everything is undone",
+    "claude コマンドが無いので、Claude Code に登録した relkb は残す。要らなければ、{0} の mcpServers から relkb を消す": "The claude command was not found, so the relkb connection in Claude Code stays. If you do not need it, remove relkb from mcpServers in {0}",
     "Claude Code に登録した relkb": "The relkb connection in Claude Code",
     "合言葉のファイル（{0}）が、動いているサーバーの合言葉と合わない。ファイルを前の中身に戻すか、消してからサーバーを起動し直す。そのあとで、もう一度 relkb setup を実行する\n{1}": "The access token file ({0}) does not match the running server. Put the old file back, or delete it and restart the server. Then run relkb setup again\n{1}",
     "初めて使う人のために、常駐とエージェントへの接続を、確かめてから済ませる": "for first-time use: run relkb as a service and connect your agent, after asking you",
