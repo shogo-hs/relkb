@@ -516,7 +516,7 @@ Environment=RELKB_EMBED_MODEL=sentence-transformers/paraphrase-multilingual-Mini
 ```
 
 - **Download:** the first start downloads the model from Hugging Face to `models/` in the data folder (about 240 MB for this one). relkb does not go online for embeddings after that.
-- **Startup:** each start computes the missing embeddings before it accepts connections. For 400 claims of 480 characters, this took about 70 seconds on a small 64-bit ARM computer. Changing the model computes all of them again.
+- **Startup:** each start computes the missing embeddings before it accepts connections. For 400 claims of 480 characters, this took about 70 seconds on a slow computer. Changing the model computes all of them again.
 - **Memory:** about 770 MB with this model, compared with about 110 MB without it for the same data. Set `MemoryMax=` to `1G` or more.
 
 To turn embeddings off, remove the setting.
