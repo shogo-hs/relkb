@@ -48,7 +48,7 @@ The data folder is the same as for the server, `~/.local/share/relkb`. Set `RELK
 
 ## With and without a server
 
-**No server is running.** Each call opens the store itself, which takes a second or more. With about 3,000 claims, a `search` took about 3.5 seconds on a small 64-bit ARM computer. If another `relkb call`, `import`, or `merge` is using the data folder, the call waits up to 30 seconds.
+**No server is running.** Each call opens the store itself, which takes a second or more. With about 3,000 claims, a `search` took about 3.5 seconds on a slow computer. If another `relkb call`, `import`, or `merge` is using the data folder, the call waits up to 30 seconds.
 
 **A server is running on the same data folder**, for example to open the [approval page](operations.md#approve-deletions). The command passes the call to that server. You do not need to set anything up ([ADR 0040](adr/0040-hand-cli-calls-to-the-running-server.md)).
 
