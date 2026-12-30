@@ -885,7 +885,9 @@ def _tools(kb: KnowledgeBase, fetches: Fetches) -> list[tuple[_Tool, dict[str, A
             list[Basis] | None,
             Field(
                 description='根拠にした主張のリスト。各要素は {claim, effect}（例: {"claim": "c5", '
-                '"effect": "版の選び方に効いた"}）。推論は 1 件以上必須'
+                '"effect": "版の選び方に効いた"}）。推論は 1 件以上必須。'
+                "決定は無くても覚えられるが、理由にした事実の主張があればつなぐ"
+                "（事実と決定を続けて覚えるときは、事実の返事で id を受け取ってから決定を覚える）"
             ),
         ] = None,
         replaces: Annotated[str | None, Field(description="置き換える主張の id（例: c12）")] = None,

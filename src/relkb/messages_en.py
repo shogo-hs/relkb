@@ -751,7 +751,7 @@ MESSAGES: dict[str, str] = {
     "根拠が閉じている": "basis closed",
     "根拠にした主張 1 件。claim（主張の id）と effect（何に効いたか）を渡す。": "One basis claim. Pass claim (the claim id) and effect (what it contributed).",
     '根拠にした主張の id のリスト（例: ["c12"]）。渡すと今の根拠を丸ごと置き換えるので、1 件足すときも、残す根拠と一緒に全部渡す（今の根拠は read_ops の view=adopted に出る）。空のリストなら全部外す。省くと変えない': 'List of ids of the claims the procedure is based on (e.g. ["c12"]). The list replaces all the current bases, so even to add one, also pass the ones to keep (read_ops with view=adopted shows the current ones). An empty list removes them all. Omit to leave them unchanged',
-    '根拠にした主張のリスト。各要素は {claim, effect}（例: {"claim": "c5", "effect": "版の選び方に効いた"}）。推論は 1 件以上必須': 'List of claims this one is based on. Each item is {claim, effect} (e.g. {"claim": "c5", "effect": "informed the choice of version"}). An inference needs at least one',
+    '根拠にした主張のリスト。各要素は {claim, effect}（例: {"claim": "c5", "effect": "版の選び方に効いた"}）。推論は 1 件以上必須。決定は無くても覚えられるが、理由にした事実の主張があればつなぐ（事実と決定を続けて覚えるときは、事実の返事で id を受け取ってから決定を覚える）': 'List of claims this one is based on. Each item is {claim, effect} (e.g. {"claim": "c5", "effect": "informed the choice of version"}). An inference needs at least one. A decision can be remembered without one, but if the fact it was made because of is a claim, link it (when you remember both, wait for the reply with the fact\'s id before you remember the decision)',
     "根拠の c{0} は閉じている。{1}": "Basis c{0} is closed. {1}",
     "根拠の出所（claims.sources）": "basis source (claims.sources)",
     "根拠の対象も --about に足すと、一緒に書き出せる": "To export them too, pass the entities of those bases with --about as well",
