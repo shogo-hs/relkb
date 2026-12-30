@@ -209,7 +209,7 @@ The guides that the server hands out are four skills: [writing-claims](src/relkb
 - The token in that folder is what lets a client connect. Do not commit it.
 - Messages are in Japanese by default. For English, set `RELKB_LANG=en` for the server and in your shell. Your claims stay in whatever language they were written in.
 
-To uninstall, run `relkb setup --undo`, then `uv tool uninstall relkb`. If you set relkb up by hand, [remove those settings too](docs/operations.md#uninstall).
+To uninstall, run `RELKB_LANG=en relkb setup --undo`, then `uv tool uninstall relkb`. If you set relkb up by hand, [remove those settings too](docs/operations.md#uninstall).
 
 ## Status: before 1.0, and the storage format can still change
 

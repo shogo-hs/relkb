@@ -27,7 +27,7 @@ These are the steps if you do not use `relkb setup` from the [README](../README.
 
 - an environment variable starting with `RELKB_`, other than `RELKB_LANG`
 - a service file that you wrote, or that you edited after setup wrote it
-- a relkb connection that you added to Claude Code yourself
+- a relkb connection in Claude Code that you added yourself, or changed after setup added it
 
 Also use these steps where a service cannot be registered, such as in a container.
 
@@ -233,10 +233,10 @@ Passkeys for the approval page keep working only if the name in `RELKB_ADMIN_ORI
 
 ### Uninstall
 
-If you started with `relkb setup`, remove the settings it added, then remove relkb. If you edited the service file after setup, it stays, and `relkb setup --undo` shows the commands that remove it.
+If you started with `relkb setup`, remove the settings it added, then remove relkb. What you edited after setup (the service file, the connection, or the instructions) stays, and the command below shows how to remove it.
 
 ```bash
-relkb setup --undo
+RELKB_LANG=en relkb setup --undo
 uv tool uninstall relkb
 ```
 

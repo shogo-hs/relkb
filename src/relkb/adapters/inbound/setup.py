@@ -4,6 +4,8 @@
 手順を案内して止まる。変える中身は先に全部見せる。足した物は `_record_file` に控え、`--undo` はそれだけを外す。
 """
 
+import contextlib
+import hashlib
 import json
 import os
 import plistlib
@@ -17,8 +19,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple
 
+import httpx2
+
 from relkb.adapters.home import Home, setting
-from relkb.i18n import tr
+from relkb.i18n import language, set_language, tr
 
 # 起動したサーバーが受け付けを始めるまで待つ秒数
 WAIT_SECONDS = 60
@@ -54,6 +58,9 @@ def setup(*, undo: bool) -> int:
     """
     code, planned = 0, False
     try:
+        # RELKB_LANG を付け忘れても、前に選んだ言語で聞き、同じ言語の指示とサービスを書く
+        if not setting("RELKB_LANG"):
+            set_language(_json(_record_file()).get("lang") or language())
         steps = _undo_steps() if undo else _setup_steps()
         if steps and not _agreed(steps):
             print(tr("何も変えていない"))
@@ -117,9 +124,7 @@ def _how_to_connect() -> str:
 
 def _manual() -> str:
     """手で設定する手順の URL を返す（uv で入れた人の手元に docs/ は無い）。"""
-    return tr(
-        "https://github.com/shogo-hs/relkb/blob/main/docs/operations.ja.md#手で設定する",
-    )
+    return tr("https://github.com/shogo-hs/relkb/blob/main/docs/operations.ja.md#手で設定する")
 
 
 def _by_hand(reason: str) -> SetupError:
@@ -151,6 +156,8 @@ def _setup_steps() -> list[_Step]:
     entry = _check_untouched()
     steps = []
     active = _active()
+    if active:
+        _wait()
     enabled = _mac() or _output(*_systemctl("is-enabled", "relkb"))
     if not (active and enabled and _service_file().exists()):
         steps.append(_start(active=active))
@@ -161,7 +168,7 @@ def _setup_steps() -> list[_Step]:
             steps.append(_connect(again=entry is not None))
         guide = _guide_file()
         if not guide.exists() or b"relkb" not in guide.read_bytes():
-            steps.append(_add_guide(guide))
+            steps.append(_add_guide())
         elif not _BLOCK.search(guide.read_bytes()):
             print(tr(t"{guide} には relkb のことがもう書いてあるので、指示は足さない"))
     # 権限が要って失敗しうるので、最後にする
@@ -194,13 +201,13 @@ def _check_untouched() -> dict[str, Any] | None:
     if changed or file.with_name(f"{file.name}.d").exists():
         raise _by_hand(tr(t"自分で書いたか書き直したサービスの設定（{file}）がある"))
     entry = _registered() if _claude() else None
-    others = [entry] if entry and not _is_ours(entry, record) else []
+    others = [entry] if entry and record.get("mcp") != _digest(entry) else []
     if _claude():
         # フォルダごとの登録（claude mcp add の既定）は、setup はしない
         folders = (_json(_claude_config()).get("projects") or {}).values()
         others += [f for f in folders if "relkb" in (f.get("mcpServers") or {})]
     if others:
-        raise _by_hand(tr("Claude Code に、自分で登録した relkb の接続がある"))
+        raise _by_hand(tr("Claude Code に、自分で登録したか変えた relkb の接続がある"))
     return entry
 
 
@@ -211,38 +218,69 @@ def _undo_steps() -> list[_Step]:
         する順に並べた変更。どれも今の状態から決めるので、途中で止まっても、もう一度実行すれば残りだけになる。
     """
     steps = []
-    record, file, guide = _json(_record_file()), _service_file(), _guide_file()
-    if "service" in record and file.exists():
-        stop = [_systemctl("disable", "--now", "relkb")]
-        if _mac():
-            # 止めてあると、登録を外すコマンドは失敗する
-            stop = [("launchctl", "bootout", _job())] if _output(*_print_job()) else []
-        after = [] if _mac() else [_systemctl("daemon-reload")]
-        shown = "\n".join([*map(_shell, stop), f"$ rm {file}", *map(_shell, after)])
-
-        def remove() -> None:
-            for command in stop:
-                _do(*command)
-            file.unlink()
-            for command in after:
-                _do(*command)
-
-        if file.read_bytes() == record["service"].encode():
-            steps.append(_Step(tr("サーバーを止め、自動の起動をやめる"), shown, remove))
-        else:
-            print(tr(t"{file} は書き直してあるので残す。要らなければ、次で外す:\n{shown}\n"))
+    record, guide = _json(_record_file()), _guide_file()
+    if "service" in record and _service_file().exists():
+        steps += _undo_service(record["service"])
     if record.get("linger") and _lingers():
         command = ("loginctl", "disable-linger")
         title = tr("ログアウトすると、この利用者のサービスが止まる設定に戻す")
         steps.append(_Step(title, _shell(command), lambda: _do(*command)))
-    if guide.exists() and (block := _BLOCK.search(guide.read_bytes())):
+    block = _BLOCK.search(guide.read_bytes()) if "guide" in record and guide.exists() else None
+    if block:
         lines = block[0].decode(errors="replace").strip()
-        title = tr(t"{guide} から relkb の指示を外す")
-        steps.append(_Step(title, lines, lambda: _remove_guide(guide)))
-    if _is_ours(_registered() or {}, record):
+        # エディタが変えうる改行と空白の違いは、書き直したとみなさない
+        if lines.split() == f"{_START}\n{record['guide']}{_END}".split():
+            title = tr(t"{guide} から relkb の指示を外す")
+            steps.append(_Step(title, lines, _remove_guide))
+        else:
+            print(_kept(str(guide), lines))
+    entry = _registered()
+    if entry and record.get("mcp") == _digest(entry):
         title = tr("Claude Code の接続を外す")
         steps.append(_Step(title, _shell(_MCP_REMOVE), lambda: _do(*_MCP_REMOVE)))
+    elif entry and "mcp" in record:
+        print(_kept(tr("Claude Code に登録した relkb"), _shell(_MCP_REMOVE)))
     return steps
+
+
+def _undo_service(text: str) -> list[_Step]:
+    """サービスを外す変更を作る。使う人が書き直してあれば、外すコマンドを見せて残す。
+
+    Args:
+        text: 前の setup が書いた、サービスのファイルの中身。
+
+    Returns:
+        変更 1 つ。残すなら空。
+    """
+    file = _service_file()
+    stop = [_systemctl("disable", "--now", "relkb")]
+    if _mac():
+        # 止めてあると、登録を外すコマンドは失敗する
+        stop = [("launchctl", "bootout", _job())] if _output(*_print_job()) else []
+    after = [] if _mac() else [_systemctl("daemon-reload")]
+    shown = "\n".join([*map(_shell, stop), f"$ rm {file}", *map(_shell, after)])
+
+    def remove() -> None:
+        for command in stop:
+            _do(*command)
+        file.unlink()
+        for command in after:
+            _do(*command)
+
+    if file.read_bytes() == text.encode():
+        return [_Step(tr("サーバーを止め、自動の起動をやめる"), shown, remove)]
+    print(_kept(str(file), shown))
+    return []
+
+
+def _kept(what: str, how: str) -> str:
+    """Setup のあとに使う人が書き直した物を、残すと知らせる文を返す。
+
+    Args:
+        what: 書き直してある物。
+        how: 外すコマンドか、消す行。
+    """
+    return tr(t"{what} は書き直してあるので残す。要らなければ、次を自分で外す:\n{how}\n")
 
 
 def _mac() -> bool:
@@ -346,23 +384,21 @@ def _start(*, active: bool) -> _Step:
                     t"止めてからやり直す。別のポートで使うなら、手で設定する: {_manual()}",
                 )
             )
-    # 付け忘れて言語が変わらないように、前に選んだ言語を引き継ぐ
-    lang = setting("RELKB_LANG") or _json(_record_file()).get("lang") or "ja"
     file = _service_file()
     commands: list[tuple[str, ...]]
     if _mac():
-        text = _plist(program, lang)
+        text = _plist(program)
         commands = [("launchctl", "bootstrap", domain, str(file))]
         if _output(*_print_job()):
             commands.insert(0, ("launchctl", "bootout", _job()))
     else:
-        text = _unit(program, lang)
+        text = _unit(program)
         commands = [_systemctl("daemon-reload"), _systemctl("enable", "--now", "relkb")]
 
     def start() -> None:
         # 途中で落ちても、控えと違うファイル（自分で書き直したとみなす）が残らない順にする
         file.unlink(missing_ok=True)
-        _note(service=text, lang=lang)
+        _note(service=text, lang=language())
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(text)
         for command in commands:
@@ -373,12 +409,11 @@ def _start(*, active: bool) -> _Step:
     return _Step(tr("サーバーを起動し、落ちたときとログインしたときも起動させる"), detail, start)
 
 
-def _unit(program: Path, lang: str) -> str:
+def _unit(program: Path) -> str:
     """Systemd のサービスのファイルの中身を作る（終了コードとメモリの扱いは docs/operations.md）。
 
     Args:
         program: 起動する relkb のパス。
-        lang: サーバーの言語。
 
     Returns:
         ファイルの中身。
@@ -387,18 +422,17 @@ def _unit(program: Path, lang: str) -> str:
     quoted = str(program).replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
     return (
         f'[Unit]\nDescription=relkb\n\n[Service]\nExecStart="{quoted}" serve\n'
-        f"Environment=RELKB_LANG={lang}\n"
+        f"Environment=RELKB_LANG={language()}\n"
         "Restart=on-failure\nRestartPreventExitStatus=1\nMemoryMax=768M\n\n"
         "[Install]\nWantedBy=default.target\n"
     )
 
 
-def _plist(program: Path, lang: str) -> str:
+def _plist(program: Path) -> str:
     """Launchd のサービスのファイルの中身を作る。
 
     Args:
         program: 起動する relkb のパス。
-        lang: サーバーの言語。
 
     Returns:
         ファイルの中身。
@@ -407,7 +441,7 @@ def _plist(program: Path, lang: str) -> str:
         {
             "Label": "relkb",
             "ProgramArguments": [str(program), "serve"],
-            "EnvironmentVariables": {"RELKB_LANG": lang},
+            "EnvironmentVariables": {"RELKB_LANG": language()},
             "RunAtLoad": True,
             "KeepAlive": {"Crashed": True},
             "StandardErrorPath": str(Path.home() / "Library/Logs/relkb.log"),
@@ -426,24 +460,44 @@ def _listening(port: int) -> bool:
         return asked.connect_ex(("127.0.0.1", port)) == 0
 
 
-def _wait() -> None:
-    """サーバーが受け付けを始めるまで待つ。
+def _wait() -> str:
+    """サーバーが受け付けを始めるまで待ち、サーバーが使っている合言葉を返す。
+
+    サーバーは、起動したときの合言葉を使い続ける。あとでファイルが消えたり変わったりすると、ファイルの中身ではつながらない。
+
+    Returns:
+        合言葉。
 
     Raises:
-        SetupError: WAIT_SECONDS 秒待っても、受け付けないとき。
+        SetupError: WAIT_SECONDS 秒待っても受け付けないか、合言葉のファイルの中身をサーバーが断ったとき。
     """
-    deadline = time.monotonic() + WAIT_SECONDS
+    home, deadline = Home.from_env(), time.monotonic() + WAIT_SECONDS
     # ポートだけでなく、この置き場を開いた relkb かどうかも見る
-    while not (Home.from_env().serving() == Home.PORT and _listening(Home.PORT)):
-        if time.monotonic() >= deadline:
-            log = "~/Library/Logs/relkb.log" if _mac() else "journalctl --user -u relkb -e"
-            raise SetupError(
-                tr(
-                    t"サーバーが {WAIT_SECONDS} 秒たっても受け付けない。理由はログに出る（{log}）。",
-                    "直してから、もう一度 relkb setup を実行する",
+    while time.monotonic() < deadline:
+        if home.serving() == Home.PORT:
+            token = home.existing_token() or "none"
+            sent = {"Authorization": f"Bearer {token}"}
+            with contextlib.suppress(httpx2.HTTPError):
+                if httpx2.post(_url(), json={}, headers=sent, trust_env=False).status_code != 401:
+                    return token
+                restart = _systemctl("restart", "relkb")
+                if _mac():
+                    restart = ("launchctl", "kickstart", "-k", _job())
+                raise SetupError(
+                    tr(
+                        t"合言葉のファイル（{home.token_file}）が、動いているサーバーの合言葉と合わない。",
+                        "ファイルを前の中身に戻すか、消してからサーバーを起動し直す。",
+                        t"そのあとで、もう一度 relkb setup を実行する\n{_shell(restart)}",
+                    )
                 )
-            )
         time.sleep(0.2)
+    log = "~/Library/Logs/relkb.log" if _mac() else "journalctl --user -u relkb -e"
+    raise SetupError(
+        tr(
+            t"サーバーが {WAIT_SECONDS} 秒たっても受け付けない。理由はログに出る（{log}）。",
+            "直してから、もう一度 relkb setup を実行する",
+        )
+    )
 
 
 def _registered() -> dict[str, Any] | None:
@@ -458,14 +512,13 @@ def _registered() -> dict[str, Any] | None:
     return dict(entry) if entry else None
 
 
-def _is_ours(entry: dict[str, Any], record: dict[str, Any]) -> bool:
-    """Claude Code の登録が、前の setup がしたものなら真。
+def _digest(entry: dict[str, Any] | None) -> str:
+    """登録の中身を控えるためのハッシュを作る。合言葉が入っているので、中身のままでは控えない。
 
     Args:
         entry: 登録。
-        record: 控え。
     """
-    return bool(record.get("mcp")) and entry.get("url") == _url()
+    return hashlib.sha256(json.dumps(entry, sort_keys=True).encode()).hexdigest()
 
 
 def _connect(*, again: bool) -> _Step:
@@ -478,31 +531,28 @@ def _connect(*, again: bool) -> _Step:
         変更。見せる文には、合言葉の代わりに、合言葉のファイルの場所を書く。
     """
     add = (*_MCP, "add", "--transport", "http", "--scope", "user", "relkb", _url(), "--header")
-    home = Home.from_env()
 
     def connect() -> None:
         # サービスが前から動いていたときは、まだ受け付けを始めていないことがある
-        _wait()
+        token = _wait()
         if again:
             _do(*_MCP_REMOVE)
-        _do(*add, f"Authorization: Bearer {home.token()}")
-        _note(mcp=True)
+        _do(*add, f"Authorization: Bearer {token}")
+        _note(mcp=_digest(_registered()))
 
-    detail = f'{_shell(add)} "Authorization: Bearer $(cat {home.token_file})"'
+    detail = f'{_shell(add)} "Authorization: Bearer $(cat {Home.from_env().token_file})"'
     if again:
         detail = f"{_shell(_MCP_REMOVE)}\n{detail}"
     return _Step(tr("Claude Code につなぐ"), detail, connect)
 
 
-def _add_guide(file: Path) -> _Step:
+def _add_guide() -> _Step:
     """指示のファイルの末尾に、relkb の使い方（docs/operations.md と同じ 3 項目）を足す変更を作る。
-
-    Args:
-        file: 指示のファイル。
 
     Returns:
         変更。前からある文には触らない。
     """
+    file = _guide_file()
     lines = tr(
         "- 調べ物を始める前に、前に調べたことが無いかを relkb の search で探す。"
         "詳しく知りたい主張は read_doc に主張の番号を渡して読む。\n"
@@ -514,6 +564,7 @@ def _add_guide(file: Path) -> _Step:
     def add() -> None:
         # 前からあるファイルには、必ず改行を 1 つ挟む（外すときに、足した改行だと分かるように）
         edge = "\n" if file.exists() else ""
+        _note(guide=lines)
         file.parent.mkdir(parents=True, exist_ok=True)
         with file.open("ab") as end:
             end.write(f"{edge}{_START}\n{lines}{_END}\n".encode())
@@ -521,12 +572,9 @@ def _add_guide(file: Path) -> _Step:
     return _Step(tr(t"{file} の末尾に、いつ relkb を使うかの指示を足す"), lines, add)
 
 
-def _remove_guide(file: Path) -> None:
-    """指示のファイルから、setup が足した所だけを外す。setup が作ったファイルで、ほかに何も無ければ消す。
-
-    Args:
-        file: 指示のファイル。
-    """
+def _remove_guide() -> None:
+    """指示のファイルから、setup が足した所だけを外す。setup が作ったファイルで、ほかに何も無ければ消す。"""
+    file = _guide_file()
     text = file.read_bytes()
     before, after = _BLOCK.split(text, maxsplit=1)
     if not before and not after and text.startswith(_START.encode()):
@@ -549,7 +597,7 @@ def _note(**added: bool | str) -> None:
     """足した物を控える。
 
     Args:
-        **added: 足した物。service はファイルの中身、lang はその言語、mcp と linger は真。
+        **added: 足した物。service と guide は書いた文、lang はその言語、mcp は登録のハッシュ、linger は真。
     """
     file = _record_file()
     file.parent.mkdir(parents=True, exist_ok=True)

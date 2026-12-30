@@ -27,7 +27,7 @@
 
 - `RELKB_LANG` のほかの `RELKB_` で始まる環境変数
 - 自分で書いたか、setup のあとに書き直したサービスのファイル
-- 自分で登録した、Claude Code の relkb の接続
+- 自分で登録したか、setup のあとに変えた、Claude Code の relkb の接続
 
 サービスを登録できないコンテナの中でも、この手順を使います。
 
@@ -232,7 +232,7 @@ systemctl --user start relkb
 
 ### やめる
 
-`relkb setup` で始めたなら、setup が足した設定を外してから、relkb を消します。setup のあとに自分で直したサービスのファイルは残るので、`relkb setup --undo` が見せるコマンドで外します。
+`relkb setup` で始めたなら、setup が足した設定を外してから、relkb を消します。setup のあとに自分で直した物（サービスのファイル・接続・指示）は残ります。外し方は、次のコマンドが見せます。
 
 ```bash
 relkb setup --undo

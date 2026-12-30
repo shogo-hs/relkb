@@ -32,15 +32,23 @@ JOB = f"gui/{os.getuid()}/relkb"
 BOTH = pytest.mark.parametrize(("platform", "name"), [("linux", UNIT), ("darwin", PLIST)])
 # 代役のサーバー。強制終了と同じく、止まってもロックのファイルにポートを残す
 LIGHT = """
-import os, pathlib, signal, socket
+import http.server, os, pathlib, socketserver
 data = pathlib.Path.home() / ".local/share/relkb"
 data.mkdir(parents=True, exist_ok=True)
 if not (data / "token").exists():
     (data / "token").write_text("a" * 64)
-int((data / "token").read_text(), 16)
-with socket.create_server(("127.0.0.1", int(os.environ["RELKB_PORT"]))):
+# 本物と同じく、起動したときの合言葉を使い続ける
+token = (data / "token").read_text().strip()
+int(token, 16)
+class Answer(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.send_response(400 if self.headers["Authorization"] == "Bearer " + token else 401)
+        self.end_headers()
+socketserver.TCPServer.allow_reuse_address = True
+with socketserver.TCPServer(("127.0.0.1", int(os.environ["RELKB_PORT"])), Answer) as server:
     (data / "lock").write_text(os.environ["RELKB_PORT"])
-    signal.pause()
+    server.serve_forever()
 """
 # 台本。設定を変えるコマンドを、呼ばれた順に commands へ残し、本物と同じファイルを変える
 FAKE = """#!{python}
@@ -325,19 +333,74 @@ def test_undo_keeps_lines_apart_when_the_user_wrote_after_the_guide(
 
 @pytest.mark.parametrize("step", ["claude mcp add", "loginctl enable-linger"])
 def test_setup_continues_where_it_stopped(step: str, machine: Machine) -> None:
+    machine.patch.setenv("RELKB_LANG", "en")
     machine.break_(step)
     assert machine.run() == 1
-    assert f"{step} が失敗した（broken）" in machine.capsys.readouterr().err
+    assert f"{step} failed (broken)" in machine.capsys.readouterr().err
     # 権限が無くて最後の設定だけが失敗しても、接続と指示は済んでいる
     assert bool(machine.server) == (step != "claude mcp add")
 
     machine.break_("")
+    # 画面の案内のとおりに続けて RELKB_LANG を付け忘れても、画面と指示は、前に選んだ言語のままにする
+    machine.patch.delenv("RELKB_LANG")
     assert machine.run() == 0
 
     assert machine.server
-    assert "relkb" in machine.guide.read_text()
+    assert "Before researching something" in machine.guide.read_text()
     assert (machine.fake / "linger").exists()
     assert machine.commands().count("systemctl --user enable --now relkb") == 1
+    assert machine.run("--undo") == 0
+    out, err = machine.capsys.readouterr()
+    assert out.count("Make these changes? [y/N]") == 2
+    assert not re.search("[ぁ-んァ-ヶ一-龠]", out + err)
+
+
+@BOTH
+@pytest.mark.parametrize("token", ["", "broken\n", "0" * 64 + "\n"])
+def test_setup_stops_when_the_token_does_not_match_the_running_server(
+    token: str, platform: str, name: str, machine: Machine
+) -> None:
+    machine.patch.setattr("sys.platform", platform)
+    assert machine.run() == 0
+    file = machine.data / "token"
+    file.write_text(token)
+    if not token:
+        file.unlink()
+    files, commands = machine.files(), machine.commands()
+
+    assert machine.run() == 1
+
+    # 今の接続を外さず、サーバーの知らない合言葉も作らない
+    err = machine.capsys.readouterr().err
+    assert f"合言葉のファイル（{file}）が、動いているサーバーの合言葉と合わない" in err
+    assert (machine.files(), machine.commands(), _read(file)) == (files, commands, token)
+    restart = {UNIT: "systemctl --user restart relkb", PLIST: f"launchctl kickstart -k {JOB}"}
+    assert err.endswith(f"$ {restart[name]}\n")
+
+
+@pytest.mark.parametrize("installed", [False, True])
+def test_setup_without_claude_code_shows_how_to_connect(installed: bool, machine: Machine) -> None:
+    if installed:
+        machine.patch.setenv("CLAUDE_CONFIG_DIR", str(machine.root))
+    else:
+        (machine.fake / "claude").unlink()
+    # 最後の設定が失敗しても、つなぎ方は見せる
+    machine.break_("enable-linger")
+    assert machine.run() == 1
+    machine.break_("")
+    assert machine.run() == 0
+    out, err = machine.capsys.readouterr()
+    assert out.count(f"  URL: {machine.url}\n") == 2
+    assert f"Authorization: Bearer <{machine.data / 'token'} の中身>" in out
+    assert (machine.data / "token").read_text().strip() not in out + err
+    assert machine.server is None
+    assert not machine.guide.exists()
+    # あとで使う人が自分で足した接続は、外さない
+    machine.patch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    mine = json.dumps({"mcpServers": {"relkb": {"type": "http", "url": machine.url}}})
+    (machine.root / ".claude.json").write_text(mine)
+    assert machine.run("--undo") == 0
+    assert machine.files() == {".claude.json": mine.encode()}
 
 
 @pytest.mark.parametrize("step", ["daemon-reload", "disable-linger", "claude mcp remove"])
@@ -384,35 +447,6 @@ def test_setup_rewrites_its_own_service_when_the_server_does_not_run(
     assert machine.files().keys() == {".claude.json"}
 
 
-def test_setup_without_claude_code_shows_how_to_connect(machine: Machine) -> None:
-    (machine.fake / "claude").unlink()
-    # 最後の設定が失敗しても、つなぎ方は見せる
-    machine.break_("enable-linger")
-    assert machine.run() == 1
-    machine.break_("")
-    assert machine.run() == 0
-    out, err = machine.capsys.readouterr()
-    assert out.count(f"  URL: {machine.url}\n") == 2
-    assert f"Authorization: Bearer <{machine.data / 'token'} の中身>" in out
-    assert (machine.data / "token").read_text().strip() not in out + err
-    assert not machine.guide.exists()
-    assert machine.run("--undo") == 0
-    assert machine.files() == {}
-
-
-def test_undo_leaves_a_connection_the_user_added(machine: Machine) -> None:
-    machine.patch.setenv("CLAUDE_CONFIG_DIR", str(machine.root))
-    assert machine.run() == 0
-    assert machine.server is None
-    machine.patch.delenv("CLAUDE_CONFIG_DIR")
-    mine = json.dumps({"mcpServers": {"relkb": {"type": "http", "url": machine.url}}})
-    (machine.root / ".claude.json").write_text(mine)
-
-    assert machine.run("--undo") == 0
-
-    assert machine.files() == {".claude.json": mine.encode()}
-
-
 OWN = '{"mcpServers": {"relkb": {"type": "http", "url": "http://127.0.0.1:8765/mcp"}}}'
 
 
@@ -421,8 +455,8 @@ OWN = '{"mcpServers": {"relkb": {"type": "http", "url": "http://127.0.0.1:8765/m
     [
         (UNIT, "[Service]\nExecStart=relkb serve\n", "サービスの設定"),
         (f"{UNIT}.d/override.conf", "[Service]\nMemoryMax=2G\n", "サービスの設定"),
-        (".claude.json", OWN, "自分で登録した relkb の接続"),
-        (".claude.json", f'{{"projects": {{"/work/acme": {OWN}}}}}', "自分で登録した relkb の接続"),
+        (".claude.json", OWN, "relkb の接続がある"),
+        (".claude.json", f'{{"projects": {{"/work/acme": {OWN}}}}}', "relkb の接続がある"),
         (None, "", "環境変数 RELKB_PORT が設定してある"),
     ],
 )
@@ -445,23 +479,40 @@ def test_setup_stops_without_changes_when_the_user_configured_relkb(
 
 
 @BOTH
-def test_setup_and_undo_leave_a_service_the_user_edited(
+def test_setup_and_undo_leave_what_the_user_changed_after_setup(
     platform: str, name: str, machine: Machine
 ) -> None:
     machine.patch.setattr("sys.platform", platform)
     assert machine.run() == 0
-    file = machine.root / name
-    mine = file.read_text().replace("768M", "2G") + "\n"
-    file.write_text(mine)
-    assert machine.run() == 1
-    machine.capsys.readouterr()
+    commands = machine.commands()
+    edits = {
+        ".claude.json": ('"headers": {', '"headers": {"X-Team": "acme", '),
+        ".claude/CLAUDE.md": ("<!-- relkb:end", "- 社内の資料は探さない\n<!-- relkb:end"),
+        name: ("RELKB_LANG", "RELKB_EVENTS"),
+    }
+    for path, (old, new) in edits.items():
+        file = machine.root / path
+        file.write_text(file.read_text().replace(old, new))
+        assert machine.run() == 1
+    err = machine.capsys.readouterr().err
+    assert "relkb の接続がある" in err
+    assert "サービスの設定" in err
+    kept = {path: (machine.root / path).read_bytes() for path in edits}
+
     assert machine.run("--undo") == 0
 
-    assert file.read_text() == mine
-    assert f"$ rm {file}" in machine.capsys.readouterr().out
+    # setup のままなのは、ログアウトしても止めない設定だけ
+    linger = [] if name == PLIST else ["loginctl disable-linger"]
+    assert (machine.files(), machine.commands()) == (kept, commands + linger)
+    out = machine.capsys.readouterr().out
+    for left in (machine.root / name, machine.guide, "Claude Code に登録した relkb"):
+        assert f"{left} は書き直してあるので残す" in out
+    assert f"$ rm {machine.root / name}" in out
     # サーバーも、使う人のものとして動かしたままにする
     os.kill(int((machine.fake / "pid").read_text()), 0)
-    assert machine.server is None
+    # 控えの無いマシンでは、よそから持ってきた指示にも触らない
+    assert machine.run("--undo") == 0
+    assert machine.files() == kept
 
 
 def test_setup_refuses_a_used_port_and_a_missing_service_manager(machine: Machine) -> None:
