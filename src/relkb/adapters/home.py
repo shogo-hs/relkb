@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import relate
 
@@ -114,6 +114,8 @@ def setting(name: str) -> str:
 class Home:
     """データの置き場。コマンドは今いるフォルダに頼らず、ここを見る。"""
 
+    # RELKB_PORT を設定していないとき、serve が待ち受けるポート
+    PORT: ClassVar[int] = 8765
     root: Path
 
     @classmethod

@@ -80,40 +80,26 @@ c4 [fact] The Acme API's free plan allows 60 requests per minute.
 
 You need [uv](https://docs.astral.sh/uv/) and git, on Linux or macOS (on Windows, use WSL). uv installs Python 3.14 for you.
 
-**1. Install and start the server.** It listens on `127.0.0.1` only and runs until you stop it.
-
 ```bash
-uv tool install git+https://github.com/shogo-hs/relkb
-RELKB_LANG=en relkb serve
+uv tool install git+https://github.com/shogo-hs/relkb && RELKB_LANG=en "$(uv tool dir --bin)/relkb" setup
 ```
 
-relkb's messages are in Japanese by default, and `RELKB_LANG=en` switches them to English.
+`relkb setup` shows you every change and asks before it makes any. If you answer `y`, it does this:
 
-**2. Connect your agent.** Leave the server running and open another terminal on the same machine. For Claude Code:
+- Runs the server in the background. It listens on `127.0.0.1` only, and starts again after a crash or a reboot (on macOS, when you log in).
+- If you have Claude Code, connects it to the server and adds three items to `~/.claude/CLAUDE.md` that say when to use relkb. relkb does nothing on its own: your agent does the searching and the writing.
 
-```bash
-claude mcp add --transport http --scope user relkb http://127.0.0.1:8765/mcp \
-  --header "Authorization: Bearer $(cat ~/.local/share/relkb/token)"
-```
+If you do not have Claude Code, setup still runs the server in the background. Then it shows the URL to set in your MCP client and the file that holds the access token. Copy the three items from [Set it up by hand](docs/operations.md#set-it-up-by-hand) into your agent's instructions.
 
-For other MCP clients, use the URL `http://127.0.0.1:8765/mcp` and the header `Authorization: Bearer <contents of ~/.local/share/relkb/token>`.
+Running it again does not add anything twice. To undo it, run `RELKB_LANG=en relkb setup --undo`. That removes only the settings that setup added, and keeps what relkb has stored.
 
-You can also skip the server and MCP. With [`relkb call`](docs/cli.md), your agent runs the same tools as commands.
-
-**3. Tell your agent when to use it.** relkb does nothing on its own: your agent does the searching and the writing. Add this to your agent's instructions (for Claude Code, `~/.claude/CLAUDE.md`):
-
-```markdown
-- Before researching something, use relkb's search to see if it was researched before. To read a claim in detail, pass its id to read_doc.
-- Fetch web pages with relkb's fetch_doc and read them with read_doc, so that quotes can be checked.
-- After researching something, write a note with write_doc, then remember each conclusion as one claim.
-  Cite both the page's URL and the note (doc:d<number>).
-```
+relkb's messages are in Japanese by default, and `RELKB_LANG=en` switches them to English. The server that setup starts keeps using the language you ran setup with.
 
 Now ask your agent to look something up. In a new session, ask about it again.
 
 Already have notes? Tell your agent which ones to move. A guide from the server tells it which parts become claims, and what to cite as their source.
 
-To keep the server running in the background, see [Keep it running](docs/operations.md#keep-it-running).
+`relkb setup` is for first-time use. To change the port or the data folder, if you have already set relkb up yourself, or to run the server only when you want it, [set it up by hand](docs/operations.md#set-it-up-by-hand). You can also skip the server and MCP: with [`relkb call`](docs/cli.md), your agent runs the same tools as commands.
 
 ## How it works: every write is checked, then stored in a graph
 
@@ -223,7 +209,7 @@ The guides that the server hands out are four skills: [writing-claims](src/relkb
 - The token in that folder is what lets a client connect. Do not commit it.
 - Messages are in Japanese by default. For English, set `RELKB_LANG=en` for the server and in your shell. Your claims stay in whatever language they were written in.
 
-To uninstall, run `uv tool uninstall relkb` and remove the server from your client.
+To uninstall, run `relkb setup --undo`, then `uv tool uninstall relkb`. If you set relkb up by hand, [remove those settings too](docs/operations.md#uninstall).
 
 ## Status: before 1.0, and the storage format can still change
 
