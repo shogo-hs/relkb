@@ -2,8 +2,9 @@
 
 [English](operations.md) | [README](../README.md) | [コマンドから使う](cli.ja.md)
 
-通して読む必要はありません。まず[常駐させる](#常駐させる)を読み、ほかの節は要るときに開いてください。
+通して読む必要はありません。始め方は [README](../README.md#始め方) にあります。ここの節は、要るときに開いてください。
 
+- [手で設定する](#手で設定する)
 - [常駐させる](#常駐させる)
 - [更新する](#更新する)
 - [控えを取る、移す、やめる](#控えを取る移すやめる)
@@ -20,9 +21,45 @@
 
 例は、`uv tool install` で relkb を入れ、データを既定の置き場 `~/.local/share/relkb` に置いている場合のものです。`RELKB_HOME` を設定しているなら、そのパスに読み替えてください。
 
+## 手で設定する
+
+[README](../README.md#始め方) の `relkb setup` を使わないときの手順です。`relkb setup` は、既定のポートと置き場で初めて使う人のためのコマンドで、次のものが見つかると、何も変えずに止まってこの節を案内します。
+
+- `RELKB_LANG` のほかの `RELKB_` で始まる環境変数
+- 自分で書いたか、setup のあとに書き直したサービスのファイル
+- 自分で登録したか、setup のあとに変えた、Claude Code の relkb の接続
+
+サービスを登録できないコンテナの中でも、この手順を使います。
+
+1. サーバーを起動します。止めるまで動きます。
+
+   ```bash
+   relkb serve
+   ```
+
+2. サーバーは動かしたまま、同じマシンの別のターミナルでエージェントをつなぎます。Claude Code なら次のとおりです。
+
+   ```bash
+   claude mcp add --transport http --scope user relkb http://127.0.0.1:8765/mcp \
+     --header "Authorization: Bearer $(cat ~/.local/share/relkb/token)"
+   ```
+
+   ほかの MCP クライアントでは、URL に `http://127.0.0.1:8765/mcp`、ヘッダーに `Authorization: Bearer <~/.local/share/relkb/token の中身>` を設定します。
+
+3. いつ使うかをエージェントに伝えます。エージェントへの指示のファイル（Claude Code なら `~/.claude/CLAUDE.md`）に、次の 3 項目を足します。
+
+```markdown
+- 調べ物を始める前に、前に調べたことが無いかを relkb の search で探す。詳しく知りたい主張は read_doc に主張の番号を渡して読む。
+- Web ページは relkb の fetch_doc で取得してから read_doc で読む（引用を照合できるように）。
+- 調べて分かったことは、まとめを write_doc で書き、結論を 1 つずつ remember で入れる。
+  出所には、ページの URL と、まとめの番号（doc:d<番号>）の両方を書く。
+```
+
 ## 常駐させる
 
-relkb をサービスにすると、機械と一緒に起動し、異常終了しても起動し直します。手で起動した `relkb serve` があれば、先に止めてください。
+relkb をサービスにすると、マシンと一緒に起動し、異常終了しても起動し直します。`relkb setup` を実行したなら、もう済んでいます。手で起動した `relkb serve` があれば、先に止めてください。
+
+`relkb setup` が書くのは、次の例と同じ場所・同じ働きのファイルです。書いたあとで自分で直してもかまいません。直したファイルは自分で管理するものとみなし、setup は書き換えず、`--undo` も消しません。ポートを変えたら、エージェントの接続も新しい URL で登録し直してください。
 
 ### Linux（systemd）
 
@@ -194,6 +231,15 @@ systemctl --user start relkb
 承認画面のパスキーを使い続けられるのは、`RELKB_ADMIN_ORIGIN` の名前が同じで、同じ認証器が手元にあるときだけです。それ以外のときは、[登録し直します](#パスキーを全部失ったとき)。
 
 ### やめる
+
+`relkb setup` で始めたなら、setup が足した設定を外してから、relkb を消します。setup のあとに自分で直した物（サービスのファイル・接続・指示）は残ります。外し方は、次のコマンドが見せます。
+
+```bash
+relkb setup --undo
+uv tool uninstall relkb
+```
+
+手で設定したなら、次のとおりです。
 
 ```bash
 systemctl --user disable --now relkb

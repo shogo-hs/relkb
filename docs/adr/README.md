@@ -56,3 +56,4 @@ Architecture decision records, written in Japanese. If you need one in English, 
 - [0040: 同じ置き場を relkb serve が開いていれば、relkb call と tools はその serve に委ねる](./0040-hand-cli-calls-to-the-running-server.md) - 承認済み(accepted)
 - [0041: 返事・画面・スキルを英語と日本語で出し、日本語の文を鍵にして英訳の表を引く](./0041-speak-english-and-japanese-from-one-catalog.md) - 承認済み(accepted)
 - [0042: リリースの前に、前の版からの変更分の変異を最後まで流す](./0042-run-all-changed-mutants-before-a-release.md) - 承認済み(accepted)
+- [0043: 始めるための設定を、確かめてから 1 つのコマンドで済ませ、足した物だけを元に戻せるようにする](./0043-set-up-with-one-command-that-asks-first.md) - 承認済み(accepted)

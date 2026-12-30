@@ -1,0 +1,574 @@
+"""`relkb setup`（ADR 0043）を、空のホームと、台本の `claude`・`systemctl`・`loginctl`・`launchctl` で確かめる。
+
+台本の `systemctl` と `launchctl` は、書かれたサービスのファイルを読んでサーバーを起動する。起動に数秒かかる本物の
+`relkb serve` は、fake/real を置いたテストだけで使い、ほかは合言葉とポートの扱いだけを真似た代役にする。
+"""
+
+import contextlib
+import io
+import json
+import os
+import plistlib
+import re
+import signal
+import socket
+import subprocess
+import sys
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import httpx2
+import pytest
+
+from relkb.adapters.inbound.cli import main
+from relkb.i18n import set_language
+
+REPO = Path(__file__).parents[2]
+UNIT = ".config/systemd/user/relkb.service"
+PLIST = "Library/LaunchAgents/relkb.plist"
+JOB = f"gui/{os.getuid()}/relkb"
+BOTH = pytest.mark.parametrize(("platform", "name"), [("linux", UNIT), ("darwin", PLIST)])
+# 代役のサーバー。強制終了と同じく、止まってもロックのファイルにポートを残す
+LIGHT = """
+import http.server, os, pathlib, socketserver
+data = pathlib.Path.home() / ".local/share/relkb"
+data.mkdir(parents=True, exist_ok=True)
+if not (data / "token").exists():
+    (data / "token").write_text("a" * 64)
+# 本物と同じく、起動したときの合言葉を使い続ける
+token = (data / "token").read_text().strip()
+int(token, 16)
+class Answer(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.send_response(400 if self.headers["Authorization"] == "Bearer " + token else 401)
+        self.end_headers()
+socketserver.TCPServer.allow_reuse_address = True
+with socketserver.TCPServer(("127.0.0.1", int(os.environ["RELKB_PORT"])), Answer) as server:
+    (data / "lock").write_text(os.environ["RELKB_PORT"])
+    server.serve_forever()
+"""
+# 台本。設定を変えるコマンドを、呼ばれた順に commands へ残し、本物と同じファイルを変える
+FAKE = """#!{python}
+import json, os, pathlib, plistlib, re, shlex, signal, subprocess, sys
+home, fake = pathlib.Path(os.environ["HOME"]), pathlib.Path(__file__).parent
+name, args = pathlib.Path(sys.argv[0]).name, sys.argv[1:]
+line = " ".join([name, *args])
+if not {{"show-user", "show-environment", "is-enabled", "is-active", "print"}} & set(args):
+    with (fake / "commands").open("a") as log:
+        log.write(line + "\\n")
+broken = (fake / "broken").read_text()
+if broken and broken in line:
+    sys.exit("broken")
+pid, linger, job, enabled = (fake / n for n in ("pid", "linger", "job", "enabled"))
+def alive():
+    asked = ["kill", "-0", pid.read_text() if pid.exists() else "none"]
+    return subprocess.run(asked, capture_output=True).returncode == 0
+def start(argv, env):
+    log = (fake / "serve.log").open("a")
+    # 本物と同じく、端末の RELKB_ の設定はサービスに渡らない。ポートだけは、テストどうしがぶつからないように変える
+    kept = {{k: v for k, v in os.environ.items() if not k.startswith("RELKB_")}}
+    kept["RELKB_PORT"] = (fake / "port").read_text()
+    if not (fake / "real").exists():
+        assert argv[1:] == ["serve"]
+        argv = [sys.executable, "-c", {light!r}]
+    pid.write_text(str(subprocess.Popen(argv, env={{**kept, **env}}, stdout=log, stderr=log).pid))
+def stop():
+    if alive():
+        os.kill(int(pid.read_text()), signal.SIGTERM)
+    pid.unlink(missing_ok=True)
+if name == "claude":
+    file = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or home) / ".claude.json"
+    data = json.loads(file.read_text()) if file.exists() else {{}}
+    servers = data.setdefault("mcpServers", {{}})
+    if args[1] == "add":
+        if "relkb" in servers:
+            sys.exit("already exists")
+        key, value = args[-1].split(": ", 1)
+        servers["relkb"] = {{"type": "http", "url": args[7], "headers": {{key: value}}}}
+    else:
+        del servers["relkb"]
+    file.write_text(json.dumps(data))
+elif name == "loginctl":
+    if args[0] == "show-user":
+        print("yes" if linger.exists() else "no")
+    else:
+        linger.touch() if args[0] == "enable-linger" else linger.unlink()
+elif name == "systemctl":
+    if args[1] in ("is-enabled", "is-active"):
+        yes = enabled.exists() if args[1] == "is-enabled" else alive()
+        print("yes" if yes else "no")
+        sys.exit(0 if yes else 3)
+    if args[1] == "enable":
+        enabled.touch()
+        unit = (home / "{unit}").read_text()
+        found = dict(x.split("=", 1) for x in re.findall("^Environment=(.*)", unit, re.M))
+        if not alive():
+            start(shlex.split(re.search("^ExecStart=(.*)", unit, re.M)[1]), found)
+    if args[1] == "disable":
+        enabled.unlink(missing_ok=True)
+        stop()
+elif args[0] == "print" and args[1].endswith("/relkb"):
+    # 本物と同じく、サーバーが止まっていても、登録があれば成功する
+    if not job.exists():
+        sys.exit(113)
+    print("\\tstate = running\\n\\tpid = " + pid.read_text() if alive() else "\\tstate = not running")
+elif args[0] == "bootstrap":
+    if job.exists():
+        sys.exit("Bootstrap failed: 5: Input/output error")
+    job.touch()
+    plist = plistlib.loads(pathlib.Path(args[2]).read_bytes())
+    start(plist["ProgramArguments"], plist["EnvironmentVariables"])
+elif args[0] == "bootout":
+    if not job.exists():
+        sys.exit("Boot-out failed: 3: No such process")
+    job.unlink()
+    stop()
+"""
+
+
+def _read(file: Path) -> str:
+    return file.read_text() if file.exists() else ""
+
+
+class Machine:
+    """空のホームと、台本のコマンドだけが見える PATH。"""
+
+    def __init__(
+        self, root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self.root = root
+        self.patch = monkeypatch
+        self.capsys = capsys
+        self.fake = root / "fake"
+        self.data = root / ".local/share/relkb"
+        self.guide = root / ".claude/CLAUDE.md"
+        with socket.create_server(("127.0.0.1", 0)) as free:
+            self.port = free.getsockname()[1]
+        self.url = f"http://127.0.0.1:{self.port}/mcp"
+        self.fake.mkdir(parents=True)
+        (self.fake / "port").write_text(str(self.port))
+        script = FAKE.format(python=sys.executable, unit=UNIT, light=LIGHT)
+        for name in ("claude", "systemctl", "loginctl", "launchctl"):
+            (self.fake / name).write_text(script)
+            (self.fake / name).chmod(0o755)
+        self.break_("")
+        for name in [n for n in os.environ if n.startswith(("RELKB_", "CLAUDE_CONFIG_DIR"))]:
+            monkeypatch.delenv(name)
+        monkeypatch.setenv("HOME", str(root))
+        monkeypatch.setenv("PATH", f"{self.fake}:/usr/bin:/bin")
+        monkeypatch.setattr("sys.platform", "linux")
+        # 既定のポートでは、このマシンで動いている relkb とぶつかる
+        monkeypatch.setattr("relkb.adapters.home.Home.PORT", self.port, raising=False)
+
+    def break_(self, words: str) -> None:
+        """この文字を含むコマンドを失敗させる（空なら、どれも失敗させない）。"""
+        (self.fake / "broken").write_text(words)
+
+    def run(self, *args: str, answer: str = "y\n") -> int:
+        self.patch.setattr("sys.stdin", io.StringIO(answer))
+        try:
+            return main(["setup", *args])
+        except SystemExit as stopped:
+            # 引数の誤りは argparse が終了コードで返す
+            return int(stopped.code or 0)
+
+    def commands(self) -> list[str]:
+        """設定を変えるコマンドを、呼ばれた順に返す。"""
+        return _read(self.fake / "commands").splitlines()
+
+    def files(self) -> dict[str, bytes]:
+        """使う人の設定にあたるファイルの中身（台本の記録と relkb のデータは除く）。"""
+        return {
+            str(path.relative_to(self.root)): path.read_bytes()
+            for path in sorted(self.root.rglob("*"))
+            if path.is_file() and path.relative_to(self.root).parts[0] not in ("fake", ".local")
+        }
+
+    def kill(self) -> None:
+        """サーバーのプロセスだけを終わらせて、終わるまで待つ。"""
+        pid = int((self.fake / "pid").read_text())
+        with contextlib.suppress(ProcessLookupError):
+            for _ in range(600):
+                os.kill(pid, signal.SIGTERM)
+                time.sleep(0.1)
+            raise TimeoutError(pid)
+
+    @property
+    def server(self) -> Any:
+        """Claude Code に登録してある relkb の接続。"""
+        config = json.loads(_read(self.root / ".claude.json") or "{}")
+        return config.get("mcpServers", {}).get("relkb")
+
+
+@pytest.fixture
+def machine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> Iterator[Machine]:
+    made = Machine(tmp_path / "user", monkeypatch, capsys)
+    yield made
+    set_language("ja")
+    if (made.fake / "pid").exists():
+        made.kill()
+
+
+def test_setup_connects_claude_code_from_an_empty_home(machine: Machine) -> None:
+    (machine.fake / "real").touch()
+    assert machine.run() == 0
+
+    token = (machine.data / "token").read_text().strip()
+    headers = {"Authorization": f"Bearer {token}"}
+    assert machine.server == {"type": "http", "url": machine.url, "headers": headers}
+    # 登録したとおりの URL と合言葉で、起動したサーバーが答える
+    for sent, refused in ((headers, False), ({}, True)):
+        reply = httpx2.post(machine.url, json={}, headers=sent, trust_env=False, timeout=60)
+        assert (reply.status_code == 401) == refused
+    assert "relkb の search で探す" in machine.guide.read_text()
+    # 合言葉そのものは、画面に出さない
+    out, err = machine.capsys.readouterr()
+    assert out.count("✓ ") == 4
+    assert out.endswith("Claude Code の新しいセッションから使える\n")
+    assert token not in out + err
+
+
+def test_setup_restarts_the_server_after_a_crash_and_a_reboot(machine: Machine) -> None:
+    machine.patch.setenv("RELKB_LANG", "en")
+    assert machine.run() == 0
+
+    assert (machine.root / UNIT).read_text() == (
+        "[Unit]\nDescription=relkb\n\n[Service]\n"
+        f'ExecStart="{Path(sys.prefix).resolve() / "bin/relkb"}" serve\n'
+        "Environment=RELKB_LANG=en\n"
+        "Restart=on-failure\nRestartPreventExitStatus=1\nMemoryMax=768M\n\n"
+        "[Install]\nWantedBy=default.target\n"
+    )
+    # enable で起動時に、enable-linger でログインしていなくても始まる
+    assert "systemctl --user enable --now relkb" in machine.commands()
+    assert "loginctl enable-linger" in machine.commands()
+
+
+@pytest.mark.parametrize("answer", ["", "\n", "n\n"])
+def test_setup_shows_every_change_and_changes_nothing_when_refused(
+    answer: str, machine: Machine
+) -> None:
+    assert machine.run(answer=answer) == 1
+
+    out = machine.capsys.readouterr().out
+    for shown in (
+        f"{machine.root / UNIT}:\n     [Unit]\n",
+        "$ systemctl --user enable --now relkb",
+        "$ loginctl enable-linger",
+        f"$ claude mcp add --transport http --scope user relkb {machine.url}",
+        str(machine.guide),
+        "- 調べ物を始める前に",
+    ):
+        assert shown in out
+    assert out.endswith("何も変えていない\n")
+    assert (machine.files(), machine.commands()) == ({}, [])
+    assert not machine.data.exists()
+
+
+def test_setup_twice_changes_nothing_the_second_time(machine: Machine) -> None:
+    assert machine.run() == 0
+    files, commands = machine.files(), machine.commands()
+    machine.capsys.readouterr()
+
+    # 聞かれないので、答えが無くても済む
+    assert machine.run(answer="") == 0
+
+    assert machine.capsys.readouterr().out.startswith("変えるものは無い\n")
+    assert (machine.files(), machine.commands()) == (files, commands)
+
+
+@pytest.mark.parametrize("before", [None, b"", b"- my rule", b"- my rule\r\n\n"])
+def test_undo_restores_the_settings_and_keeps_the_data(
+    before: bytes | None, machine: Machine
+) -> None:
+    if before is not None:
+        machine.guide.parent.mkdir()
+        machine.guide.write_bytes(before)
+    (machine.root / ".claude.json").write_text('{"mcpServers": {}, "theme": "dark"}')
+    files = machine.files()
+    assert machine.run() == 0
+
+    assert machine.run("--undo", answer="n\n") == 1
+    assert (machine.root / UNIT).exists()
+    # 使う人があとで置き場や Claude Code の設定のフォルダを変えても、setup が足した所を外す
+    machine.patch.setenv("RELKB_HOME", str(machine.root / "elsewhere"))
+    machine.patch.setenv("CLAUDE_CONFIG_DIR", str(machine.root / "other"))
+    assert machine.run("--undo") == 0
+
+    assert machine.files() == files
+    assert not (machine.fake / "pid").exists()
+    assert (machine.data / "token").exists()
+    assert not (machine.fake / "linger").exists()
+    machine.capsys.readouterr()
+    assert (machine.run("--undo"), machine.capsys.readouterr().out) == (0, "変えるものは無い\n")
+
+
+@pytest.mark.parametrize("before", ["- my rule", "- my rule\n", ""])
+@pytest.mark.parametrize("after", ["\n- added later\n", ""])
+def test_undo_keeps_lines_apart_when_the_user_wrote_after_the_guide(
+    before: str, after: str, machine: Machine
+) -> None:
+    kept = machine.root / "dotfiles.md"
+    kept.write_text(before)
+    kept.chmod(0o640)
+    machine.guide.parent.mkdir()
+    machine.guide.symlink_to(kept)
+    assert machine.run() == 0
+    # after が空なら、エディタがファイルの最後の改行を消した場合になる
+    kept.write_text(kept.read_text().rstrip() + after)
+
+    assert machine.run("--undo") == 0
+
+    edge = "\n" if before == "- my rule" and after else ""
+    assert kept.read_text() == before + edge + after.lstrip()
+    # リンクも、元のファイルの権限も残す
+    assert machine.guide.is_symlink()
+    assert kept.stat().st_mode & 0o777 == 0o640
+
+
+@pytest.mark.parametrize("step", ["claude mcp add", "loginctl enable-linger"])
+def test_setup_continues_where_it_stopped(step: str, machine: Machine) -> None:
+    machine.patch.setenv("RELKB_LANG", "en")
+    machine.break_(step)
+    assert machine.run() == 1
+    assert f"{step} failed (broken)" in machine.capsys.readouterr().err
+    # 権限が無くて最後の設定だけが失敗しても、接続と指示は済んでいる
+    assert bool(machine.server) == (step != "claude mcp add")
+
+    machine.break_("")
+    # 画面の案内のとおりに続けて RELKB_LANG を付け忘れても、画面と指示は、前に選んだ言語のままにする
+    machine.patch.delenv("RELKB_LANG")
+    assert machine.run() == 0
+
+    assert machine.server
+    assert "Before researching something" in machine.guide.read_text()
+    assert (machine.fake / "linger").exists()
+    assert machine.commands().count("systemctl --user enable --now relkb") == 1
+    assert machine.run("--undo") == 0
+    out, err = machine.capsys.readouterr()
+    assert out.count("Make these changes? [y/N]") == 2
+    assert not re.search("[ぁ-んァ-ヶ一-龠]", out + err)
+
+
+@BOTH
+@pytest.mark.parametrize("token", ["", "broken\n", "0" * 64 + "\n"])
+def test_setup_stops_when_the_token_does_not_match_the_running_server(
+    token: str, platform: str, name: str, machine: Machine
+) -> None:
+    machine.patch.setattr("sys.platform", platform)
+    assert machine.run() == 0
+    file = machine.data / "token"
+    file.write_text(token)
+    if not token:
+        file.unlink()
+    files, commands = machine.files(), machine.commands()
+
+    assert machine.run() == 1
+
+    # 今の接続を外さず、サーバーの知らない合言葉も作らない
+    err = machine.capsys.readouterr().err
+    assert f"合言葉のファイル（{file}）が、動いているサーバーの合言葉と合わない" in err
+    assert (machine.files(), machine.commands(), _read(file)) == (files, commands, token)
+    restart = {UNIT: "systemctl --user restart relkb", PLIST: f"launchctl kickstart -k {JOB}"}
+    assert err.endswith(f"$ {restart[name]}\n")
+
+
+@pytest.mark.parametrize("installed", [False, True])
+def test_setup_without_claude_code_shows_how_to_connect(installed: bool, machine: Machine) -> None:
+    if installed:
+        machine.patch.setenv("CLAUDE_CONFIG_DIR", str(machine.root))
+    else:
+        (machine.fake / "claude").unlink()
+    # 最後の設定が失敗しても、つなぎ方は見せる
+    machine.break_("enable-linger")
+    assert machine.run() == 1
+    machine.break_("")
+    assert machine.run() == 0
+    out, err = machine.capsys.readouterr()
+    assert out.count(f"  URL: {machine.url}\n") == 2
+    assert f"Authorization: Bearer <{machine.data / 'token'} の中身>" in out
+    assert (machine.data / "token").read_text().strip() not in out + err
+    assert machine.server is None
+    assert not machine.guide.exists()
+    # あとで使う人が自分で足した接続は、外さない
+    machine.patch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    mine = json.dumps({"mcpServers": {"relkb": {"type": "http", "url": machine.url}}})
+    (machine.root / ".claude.json").write_text(mine)
+    assert machine.run("--undo") == 0
+    assert machine.files() == {".claude.json": mine.encode()}
+
+
+@pytest.mark.parametrize("step", ["daemon-reload", "disable-linger", "claude mcp remove"])
+def test_undo_continues_where_it_stopped(step: str, machine: Machine) -> None:
+    assert machine.run() == 0
+    machine.break_(step)
+    assert machine.run("--undo") == 1
+    machine.break_("")
+    assert machine.run("--undo") == 0
+
+    assert machine.files().keys() == {".claude.json"}
+    assert machine.server is None
+
+
+@BOTH
+def test_setup_rewrites_its_own_service_when_the_server_does_not_run(
+    platform: str, name: str, machine: Machine
+) -> None:
+    machine.patch.setattr("sys.platform", platform)
+    machine.patch.setenv("RELKB_LANG", "en")
+    # 合言葉のファイルが壊れていて、serve が起動できない
+    machine.data.mkdir(parents=True)
+    (machine.data / "token").write_text("broken\n")
+    with machine.patch.context() as short:
+        short.setattr("relkb.adapters.inbound.setup.WAIT_SECONDS", 0.5)
+        assert machine.run() == 1
+    assert "run relkb setup again" in machine.capsys.readouterr().err
+    assert machine.server is None
+    machine.kill()
+
+    (machine.data / "token").unlink()
+    # 付け忘れても、前に選んだ言語のまま起動する
+    machine.patch.delenv("RELKB_LANG")
+    assert machine.run() == 0
+
+    assert machine.server
+    assert re.search("RELKB_LANG.*en", (machine.root / name).read_text(), re.DOTALL)
+    # 合言葉が変わっていれば、つなぎ直す
+    machine.kill()
+    (machine.data / "token").write_text("0" * 64 + "\n")
+    assert machine.run() == 0
+    assert machine.server["headers"] == {"Authorization": f"Bearer {'0' * 64}"}
+    assert machine.run("--undo") == 0
+    assert machine.files().keys() == {".claude.json"}
+
+
+OWN = '{"mcpServers": {"relkb": {"type": "http", "url": "http://127.0.0.1:8765/mcp"}}}'
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "reason"),
+    [
+        (UNIT, "[Service]\nExecStart=relkb serve\n", "サービスの設定"),
+        (f"{UNIT}.d/override.conf", "[Service]\nMemoryMax=2G\n", "サービスの設定"),
+        (".claude.json", OWN, "relkb の接続がある"),
+        (".claude.json", f'{{"projects": {{"/work/acme": {OWN}}}}}', "relkb の接続がある"),
+        (None, "", "環境変数 RELKB_PORT が設定してある"),
+    ],
+)
+def test_setup_stops_without_changes_when_the_user_configured_relkb(
+    name: str | None, text: str, reason: str, machine: Machine
+) -> None:
+    if name is None:
+        machine.patch.setenv("RELKB_PORT", "8800")
+    else:
+        (machine.root / name).parent.mkdir(parents=True, exist_ok=True)
+        (machine.root / name).write_text(text)
+    files = machine.files()
+
+    assert machine.run() == 1
+
+    err = machine.capsys.readouterr().err
+    assert reason in err
+    assert "docs/operations.ja.md#手で設定する" in err
+    assert (machine.files(), machine.commands()) == (files, [])
+
+
+@BOTH
+def test_setup_and_undo_leave_what_the_user_changed_after_setup(
+    platform: str, name: str, machine: Machine
+) -> None:
+    machine.patch.setattr("sys.platform", platform)
+    assert machine.run() == 0
+    commands = machine.commands()
+    edits = {
+        ".claude.json": ('"headers": {', '"headers": {"X-Team": "acme", '),
+        ".claude/CLAUDE.md": ("<!-- relkb:end", "- 社内の資料は探さない\n<!-- relkb:end"),
+        name: ("RELKB_LANG", "RELKB_EVENTS"),
+    }
+    for path, (old, new) in edits.items():
+        file = machine.root / path
+        file.write_text(file.read_text().replace(old, new))
+        assert machine.run() == 1
+    err = machine.capsys.readouterr().err
+    assert "relkb の接続がある" in err
+    assert "サービスの設定" in err
+    kept = {path: (machine.root / path).read_bytes() for path in edits}
+
+    assert machine.run("--undo") == 0
+
+    # setup のままなのは、ログアウトしても止めない設定だけ
+    linger = [] if name == PLIST else ["loginctl disable-linger"]
+    assert (machine.files(), machine.commands()) == (kept, commands + linger)
+    out = machine.capsys.readouterr().out
+    for left in (machine.root / name, machine.guide, "Claude Code に登録した relkb"):
+        assert f"{left} は書き直してあるので残す" in out
+    assert f"$ rm {machine.root / name}" in out
+    # サーバーも、使う人のものとして動かしたままにする
+    os.kill(int((machine.fake / "pid").read_text()), 0)
+    # 控えの無いマシンでは、よそから持ってきた指示にも触らない
+    assert machine.run("--undo") == 0
+    assert machine.files() == kept
+
+
+def test_setup_refuses_a_used_port_and_a_missing_service_manager(machine: Machine) -> None:
+    with socket.create_server(("127.0.0.1", machine.port)):
+        assert machine.run() == 1
+    assert f"ポート {machine.port} を、ほかの" in machine.capsys.readouterr().err
+
+    machine.break_("systemctl")
+    assert machine.run() == 1
+    assert "サービスを登録できない" in machine.capsys.readouterr().err
+
+    # uvx の一時の環境
+    prefix = machine.fake / "uv/archive-v0/abc"
+    (prefix / "bin").mkdir(parents=True)
+    (prefix / "bin/relkb").touch()
+    machine.patch.setattr("sys.prefix", str(prefix))
+    assert machine.run() == 1
+    assert "一時の環境" in machine.capsys.readouterr().err
+    assert (machine.files(), machine.commands()) == ({}, [])
+
+
+def test_setup_uses_launchd_on_macos_and_undoes_it(machine: Machine) -> None:
+    machine.patch.setattr("sys.platform", "darwin")
+    # 指示に relkb のことがもう書いてあれば、足さない
+    machine.guide.parent.mkdir()
+    machine.guide.write_text("- 調べる前に relkb で探す\n")
+    assert machine.run() == 0
+    assert machine.guide.read_text() == "- 調べる前に relkb で探す\n"
+
+    file = machine.root / PLIST
+    plist = plistlib.loads(file.read_bytes())
+    assert plist["ProgramArguments"] == [str(Path(sys.prefix).resolve() / "bin/relkb"), "serve"]
+    assert (plist["RunAtLoad"], plist["KeepAlive"]) == (True, {"Crashed": True})
+    # サーバーだけが終わり、launchd の登録は残っているところから、起動し直す
+    machine.kill()
+    done = len(machine.commands())
+    assert machine.run() == 0
+    start = f"launchctl bootstrap {JOB.removesuffix('/relkb')} {file}"
+    assert machine.commands()[done:] == [f"launchctl bootout {JOB}", start]
+    # 使う人が先に止めてあっても、元に戻せる
+    subprocess.run([str(machine.fake / "launchctl"), "bootout", JOB], check=True)  # noqa: S603
+
+    assert machine.run("--undo") == 0
+
+    assert not file.exists()
+    assert not [line for line in machine.commands() if "ctl --user" in line or "loginctl" in line]
+
+
+@pytest.mark.parametrize(
+    ("lang", "page"), [("ja", "docs/operations.ja.md"), ("en", "docs/operations.md")]
+)
+def test_the_guide_is_the_same_as_in_the_docs(lang: str, page: str, machine: Machine) -> None:
+    machine.patch.setenv("RELKB_LANG", lang)
+
+    machine.run(answer="")
+
+    shown = re.sub(r"^     ", "", machine.capsys.readouterr().out, flags=re.MULTILINE)
+    guide = (REPO / page).read_text().split("```markdown\n", 1)[1].split("```", 1)[0]
+    assert guide in shown

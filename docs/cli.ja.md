@@ -13,7 +13,7 @@
    relkb skills ~/.claude/skills
    ```
 
-2. コマンドで使うことをエージェントに伝えます。Claude Code なら、[README](../README.md) の 3 項目と一緒に、次の行を `~/.claude/CLAUDE.md` に足します。
+2. コマンドで使うことをエージェントに伝えます。Claude Code なら、[手で設定する](operations.ja.md#手で設定する)の 3 項目と一緒に、次の行を `~/.claude/CLAUDE.md` に足します。
 
    ```markdown
    - relkb は MCP ではなく `relkb call` で使う。最初に `relkb tools` を実行して読む。

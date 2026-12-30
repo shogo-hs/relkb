@@ -2,8 +2,9 @@
 
 [日本語](operations.ja.md) | [README](../README.en.md) | [Use relkb from the command line](cli.md)
 
-You do not need to read this from top to bottom. Start with [Keep it running](#keep-it-running), and come back for the rest when you need it.
+You do not need to read this from top to bottom. To get started, see the [README](../README.en.md#quick-start), and come back here when you need it.
 
+- [Set it up by hand](#set-it-up-by-hand)
 - [Keep it running](#keep-it-running)
 - [Update](#update)
 - [Back up, move, or uninstall](#back-up-move-or-uninstall)
@@ -20,9 +21,45 @@ You do not need to read this from top to bottom. Start with [Keep it running](#k
 
 The examples assume that you installed relkb with `uv tool install` and kept the default data folder, `~/.local/share/relkb`. If you set `RELKB_HOME`, use that path instead.
 
+## Set it up by hand
+
+These are the steps if you do not use `relkb setup` from the [README](../README.en.md#quick-start). `relkb setup` is for first-time use with the default port and data folder. It stops without changing anything, and points here, if it finds one of these:
+
+- an environment variable starting with `RELKB_`, other than `RELKB_LANG`
+- a service file that you wrote, or that you edited after setup wrote it
+- a relkb connection in Claude Code that you added yourself, or changed after setup added it
+
+Also use these steps where a service cannot be registered, such as in a container.
+
+1. Start the server. It runs until you stop it.
+
+   ```bash
+   RELKB_LANG=en relkb serve
+   ```
+
+2. Leave the server running and connect your agent from another terminal on the same machine. For Claude Code:
+
+   ```bash
+   claude mcp add --transport http --scope user relkb http://127.0.0.1:8765/mcp \
+     --header "Authorization: Bearer $(cat ~/.local/share/relkb/token)"
+   ```
+
+   For other MCP clients, use the URL `http://127.0.0.1:8765/mcp` and the header `Authorization: Bearer <contents of ~/.local/share/relkb/token>`.
+
+3. Tell your agent when to use it. Add this to your agent's instructions (for Claude Code, `~/.claude/CLAUDE.md`):
+
+```markdown
+- Before researching something, use relkb's search to see if it was researched before. To read a claim in detail, pass its id to read_doc.
+- Fetch web pages with relkb's fetch_doc and read them with read_doc, so that quotes can be checked.
+- After researching something, write a note with write_doc, then remember each conclusion as one claim.
+  Cite both the page's URL and the note (doc:d<number>).
+```
+
 ## Keep it running
 
-Run relkb as a service so that it starts with your machine and restarts after a crash. If you started `relkb serve` by hand, stop it first.
+Run relkb as a service so that it starts with your machine and restarts after a crash. If you ran `relkb setup`, this is already done. If you started `relkb serve` by hand, stop it first.
+
+`relkb setup` writes a file in the same place as the examples below, and it works the same way. You can edit that file later. From then on it is yours: setup does not rewrite it, and `--undo` does not delete it. If you change the port, also add the connection to your agent again with the new URL.
 
 ### Linux (systemd)
 
@@ -195,6 +232,15 @@ From then on, use only one of the two folders. They do not sync. To bring over a
 Passkeys for the approval page keep working only if the name in `RELKB_ADMIN_ORIGIN` stays the same and you still have the same authenticator. Otherwise, [register again](#you-lost-all-passkeys).
 
 ### Uninstall
+
+If you started with `relkb setup`, remove the settings it added, then remove relkb. What you edited after setup (the service file, the connection, or the instructions) stays, and the command below shows how to remove it.
+
+```bash
+RELKB_LANG=en relkb setup --undo
+uv tool uninstall relkb
+```
+
+If you set it up by hand:
 
 ```bash
 systemctl --user disable --now relkb

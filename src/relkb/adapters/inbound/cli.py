@@ -158,6 +158,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser(
         "serve", help=tr("エージェントがつなぐサーバーを起動する（RELKB_PORT。既定 8765）")
     )
+    setup = commands.add_parser(
+        "setup", help=tr("初めて使う人のために、常駐とエージェントへの接続を、確かめてから済ませる")
+    )
+    setup.add_argument(
+        "--undo", action="store_true", help=tr("前の setup が足した設定だけを外す（記録は残す）")
+    )
     read = commands.add_parser("read", help=tr("人が読む読み物 1 枚（Markdown）を標準出力に出す"))
     read.add_argument("--scope", help=tr("この範囲の主張だけを出す（省くと全部）"))
     query = commands.add_parser(
@@ -217,7 +223,11 @@ def _run(args: argparse.Namespace, home: Home) -> int:
         終了コード。
     """
     if args.command == "serve":
-        return _serve(home, setting("RELKB_PORT") or "8765")
+        return _serve(home, setting("RELKB_PORT") or str(home.PORT))
+    if args.command == "setup":
+        from relkb.adapters.inbound.setup import setup
+
+        return setup(undo=args.undo)
     if args.command == "export":
         return _export(home, args.folder, with_calls=args.calls, about=args.about)
     if args.command == "merge":
@@ -342,7 +352,7 @@ def admin_port() -> AdminPort | None:
             tr(t"RELKB_ADMIN_PORT は 0〜65535 の整数にする（受け取った値: {shown(value)}）")
         )
     others = {
-        parse_port(setting("RELKB_PORT") or "8765"),
+        parse_port(setting("RELKB_PORT") or str(Home.PORT)),
         parse_port(setting("RELKB_PUBLIC_PORT")),
     }
     # 0 は空いているポートを取るので、重ならない
