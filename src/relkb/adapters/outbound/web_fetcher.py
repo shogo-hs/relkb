@@ -90,9 +90,9 @@ _ARXIV = re.compile(
 _ARXIV_ID = re.compile(r"(?:\d{4}\.\d{4,5}|[a-z]+(?:-[a-z]+)*(?:\.[A-Z]{2})?/\d{7})(?:v\d+)?")
 _ATOM = "{http://www.w3.org/2005/Atom}"
 # HTML の取り出しの途中で挟む印（Unicode がプログラムの中だけで使う字に決めた範囲）。順に、HTML のソースの改行・
-# ブロックの境目・表のマスの始まり。_gap が、続く空白とまとめて改行・タブ・空白に替える
-_WRAP, _EDGE, _CELL = "\ufdd0", "\ufdd1", "\ufdd2"
-_GAP = re.compile(rf"[ \t\n\u3000{_WRAP}{_EDGE}{_CELL}]+")
+# ブロックの境目・表のマスの始まり・pre の中の li の始まり。_gap が、続く空白とまとめて改行・タブ・空白に替える
+_WRAP, _EDGE, _CELL, _ITEM = "\ufdd0", "\ufdd1", "\ufdd2", "\ufdd6"
+_GAP = re.compile(rf"[ \t\n\u3000{_WRAP}{_EDGE}{_CELL}{_ITEM}]+")
 _SOURCE_BREAK = re.compile(r"[\n\r\f]")
 # pre の中の空白は、画面にそのまま出る（コードの字下げや、字でそろえた列）。_gap がまとめないように印に替えておき、
 # 最後に戻す
@@ -423,15 +423,16 @@ def _clean_title(title: str) -> str:
 def _gap(found: re.Match[str]) -> str:
     """続く空白と印を、画面での離れ方に合わせて 1 つにする。
 
-    ブロックの境目を含めば改行（要素の始まりと HTML のソースの改行が 2 つ以上なら空行）、表のマスの間ならタブ、ほかは
-    空白にする。行の頭の空のマスは、下の行と列がずれないようタブを残す。
+    ブロックの境目を含めば改行（要素の始まりと HTML のソースの改行が 2 つ以上か、pre の中に空の li があれば空行）、
+    表のマスの間ならタブ、ほかは空白にする。行の頭の空のマスは、下の行と列がずれないようタブを残す。
     """
     run = found[0]
     if "\n" not in run and _EDGE not in run:
         return "\t" * run.count(_CELL) or " "
     if _CELL in run:
         return "\n" + "\t" * (re.split(f"[\n{_EDGE}]", run)[-1].count(_CELL) - 1)
-    breaks = "\n\n" if run.count("\n") + run.count(_WRAP) > 1 else "\n"
+    blank = run.count("\n") + run.count(_WRAP) > 1 or run.count(_ITEM) > 1
+    breaks = "\n\n" if blank else "\n"
     return breaks + (" " if _WRAP not in run and re.search(r"[ \t\u3000]\Z", run) else "")
 
 
@@ -501,10 +502,12 @@ class _TextExtractor(HTMLParser):
             self.skipping.append(tag)
         if tag == "title" and not (self._title_done or self._in_body or "svg" in self.skipping):
             self._in_title = True
-        # pre の中で 1 行ずつ要素に分けたコードは、行の間に空行が無い。要素の境目だけにして、改行は数えない
+        # pre の中で 1 行ずつ要素に分けたコードは、行の間に空行が無い。要素の境目だけにして、改行は数えない。
+        # li は、中身が無くても画面で 1 行を占めるので、空の行と分かるよう印を足す
         line = self._in_pre and tag in self.BLOCK and tag != "br"
         self._in_pre = self._in_pre or tag == "pre"
-        self.parts.append(_EDGE if line else self.MARKS.get(tag, ""))
+        mark = _EDGE + _ITEM if tag == "li" else _EDGE
+        self.parts.append(mark if line else self.MARKS.get(tag, ""))
 
     def handle_endtag(self, tag: str) -> None:
         """捨てる要素を出て、ブロックの要素の後ろに境目を挟む。
