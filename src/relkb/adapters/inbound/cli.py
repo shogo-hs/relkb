@@ -975,17 +975,24 @@ def _import_locked(home: Home, folder: Path) -> int:
             ),
             file=sys.stderr,
         )
+    # 何回かに分けて確定するので、一時の名前で作り、入れ終わってから本来の名前にする（途中で落ちても、
+    # 半端な保存先が本来の名前で残らない）。保存先が別の場所へのリンクなら、その先の隣に作る
+    target = home.store.resolve()
+    building = target.with_name(f"{target.name}.import.tmp")
     try:
-        store = import_snapshot(snapshot, lambda: RelateStore(home.store), local_now().date())
+        if building.exists():
+            # 前回、入れる途中で落ちた残り
+            shutil.rmtree(building)
+        import_snapshot(snapshot, lambda: RelateStore(building), local_now().date()).close()
+        building.rename(target)
     except ImportRefusedError as error:
         print(tr("取り込みをやめた。決まりに外れている:"), file=sys.stderr)
         print("\n".join(f"  {problem}" for problem in error.problems), file=sys.stderr)
         return 1
     except BaseException:
         # 入れている途中で失敗したら、中途半端な保存先を残さない
-        shutil.rmtree(home.store, ignore_errors=True)
+        shutil.rmtree(building, ignore_errors=True)
         raise
-    store.close()
     print(tr(t"{folder} から {home.store} を作った"), file=sys.stderr)
     _import_docs(home, folder, snapshot)
     return 0

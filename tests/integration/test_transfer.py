@@ -4,6 +4,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -502,6 +503,90 @@ def test_import_that_fails_while_loading_leaves_no_store(
 
     assert not home.store.exists()
     assert main(["import", str(folder)]) == 0
+
+
+def run_import(home: Home, folder: Path, before: str = "") -> subprocess.CompletedProcess[str]:
+    """別のプロセスで `relkb import` を流す。before は、その前に同じプロセスで流す Python の文。"""
+    code = f"import sys\n{before}\nfrom relkb.adapters.inbound.cli import main\nsys.exit(main())"
+    return subprocess.run(  # noqa: S603
+        [sys.executable, "-c", code, "import", str(folder)],
+        env={**os.environ, "RELKB_HOME": str(home.root)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_import_takes_more_than_relate_commits_at_once(
+    home: Home, clock: FakeClock, tmp_path: Path
+) -> None:
+    folder, rows = exported(tmp_path, home, clock)
+    # relate が 1 回の確定で受け付けるのは 256 MB まで。4 バイトの字の引用で、それを超える量を作る
+    many = 1800
+    open_row = {**rows[0], "closed_at": None, "close_reason": None, "valid_to": None}
+    with (folder / "claims.jsonl").open("a", encoding="utf-8") as file:
+        for number in range(5, 5 + many):
+            cites = [
+                {"source": 1, "quote": f"{number}-{i}" + "𠮷" * 1950, "at": "2026-11-25"}
+                for i in range(20)
+            ]
+            row = {**open_row, "id": number, "text": f"倉庫 {number} の棚", "cites": cites}
+            file.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+    result = run_import(home, folder)
+    # 約 270 MB あるので、pytest が残すフォルダに置いていかない
+    (folder / "claims.jsonl").unlink()
+
+    assert (result.returncode, result.stderr) == (0, f"{folder} から {home.store} を作った\n")
+    store = RelateStore(home.store, read_only=True)
+    counts, last = store.counts(), store.claims([4 + many])[0]
+    store.close()
+    assert counts == (4 + many, 2, 4 + 20 * many, 0)
+    assert (last.text, len(last.cites)) == (f"倉庫 {4 + many} の棚", 20)
+
+
+def test_import_killed_halfway_starts_over(home: Home, clock: FakeClock, tmp_path: Path) -> None:
+    folder, _rows = exported(tmp_path, home, clock)
+    # 主張を入れ終わり、引用を入れる前に、強制終了する
+    killed = run_import(
+        home,
+        folder,
+        "import os\n"
+        "from relkb.adapters.outbound.relate_store import RelateStore\n"
+        "create = RelateStore._create\n"
+        "def stop(self, what, rows):\n"
+        "    if what == 'CITES':\n"
+        "        os.kill(os.getpid(), 9)\n"
+        "    create(self, what, rows)\n"
+        "RelateStore._create = stop",
+    )
+    assert killed.returncode == -9
+    assert not home.store.exists()
+
+    again = run_import(home, folder)
+
+    assert (again.returncode, again.stderr) == (0, f"{folder} から {home.store} を作った\n")
+    assert sorted(path.name for path in home.root.glob("store*")) == ["store", "store.old"]
+    store = RelateStore(home.store, read_only=True)
+    write_snapshot(tmp_path / "again", store.snapshot(with_calls=False), with_calls=False)
+    store.close()
+    assert read_all(tmp_path / "again") == read_all(folder)
+
+
+def test_import_builds_behind_a_link_to_another_folder(
+    home: Home, clock: FakeClock, tmp_path: Path
+) -> None:
+    folder, _rows = exported(tmp_path, home, clock)
+    (tmp_path / "disk" / "store").mkdir(parents=True)
+    home.store.symlink_to(tmp_path / "disk" / "store")
+
+    assert main(["import", str(folder)]) == 0
+
+    assert home.store.is_symlink()
+    assert [path.name for path in (tmp_path / "disk").iterdir()] == ["store"]
+    store = RelateStore(home.store, read_only=True)
+    assert len(store.snapshot(with_calls=False).claims) == 4
+    store.close()
 
 
 def test_git_ignores_the_git_environment_of_the_caller(
