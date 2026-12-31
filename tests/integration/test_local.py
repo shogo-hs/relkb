@@ -4,19 +4,22 @@ import os
 import re
 import signal
 import socket
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
-import httpx2
 import pytest
 import relate
 
-from relkb.adapters.home import AlreadyRunningError, Home
+from relkb.adapters.home import Home
 from relkb.adapters.inbound import local
 from relkb.adapters.inbound.cli import main
 from relkb.adapters.inbound.server import INSTRUCTIONS, Server
@@ -220,7 +223,8 @@ def test_tools_lists_the_guide_and_every_tool(capsys: pytest.CaptureFixture[str]
     assert main(["tools"]) == 0
     out = capsys.readouterr().out
 
-    assert out.startswith(INSTRUCTIONS + "\n\n" + local.USAGE + "\n\n## search\n")
+    assert out.startswith(INSTRUCTIONS + "\n\nこの機械では MCP でつながず、コマンドで使う。\n")
+    assert "同じ名前のスキル。\n\n## search\n" in out
     assert re.findall(r"^## (\S+)$", out, re.MULTILINE) == TOOLS
     search = out.split("## search\n")[1].split("\n## ")[0]
     assert search.startswith("主張を探す。")
@@ -334,13 +338,13 @@ def test_nothing_is_sent_after_the_tool_replies(
 ) -> None:
     # 返事のあとに要求を送ると、止まり始めた serve の閉じたポートへ合言葉が出うる。一覧は先に取る
     sent: list[str] = []
-    send = httpx2.AsyncClient.send
+    request = HTTPConnection.request
 
-    async def noting(self: httpx2.AsyncClient, request: httpx2.Request, **options: Any) -> Any:
-        sent.append(json.loads(request.content).get("method", "") if request.content else "")
-        return await send(self, request, **options)
+    def noting(self: HTTPConnection, method: str, url: str, body: bytes, headers: Any) -> None:
+        sent.append(json.loads(body)["method"])
+        request(self, method, url, body, headers)
 
-    monkeypatch.setattr(httpx2.AsyncClient, "send", noting)
+    monkeypatch.setattr(HTTPConnection, "request", noting)
     with serving(home):
         assert main(["call", "search", '{"query": "佐藤"}']) == 0
     # 版を決めてつなぐので、探り（server/discover）も古い形の初期化も送らない
@@ -422,7 +426,7 @@ def test_a_server_that_never_answers_is_given_up_on(
     home: Home, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # 受け付けたまま初期化に答えない相手には、締め切りで見切りを付ける（止まり続けない）
-    monkeypatch.setattr(local, "CONNECT_SECONDS", 0.5)
+    monkeypatch.setattr("relkb.adapters.inbound.handover.CONNECT_SECONDS", 0.5)
     held = threading.Event()
     done = threading.Event()
     with socket.socket() as silent:
@@ -519,35 +523,113 @@ def test_a_body_too_long_for_the_server_is_refused_as_too_long(
     assert not list(home.docs.glob("d*.md"))
 
 
-def test_a_lost_reply_is_not_run_again_locally(home: Home) -> None:
-    # 要求を送ったあとで返事を受け取れなければ、書き込みが通ったかもしれないので、手元で呼び直さない
-    async def lost(client: Any) -> None:
-        await local.call(client, "search", {"query": "佐藤"})
-        raise RuntimeError("切れた") from httpx2.ReadError("切れた")
+@contextmanager
+def answering(home: Home, *replies: bytes | None) -> Iterator[list[str]]:
+    """要求 1 つごとに決めた本体を返す相手を、serve の代わりに立てる。None なら、返事をせずに切る。"""
+    left = list(replies)
+    seen: list[str] = []
 
-    with serving(home), pytest.raises(local.ServerCallError, match="返事を受け取れなかった"):
-        local.run(home, None, lost)
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_POST(self) -> None:
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            seen.append(json.loads(body)["method"])
+            reply = left.pop(0)
+            if reply is None:
+                self.close_connection = True
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(reply)))
+            self.end_headers()
+            self.wfile.write(reply)
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    with home.lock(), ThreadingHTTPServer(("127.0.0.1", 0), Handler) as stand_in:
+        home.token()
+        home.serving_on(stand_in.server_port)
+        thread = threading.Thread(target=stand_in.serve_forever)
+        thread.start()
+        try:
+            yield seen
+        finally:
+            stand_in.shutdown()
+            thread.join()
 
 
-def test_a_failure_after_the_tool_stage_began_is_not_run_again_locally(home: Home) -> None:
-    # ツールの要求の段に入ったら、つながらなかったように見えても手元に戻らない。mcp は返事のあとにも一覧を
-    # 取り直しうるので、そこで ConnectError になっても、ツールは走ったあとかもしれない
-    async def unreachable(client: Any) -> None:
-        await local.call(client, "search", {"query": "佐藤"})
-        raise httpx2.ConnectError("つながらない")
-
-    with serving(home), pytest.raises(local.ServerCallError, match="返事を受け取れなかった"):
-        local.run(home, None, unreachable)
+LISTED = b'{"jsonrpc": "2.0", "id": 1, "result": {"tools": []}}'
 
 
-def test_a_wrapped_connect_error_before_the_tool_falls_back_to_the_lock(home: Home) -> None:
-    # ツールの要求を出す前なら、包まれた ConnectError でも届いていないので手元に戻る（serve が居るので
-    # ロックを待って断られる）。fastmcp の版によっては ConnectError を RuntimeError に包む
-    async def wrapped(_: object) -> None:
-        raise RuntimeError("つながらない") from httpx2.ConnectError("つながらない")
+@pytest.mark.parametrize("reply", [None, b"", b'{"jsonrpc": "2.0", "id": 1, "error": {"code": 1}}'])
+def test_a_lost_reply_is_not_run_again_locally(
+    reply: bytes | None, home: Home, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 要求を送ったあとで返事を受け取れなければ、書き込みが通ったかもしれないので、送り直さず、手元でも呼び直さない
+    with answering(home, LISTED, reply) as seen:
+        assert main(["call", "remember", REMEMBERED]) == 1
+    assert seen == ["tools/list", "tools/call"]
+    assert capsys.readouterr() == (
+        "",
+        "置き場を開いている relkb serve に要求を送ったあとで、返事を受け取れなかった。"
+        "書き込むツールなら、通ったかを search や history で確かめてから呼び直す\n",
+    )
+    assert not home.store.exists()
 
-    with serving(home), pytest.raises(AlreadyRunningError):
-        local.run(home, None, wrapped)
+
+def test_a_server_that_drops_the_first_request_is_reported(
+    home: Home, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # ツールの要求はまだ送っていないので、通ったかもしれないとは言わない
+    with answering(home, None) as seen:
+        assert main(["call", "remember", REMEMBERED]) == 1
+    assert seen == ["tools/list"]
+    assert (
+        capsys.readouterr().err
+        == "置き場を開いている relkb serve につなげなかった。serve を起動し直す\n"
+    )
+
+
+def test_a_slow_tool_is_waited_for(
+    home: Home, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 締め切りは一覧が返るまで。ツールの返事は、それより長くかかっても待ち切る。途中の知らせは読み飛ばす
+    monkeypatch.setattr("relkb.adapters.inbound.handover.CONNECT_SECONDS", 0.5)
+    notice = b'data: {"jsonrpc": "2.0", "method": "notifications/progress", "params": {}}'
+    result = b'data: {"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": "ok"}]}}'
+
+    class Slow(bytes):
+        def __len__(self) -> int:
+            time.sleep(1)
+            return super().__len__()
+
+    reply = Slow(
+        b"event: message\r\n" + notice + b"\r\n\r\nevent: message\r\n" + result + b"\r\n\r\n"
+    )
+    with answering(home, LISTED, reply):
+        assert main(["call", "search", '{"query": "佐藤"}']) == 0
+    assert capsys.readouterr() == ("ok\n", "")
+
+
+def test_a_running_server_is_used_without_loading_the_mcp_libraries(home: Home) -> None:
+    # fastmcp と mcp は読み込むだけで数秒かかることがある。serve に委ねるときは、読み込まずに要求を送る
+    script = (
+        "import sys; from relkb.adapters.inbound.cli import main;"
+        " code = main(sys.argv[1:]);"
+        " print(*sorted({'fastmcp', 'mcp', 'uvicorn'} & set(sys.modules)), file=sys.stderr);"
+        " sys.exit(code)"
+    )
+    with serving(home):
+        for arguments in (["call", "remember", REMEMBERED], ["call", "search", "{}"], ["tools"]):
+            done = subprocess.run(  # noqa: S603  引数はこのテストが決めた値だけ
+                [sys.executable, "-c", script, *arguments],
+                env={**os.environ, "RELKB_HOME": str(home.root), "RELKB_LANG": "ja"},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            assert done.stderr.splitlines()[-1] == "", arguments
 
 
 @pytest.mark.parametrize(
