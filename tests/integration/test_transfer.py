@@ -95,6 +95,44 @@ def test_kb_files_match_a_fresh_export_after_every_tool_call(
     assert not (home.kb / "calls.jsonl").exists()
 
 
+def test_kb_files_follow_changed_removed_and_undone_claims(
+    kb: KnowledgeBase, home: Home, tmp_path: Path
+) -> None:
+    fill(kb)
+    before = kb.store.snapshot(with_calls=False).claims
+    # 途中で失敗して取り消した書き込みは、次の書き出しに残らない
+    with pytest.raises(relate.Error), kb.store._transaction():
+        kb.store._close(3, at="2026-11-26T00:00:00Z", reason="取り消す", valid_to="2026-11-26")
+        kb.store._rows("この文は断られる")
+    # 番号の途中の主張が消えて、後ろの行がずれる
+    kb.store.purge([4], [], at="2026-11-26T00:00:00Z", proposal=None, reason="誤登録")
+    # 手で直した書き出しは、変わっていない行も含めて元に戻す
+    (home.kb / "claims.jsonl").write_text("手で直した\n", encoding="utf-8")
+    assert kb.remember(CALLER, fact("会場は横浜の本社", based_on=[])).ok
+
+    kb.close()
+    fresh = RelateStore(home.store, read_only=True)
+    write_snapshot(tmp_path / "fresh", fresh.snapshot(with_calls=False), with_calls=False)
+    ids = [claim.id for claim in fresh.snapshot(with_calls=False).claims]
+    fresh.close()
+
+    assert [claim.id for claim in before] == [1, 2, 3, 4]
+    assert ids == [1, 2, 3, 5]
+    assert read_all(home.kb) == read_all(tmp_path / "fresh")
+
+
+def test_snapshot_reads_again_only_what_was_written(kb: KnowledgeBase) -> None:
+    fill(kb)
+    first = kb.store.snapshot(with_calls=False).claims
+    assert kb.recheck(CALLER, "c3", {"locator": "person:山田", "quote": "今もフォルダ"}).ok
+
+    second = kb.store.snapshot(with_calls=False).claims
+
+    # 確かめ直した c3 だけが読み直され、ほかは前に読んだものを使う
+    assert [new is old for new, old in zip(second, first, strict=True)] == [True, True, False, True]
+    assert [len(claim.cites) for claim in second] == [1, 1, 2, 1]
+
+
 def test_export_import_export_gives_the_same_bytes(
     home: Home, clock: FakeClock, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

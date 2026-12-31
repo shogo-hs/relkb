@@ -7,6 +7,7 @@ import signal
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import fields, is_dataclass
+from itertools import chain, repeat
 from pathlib import Path
 from types import UnionType
 from typing import Any, get_args, get_origin
@@ -87,13 +88,20 @@ class SnapshotFormatError(Exception):
     """書き出しのファイルが、決まった形で読めないときに送出する。"""
 
 
-def write_snapshot(folder: Path, snapshot: Snapshot, *, with_calls: bool) -> None:
+# 書き出しのファイルの名前から、前に書いた行の並び（行にする前の中身と、行の文）への対応
+type _Lines = dict[str, list[tuple[object, str]]]
+
+
+def write_snapshot(
+    folder: Path, snapshot: Snapshot, *, with_calls: bool, written: _Lines | None = None
+) -> None:
     """中身をテキストに書く。同じ中身なら同じバイト列になる。
 
     Args:
         folder: 書き出す先のフォルダ。無ければ作る。
         snapshot: 書き出す中身。id の小さい順に並んでいること。
         with_calls: 真なら呼び出しの記録も書く。
+        written: 前に書いた行。中身の同じ行は文を作り直さずに使い、今回の行に入れ替える。
 
     Raises:
         OSError: 書けなかったとき。
@@ -109,8 +117,15 @@ def write_snapshot(folder: Path, snapshot: Snapshot, *, with_calls: bool) -> Non
     if with_calls:
         records.append(snapshot.calls)
         names.append(_CALLS)
+    written = {} if written is None else written
     for name, rows in zip(names, records, strict=True):
-        text = "".join(_ENCODE(row) + "\n" for row in rows)
+        # 番号の小さい順に並び、増えるのは末尾なので、前と同じ位置の行と比べれば足りる
+        before = chain(written.get(name, ()), repeat((None, "")))
+        written[name] = lines = [
+            (row, line if row == old else _ENCODE(row) + "\n")
+            for row, (old, line) in zip(rows, before, strict=False)
+        ]
+        text = "".join(line for _, line in lines)
         # 一時ファイルに書いてから差し替える。途中で落ちても、壊れたファイルが残らない
         temporary = folder / f"{name}.tmp"
         temporary.write_text(text, encoding="utf-8")
@@ -150,6 +165,7 @@ class KbFolder:
             folder: 書き出しのフォルダ（`RELKB_HOME/kb`）。
         """
         self._folder = folder
+        self._written: _Lines = {}
 
     def prepare(self) -> None:
         """フォルダが無ければ作り、git のリポジトリと README をそろえる。
@@ -190,7 +206,7 @@ class KbFolder:
             失敗したときの 1 行（うまくいけば None）と、コミットを 1 つ足したら真。
         """
         try:
-            write_snapshot(self._folder, snapshot, with_calls=False)
+            write_snapshot(self._folder, snapshot, with_calls=False, written=self._written)
         except OSError as error:
             return tr(t"書き出しに失敗した（次の書き込みか次の起動で書き出し直す）: {error}"), False
         return self._commit(_FILES, message)
