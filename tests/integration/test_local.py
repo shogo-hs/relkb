@@ -219,12 +219,31 @@ def test_an_unwritable_home_is_reported_without_a_traceback(
     assert "RELKB_HOME" in err
 
 
+def test_a_home_the_sandbox_keeps_read_only_is_not_replaced(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 断られたエージェントが、書ける所に別の置き場を作って記録しないように、変えずに人に頼むよう伝える
+    monkeypatch.setenv("RELKB_HOME", str(tmp_path / "home"))
+    tmp_path.chmod(0o500)
+    try:
+        codes = [main(["tools"]), main(["call", "search", '{"query": "x"}'])]
+    finally:
+        tmp_path.chmod(0o700)
+    out, err = capsys.readouterr()
+    assert (codes, out) == ([1, 1], "")
+    assert err.count("RELKB_HOME を別の場所に変えない") == 2
+    assert err.count("docs/cli.ja.md#エージェントの-sandbox-の中で使う\n") == 2
+    assert str(tmp_path) not in err
+
+
 def test_tools_lists_the_guide_and_every_tool(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["tools"]) == 0
     out = capsys.readouterr().out
 
     assert out.startswith(INSTRUCTIONS + "\n\nこの機械では MCP でつながず、コマンドで使う。\n")
-    assert "同じ名前のスキル。\n\n## search\n" in out
+    assert "見つからなければ人に伝える。\n\n## search\n" in out
+    # Claude Code の権限の確認で止まらない渡し方を教える
+    assert "値の中の ' は \\u0027、改行は \\n と書く。" in out
     assert re.findall(r"^## (\S+)$", out, re.MULTILINE) == TOOLS
     search = out.split("## search\n")[1].split("\n## ")[0]
     assert search.startswith("主張を探す。")
@@ -481,6 +500,28 @@ def test_a_server_that_has_stopped_listening_is_waited_for(
         "c1 を覚えた\n",
         "ほかの relkb がこの置き場を使っているので、空くのを 5 秒まで待つ\n",
     )
+
+
+def test_a_connection_the_sandbox_blocks_is_reported_without_waiting(
+    home: Home, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # sandbox は、通信を PermissionError で断る。待っても通らないので、空くのを待たない
+    def blocked(self: HTTPConnection) -> None:
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr("relkb.adapters.home.LOCK_WAIT_SECONDS", 0.3)
+    with serving(home):
+        capsys.readouterr()
+        with monkeypatch.context() as patched:
+            patched.setattr(HTTPConnection, "connect", blocked)
+            assert main(["call", "remember", REMEMBERED]) == 1
+        assert capsys.readouterr() == (
+            "",
+            "置き場を開いている relkb serve への接続を、エージェントの sandbox に止められた。"
+            "sandbox から通信できるようにする設定を、人に頼む: "
+            "https://github.com/shogo-hs/relkb/blob/main/docs/cli.ja.md#エージェントの-sandbox-の中で使う\n",
+        )
+    assert logged(home) == []
 
 
 def test_a_server_that_refuses_the_token_is_reported(
