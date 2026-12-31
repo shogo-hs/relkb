@@ -93,7 +93,7 @@ If you do not have Claude Code, setup still runs the server in the background. T
 
 Running it again does not add anything twice. Setup keeps a list of what it added in `~/.config/relkb-setup.json`. To undo it, run `RELKB_LANG=en relkb setup --undo`. That removes only the settings that setup added, and keeps what relkb has stored. The list is deleted once everything is undone.
 
-relkb's messages are in Japanese by default, and `RELKB_LANG=en` switches them to English. The server that setup starts keeps using the language you ran setup with. Do not leave it out: with Japanese messages, your agent may write its claims in Japanese too, and an English search can miss those. If you already ran setup without it, run `relkb setup --undo`, then `RELKB_LANG=en relkb setup`. This keeps your claims, but does not translate them.
+relkb's messages are in Japanese by default, and `RELKB_LANG=en` switches them to English. The server that setup starts keeps using the language you ran setup with. Do not leave it out: with Japanese messages, your agent may write its claims in Japanese too, and an English search can miss those. If you already ran setup without it, run `RELKB_LANG=en relkb setup --undo`, then `RELKB_LANG=en relkb setup`. This keeps your claims, but does not translate them.
 
 Now ask your agent to look something up. In a new session, ask about it again.
 
