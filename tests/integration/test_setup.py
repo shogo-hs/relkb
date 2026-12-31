@@ -573,17 +573,76 @@ def test_undo_leaves_a_service_with_a_drop_in(machine: Machine) -> None:
     assert f"$ rm -r {machine.root / UNIT} {added.parent}\n" in out
 
 
-def test_undo_finishes_after_claude_code_was_uninstalled(machine: Machine) -> None:
+@pytest.mark.parametrize(
+    ("lang", "shown"),
+    [
+        (
+            "ja",
+            "claude コマンドが無いので、Claude Code に登録した relkb は残す。"
+            "claude を使えるようにしてから relkb setup --undo をもう一度実行すると外せる。",
+        ),
+        (
+            "en",
+            "The claude command was not found, so the relkb connection in Claude Code stays. "
+            "To remove it, make claude available and run relkb setup --undo again.",
+        ),
+    ],
+)
+def test_undo_removes_the_connection_once_claude_is_back(
+    lang: str, shown: str, machine: Machine
+) -> None:
+    machine.patch.setenv("RELKB_LANG", lang)
     assert machine.run() == 0
     connection = machine.server
+    (machine.fake / "claude").rename(machine.fake / "hidden")
+
+    # claude が見えないまま何度実行しても、接続のほかは外し終え、残した接続の外し方を見せる
+    for _ in range(2):
+        machine.capsys.readouterr()
+        assert machine.run("--undo") == 0
+        out = machine.capsys.readouterr().out
+        assert shown in out
+        assert str(machine.root / ".claude.json") in out
+        assert machine.server == connection
+        assert machine.files().keys() == {".claude.json", ".config/relkb-setup.json"}
+    # そのあとで使う人が自分で有効にした設定は、続きの --undo で外さない
+    (machine.fake / "linger").touch()
+
+    (machine.fake / "hidden").rename(machine.fake / "claude")
+    assert machine.run("--undo") == 0
+
+    assert machine.server is None
+    assert machine.files().keys() == {".claude.json"}
+    assert (machine.fake / "linger").exists()
+
+
+def test_undo_forgets_a_connection_removed_by_hand(machine: Machine) -> None:
+    assert machine.run() == 0
     (machine.fake / "claude").unlink()
+    assert machine.run("--undo") == 0
+    (machine.root / ".claude.json").write_text("{}")
 
     assert machine.run("--undo") == 0
 
-    assert machine.files().keys() == {".claude.json"}
+    assert machine.files() == {".claude.json": b"{}"}
+
+
+def test_setup_works_again_after_an_undo_without_claude(machine: Machine) -> None:
+    assert machine.run() == 0
+    connection = machine.server
+    (machine.fake / "claude").rename(machine.fake / "hidden")
+    assert machine.run("--undo") == 0
+    (machine.fake / "hidden").rename(machine.fake / "claude")
+
+    # 残した接続を、使う人が自分で足した物と取り違えて断らない
+    assert machine.run() == 0
+
     assert machine.server == connection
-    out = machine.capsys.readouterr().out
-    assert f"{machine.root / '.claude.json'} の mcpServers から relkb を消す" in out
+    assert (machine.root / UNIT).exists()
+    assert "relkb の search で探す" in machine.guide.read_text()
+    assert machine.run("--undo") == 0
+    assert machine.files().keys() == {".claude.json"}
+    assert machine.server is None
 
 
 def test_setup_refuses_a_used_port_and_a_missing_service_manager(machine: Machine) -> None:

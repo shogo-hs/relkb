@@ -70,7 +70,7 @@ def setup(*, undo: bool) -> int:
             step.act()
             print(f"✓ {step.title}", flush=True)
         if undo:
-            _record_file().unlink(missing_ok=True)
+            _forget()
         if not steps:
             print(tr("変えるものは無い"))
         elif undo:
@@ -233,7 +233,8 @@ def _undo_steps() -> list[_Step]:
         print(
             tr(
                 "claude コマンドが無いので、Claude Code に登録した relkb は残す。",
-                t"要らなければ、{_claude_config()} の mcpServers から relkb を消す",
+                "claude を使えるようにしてから relkb setup --undo をもう一度実行すると外せる。",
+                t"Claude Code をもう使わないなら、{_claude_config()} の mcpServers から relkb を消す",
             )
         )
     elif entry and record.get("mcp") == _digest(entry):
@@ -636,6 +637,17 @@ def _note(**added: bool | str) -> None:
     file = _record_file()
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text(json.dumps(_json(file) | added) + "\n")
+
+
+def _forget() -> None:
+    """元に戻し終えた控えを消す。claude が無くて接続を残したときは、続きから外せるように、接続の分だけを残す。"""
+    file = _record_file()
+    record = _json(file)
+    if "mcp" in record and _registered() and shutil.which("claude") is None:
+        kept = {name: record[name] for name in ("lang", "mcp") if name in record}
+        file.write_text(json.dumps(kept) + "\n")
+    else:
+        file.unlink(missing_ok=True)
 
 
 def _json(file: Path) -> dict[str, Any]:
