@@ -14,13 +14,15 @@ Every tool that your agent can call over MCP is also a command. You do not need 
    relkb skills ~/.claude/skills
    ```
 
-   relkb's messages and skills are in Japanese by default. Add `export RELKB_LANG=en` to your shell's startup file too, such as `~/.bashrc`, so that the commands your agent runs are in English.
+   relkb's messages and skills are in Japanese by default. Add `export RELKB_LANG=en` to your shell's startup file too, such as `~/.bashrc`, so that the commands your agent runs are in English. Without it, your agent may write its claims in Japanese too.
 
-2. Tell your agent to use the commands. For Claude Code, add this to `~/.claude/CLAUDE.md`, together with the three items from the [README](../README.en.md):
+2. Tell your agent to use the commands. For Claude Code, add this to `~/.claude/CLAUDE.md`, together with the three items from [Set it up by hand](operations.md#set-it-up-by-hand):
 
    ```markdown
    - Use relkb with `relkb call`, not over MCP. Run `relkb tools` first and read its output.
    ```
+
+3. Allow your agent to run the commands. Claude Code and Codex each need a [setting](#let-your-agent-run-relkb-without-asking).
 
 After you update relkb, run `relkb skills` again. It replaces the four skills with the new versions. When an agent reads a copied skill, relkb does not record it in the call log.
 
@@ -33,11 +35,16 @@ relkb call search '{"query": "rate limit"}'
 
 `relkb tools` prints the instructions, how to use the command line, and every tool with its arguments. `relkb call` takes the name of a tool and its arguments as JSON.
 
-If the arguments are long, put them in a file and pass `-`:
+Pass long or multi-line JSON the same way. Inside the JSON, write each `'` as `\u0027`, so that it does not end the shell's quotes:
 
 ```bash
-echo '{"query": "rate limit"}' > args.json
-relkb call search - < args.json
+relkb call search '{"query": "what the vendor\u0027s free plan includes"}'
+```
+
+If the JSON is over 100 KB, put it in a file and pass `-`:
+
+```bash
+relkb call write_doc - < args.json
 ```
 
 - The reply goes to standard output, and the exit code is 0.
@@ -48,13 +55,47 @@ The data folder is the same as for the server, `~/.local/share/relkb`. Set `RELK
 
 ## With and without a server
 
-**No server is running.** Each call opens the store itself, which takes a second or more. With about 3,000 claims, a `search` took about 3.5 seconds on a small 64-bit ARM computer. If another `relkb call`, `import`, or `merge` is using the data folder, the call waits up to 30 seconds.
+**No server is running.** Each call opens the store itself, which takes a second or more. With about 3,000 claims, a `search` took about 3.5 seconds on a slow computer. If another `relkb call`, `import`, or `merge` is using the data folder, the call waits up to 30 seconds.
 
-**A server is running on the same data folder**, for example to open the [approval page](operations.md#approve-deletions). The command passes the call to that server. You do not need to set anything up ([ADR 0040](adr/0040-hand-cli-calls-to-the-running-server.md)).
+**A server is running on the same data folder**, for example to open the [approval page](operations.md#approve-deletions). The command passes the call to that server. You do not need to set anything up ([ADR 0040](adr/0040-hand-cli-calls-to-the-running-server.md)). This is much faster than opening the store: with an empty data folder on the same kind of slow computer, a `search` usually took 0.4 to 0.7 seconds, against 2.3 seconds or more without a server. If your agent makes many calls, keep a server running.
 
 If the connection breaks after the call was sent, the command exits with code 1 and does not try again, because the server may already have done the work. After a tool that writes, check with `search` or `history` before you call it again.
 
 You can use relative paths for `source` in `ingest_run` and `path` in `share_procedure`. They start from the folder where you run the command, with or without a server.
+
+## Let your agent run relkb without asking
+
+**Claude Code** asks before it runs a command that you have not allowed. To allow relkb's tools, add this to `~/.claude/settings.json`:
+
+```json
+{
+  "permissions": {
+    "allow": ["Bash(relkb tools)", "Bash(relkb call:*)"]
+  }
+}
+```
+
+Even then, Claude Code asks if the JSON is passed with a heredoc (`<<`), with `$(...)`, or from a file outside the working folder. `relkb tools` tells your agent to pass the JSON as an argument instead.
+
+### Use relkb inside an agent's sandbox
+
+Some agents run commands in a sandbox that blocks writing outside the working folder. relkb writes to its data folder on every call, even a `search`, because it keeps a call log. So every call fails there with `Read-only file system` or a similar error, until you allow the data folder.
+
+**Codex** does this by default. Run `relkb tools` once in your own terminal so that the data folder exists, and then add this to `~/.codex/config.toml`:
+
+```toml
+sandbox_mode = "workspace-write"
+
+[sandbox_workspace_write]
+writable_roots = ["~/.local/share/relkb"]
+network_access = true
+```
+
+- If you changed `RELKB_HOME`, write that folder instead.
+- You need `network_access` to fetch web pages with `fetch_doc`, and for every call while a relkb server is running on the same data folder. If you need neither, leave it out.
+- These settings apply to every command that Codex runs, not only relkb. `writable_roots` lets those commands change or delete the files in the data folder, and `network_access` lets them connect to the internet.
+
+This was tested with Codex CLI 0.177 on Linux.
 
 ## Keep agents out of the data folder
 

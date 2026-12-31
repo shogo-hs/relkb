@@ -4,6 +4,30 @@ What changes for people who use relkb, by version. How versions are numbered is 
 
 Entries before 0.5.0 are in Japanese. Numbers such as #97 in them refer to the private repository where relkb was developed until 0.5.0.
 
+## 0.5.9 - 2026-12-31
+
+You do not need to change anything when you update from 0.5.8. The storage format and the tools' names and arguments are the same. If you already set relkb up by hand, keep that setup: `relkb setup` is only for first-time use.
+
+### New
+
+- `relkb setup` gets a new user started with one command. It runs the server in the background with systemd or launchd. If you have Claude Code, it also connects Claude Code and adds instructions on when to use relkb to `~/.claude/CLAUDE.md`. For other MCP clients, it shows the URL to set and the file that holds the access token. It shows every change and asks before it makes any. If it finds relkb settings that you made yourself, it stops without changing anything. It has not been tried on a real Mac yet.
+- `relkb setup --undo` removes the settings that setup added and keeps your data. Settings that you edited after setup stay, and it shows how to remove them. If it stops partway, or cannot find the `claude` command, run it again to remove the rest.
+
+### Changed
+
+- `relkb call` and `relkb tools` are faster while a relkb server is running on the same data folder. On a slow computer with an empty data folder, a `search` went from about 3.1 to 0.65 seconds. Without a server, they take as long as before.
+- With a running server and many claims, writing and searching use less CPU time. With about 6,700 claims on a slow computer, `remember` went from about 2.0 to 1.1 seconds and `search` from about 0.53 to 0.27 seconds. The replies are the same. With few claims, or without a server, expect little difference.
+- The description of `based_on` in `remember` now tells agents to link a decision to the fact it was made because of, so that the decision is listed for review when that fact changes. In our tests, a smaller model linked far more of its decisions (18 of 20 instead of 1 of 20 in Japanese, 14 of 16 instead of 0 of 16 in English). A larger model linked 7 of 8 before and after.
+- The description of `recheck_days` in `remember`, and the error when a fact leaves it out, now suggest 3650 days for facts that will not change later, such as how a specific version behaves or a finished measurement. Agents used to give these 180 days or less, so they were marked `recheck due` for no reason. Claims you already have keep their interval.
+- `relkb tools` now tells agents to write the JSON directly in the command and not to copy the skills themselves. Before, agents often stopped at Claude Code's permission prompt even when you had allowed relkb.
+- [Use relkb from the command line](docs/cli.md#let-your-agent-run-relkb-without-asking) now has the settings that let Claude Code run relkb without asking, and that let Codex use relkb inside its sandbox.
+- The first page of the README, which is in Japanese, now tells English speakers to set `RELKB_LANG=en`. The English README explains why: without it, your agent may write its claims in Japanese too. It also shows how to switch to English if you ran setup without it.
+
+### Fixed
+
+- When an agent's sandbox blocks writing to the data folder, `relkb call` and `relkb tools` now say what to allow, and tell the agent not to switch to another data folder. They used to show only an error such as `Read-only file system`.
+- When a sandbox blocks the connection to a running server, `relkb call` and `relkb tools` now say so right away. They used to wait 30 seconds and then say that another relkb was using the data folder.
+
 ## 0.5.8 - 2026-12-30
 
 ### Fixed

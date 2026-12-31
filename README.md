@@ -8,6 +8,8 @@
 
 [始め方](#始め方) | [詳しい使い方](docs/operations.ja.md) | [変更の一覧](CHANGELOG.md) | [English](README.en.md)
 
+> **In English:** read [README.en.md](README.en.md), and set `RELKB_LANG=en` when you install and whenever you run relkb. The commands are in its [Quick start](README.en.md#quick-start), or in [docs/cli.md](docs/cli.md) to use relkb without MCP. The commands on this page set relkb up in Japanese, and your agent may then write what it records in Japanese too.
+
 ![API の上限が変わり、古い事実を新しい事実に置き換えると、それを前提にした推論と決定に、見直しを促す ⚠ が付く](docs/assets/stale.ja.gif)
 
 ## メモでは失われる、出所・正しかった期間・根拠のつながりを残す
@@ -80,38 +82,24 @@ c4 [事実] Acme API の無料プランは、1 分あたり 60 リクエスト�
 
 [uv](https://docs.astral.sh/uv/) と git が要ります。Linux と macOS で動きます（Windows は WSL の中で使います）。Python 3.14 は uv が入れます。
 
-**1. インストールして、サーバーを起動する。** `127.0.0.1` だけで待ち受け、止めるまで動きます。
-
 ```bash
-uv tool install git+https://github.com/shogo-hs/relkb
-relkb serve
+uv tool install git+https://github.com/shogo-hs/relkb && "$(uv tool dir --bin)/relkb" setup
 ```
 
-**2. エージェントからつなぐ。** サーバーは動かしたまま、同じマシンで別のターミナルを開いて実行します。Claude Code なら次のとおりです。
+`relkb setup` は、変える中身を全部見せてから、進めてよいかを聞きます。`y` と答えると、次のことをします。
 
-```bash
-claude mcp add --transport http --scope user relkb http://127.0.0.1:8765/mcp \
-  --header "Authorization: Bearer $(cat ~/.local/share/relkb/token)"
-```
+- サーバーを常駐させる。`127.0.0.1` だけで待ち受けます。落ちても、マシンを再起動しても、また起動します（macOS では、ログインしたとき）。
+- Claude Code があれば、つないで、いつ relkb を使うかの指示を `~/.claude/CLAUDE.md` に 3 項目足す。relkb が自分から動くことはなく、探すのも書き込むのもエージェントだからです。
 
-ほかの MCP クライアントでは、URL に `http://127.0.0.1:8765/mcp`、ヘッダーに `Authorization: Bearer <~/.local/share/relkb/token の中身>` を設定します。
+Claude Code が無ければ、サーバーを常駐させたあとに、お使いの MCP クライアントに設定する URL と、合言葉のあるファイルを表示します。指示の 3 項目は、[手で設定する](docs/operations.ja.md#手で設定する)からコピーして足してください。
 
-サーバーも MCP も使わずに済ませることもできます。[`relkb call`](docs/cli.ja.md) なら、エージェントが同じツールをコマンドとして実行します。
-
-**3. いつ使うかをエージェントに伝える。** relkb が自分から動くことはなく、探すのも書き込むのもエージェントです。エージェントへの指示のファイル（Claude Code なら `~/.claude/CLAUDE.md`）に、次の 3 項目を足します。
-
-```markdown
-- 調べ物を始める前に、前に調べたことが無いかを relkb の search で探す。詳しく知りたい主張は read_doc に主張の番号を渡して読む。
-- Web ページは relkb の fetch_doc で取得してから read_doc で読む（引用を照合できるように）。
-- 調べて分かったことは、まとめを write_doc で書き、結論を 1 つずつ remember で入れる。
-  出所には、ページの URL と、まとめの番号（doc:d<番号>）の両方を書く。
-```
+もう一度実行しても、二重にはなりません。setup は、足した物を `~/.config/relkb-setup.json` に控えます。元に戻すには `relkb setup --undo` を実行します。外すのは setup が足した設定だけで、relkb に覚えさせた記録は残ります。控えのファイルも、元に戻し終えると消えます。
 
 あとは、エージェントに何か調べさせ、新しいセッションで同じことを聞いてみてください。
 
 既にメモがあるなら、どれを移すかをエージェントに伝えてください。どこを主張にし、何を出所にするかは、サーバーが配る手引きに書いてあります。
 
-サーバーを常に動かしておく方法は [常駐させる](docs/operations.ja.md#常駐させる) にあります。
+`relkb setup` は、初めて使う人のためのコマンドです。ポートやデータの置き場を変えるとき、relkb をもう自分で設定してあるとき、常駐させたくないときは、[手で設定します](docs/operations.ja.md#手で設定する)。サーバーも MCP も使わずに、[`relkb call`](docs/cli.ja.md) でツールをコマンドとして使うこともできます。
 
 ## 仕組み: 書き込みを毎回検査して、グラフに残す
 
@@ -219,9 +207,9 @@ Claude Code などの AI エージェントに、調べ物や長く続く仕事�
 - 場所は `~/.local/share/relkb` です（`RELKB_HOME` で変えられます）。バックアップは、サーバーを止めてからフォルダをコピーします（[手順](docs/operations.ja.md#控えを取る)）。フォルダを消せば、データは全部消えます。
 - 利用状況の送信はありません。relkb 自身は言語モデルを呼ばないので、API キーは要りません。検索は言葉の一致で動き、言い回しの違いも拾いたければ[埋め込みモデル](docs/operations.ja.md#埋め込みを使う任意)を足せます。外につなぐのは、エージェントが頼んだページを取得するときと、埋め込みモデルをダウンロードするときだけです。
 - フォルダの中の `token` は、接続に要る合言葉です。リポジトリに入れないでください。
-- ツールの出力や画面の文言は、既定では日本語です。`RELKB_LANG=en` で英語になります。主張の中身は、書いたときの言語のままです。
+- ツールの出力や画面の文言は、既定では日本語です。`RELKB_LANG=en` で英語になります。主張を書く言語も、これに引きずられることがあります。書いたあとの主張は訳しません。
 
-やめるときは `uv tool uninstall relkb` を実行し、クライアントの設定からサーバーを外します。
+やめるときは、`relkb setup --undo` を実行してから `uv tool uninstall relkb` を実行します。手で設定したなら、[その設定も外します](docs/operations.ja.md#やめる)。
 
 ## 開発の状況: 1.0 より前で、保存の形が変わることがある
 

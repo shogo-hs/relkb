@@ -1,6 +1,7 @@
 """コマンド `relkb`。"""
 
 import argparse
+import errno
 import filecmp
 import json
 import math
@@ -27,6 +28,7 @@ from relkb.adapters.home import (
     open_knowledge_base,
     setting,
 )
+from relkb.adapters.inbound.handover import ServerCallError, hand_over, sandbox_guide
 from relkb.adapters.outbound.doc_folder import DocFiles, place_copy
 from relkb.adapters.outbound.fastembed_embedder import EmbedderError, FastEmbedder
 from relkb.adapters.outbound.kb_folder import (
@@ -66,6 +68,8 @@ LOCK_BUSY = 75
 OPEN_ERRORS = (AlreadyRunningError, BackupError, EmbedderError, StoreLockedError, StoreBehindError)
 # ツールの名前と、そのツールがファイルのパスとして読む引数の欄。`relkb call` が絶対パスにする（_anchored）
 _READ_PATHS = {"ingest_run": "source", "share_procedure": "path"}
+# エージェントの sandbox がデータの置き場への書き込みを止めたときの errno（読み取り専用のマウントか、権限）
+_BLOCKED = (errno.EROFS, errno.EACCES, errno.EPERM)
 
 
 class _Version(argparse.Action):
@@ -158,6 +162,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser(
         "serve", help=tr("エージェントがつなぐサーバーを起動する（RELKB_PORT。既定 8765）")
     )
+    setup = commands.add_parser(
+        "setup", help=tr("初めて使う人のために、常駐とエージェントへの接続を、確かめてから済ませる")
+    )
+    setup.add_argument(
+        "--undo", action="store_true", help=tr("前の setup が足した設定だけを外す（記録は残す）")
+    )
     read = commands.add_parser("read", help=tr("人が読む読み物 1 枚（Markdown）を標準出力に出す"))
     read.add_argument("--scope", help=tr("この範囲の主張だけを出す（省くと全部）"))
     query = commands.add_parser(
@@ -217,7 +227,11 @@ def _run(args: argparse.Namespace, home: Home) -> int:
         終了コード。
     """
     if args.command == "serve":
-        return _serve(home, setting("RELKB_PORT") or "8765")
+        return _serve(home, setting("RELKB_PORT") or str(home.PORT))
+    if args.command == "setup":
+        from relkb.adapters.inbound.setup import setup
+
+        return setup(undo=args.undo)
     if args.command == "export":
         return _export(home, args.folder, with_calls=args.calls, about=args.about)
     if args.command == "merge":
@@ -342,7 +356,7 @@ def admin_port() -> AdminPort | None:
             tr(t"RELKB_ADMIN_PORT は 0〜65535 の整数にする（受け取った値: {shown(value)}）")
         )
     others = {
-        parse_port(setting("RELKB_PORT") or "8765"),
+        parse_port(setting("RELKB_PORT") or str(Home.PORT)),
         parse_port(setting("RELKB_PUBLIC_PORT")),
     }
     # 0 は空いているポートを取るので、重ならない
@@ -438,20 +452,31 @@ def _local(home: Home, args: argparse.Namespace) -> int:
         if parsed is None:
             return 1
         arguments = _anchored(args.tool, parsed)
-    # fastmcp は読み込みが重いので、使うときだけ読み込む（export と import を遅くしない）
-    from relkb.adapters.inbound.local import ServerCallError, call, describe, run
-
+    tool = args.tool if args.command == "call" else None
     try:
-        if args.command == "tools":
-            sys.stdout.write(run(home, _embed_model(), describe))
-            return 0
-        rejected, reply = run(
-            home, _embed_model(), lambda client: call(client, args.tool, arguments)
-        )
+        replied = hand_over(home, tool, arguments)
+        if replied is None:
+            # fastmcp は読み込みが重いので、手元で開くときだけ読み込む（serve に委ねる call や、export を遅くしない）
+            from relkb.adapters.inbound.local import run
+
+            replied = run(home, _embed_model(), tool, arguments)
     except (*OPEN_ERRORS, OSError, relate.OperationalError, ServerCallError) as error:
         # 置き場のパスは出さない（エージェントにファイルを直接読みに行かせない。ADR 0027）
         print(str(error).replace(str(home.root), "RELKB_HOME"), file=sys.stderr)
+        if isinstance(error, OSError) and error.errno in _BLOCKED:
+            print(
+                tr(
+                    "データの置き場（RELKB_HOME）に書き込めない。エージェントの sandbox が止めているなら、",
+                    "RELKB_HOME を別の場所に変えない（記録が分かれ、ほかのセッションから探せなくなる）。",
+                    t"sandbox から書けるようにする設定を、人に頼む: {sandbox_guide()}",
+                ),
+                file=sys.stderr,
+            )
         return 1
+    rejected, reply = replied
+    if tool is None:
+        sys.stdout.write(reply)
+        return 0
     print(reply, file=sys.stderr if rejected else sys.stdout)
     return 1 if rejected else 0
 

@@ -17,9 +17,8 @@ from relkb.application.use_cases.transfer import ImportRefusedError
 from relkb.domain.entities.documents import DocMeta
 from relkb.domain.entities.records import Claim, Entity, Snapshot
 from relkb.domain.services.documents import clean_origin, doc_locator, doc_number
-from relkb.domain.services.ranking import squash, word_dice
+from relkb.domain.services.ranking import compared, squash, word_dice
 from relkb.domain.services.rules import MAX_ITEMS, snapshot_problems
-from relkb.domain.services.tokenize import query_tokens
 from relkb.domain.value_objects.names import is_url, normalize_name
 from relkb.i18n import tr
 from relkb.ports.outbound.doc_store import DocReader, DocStore
@@ -154,10 +153,8 @@ class MergeClaims:
             for c in claims.values()
             if c.closed_at is None and (n := opened.get(_key(c))) is not None
         }
-        words = set(query_tokens(claim.text))
-        similar = {
-            n for n, text in texts.items() if word_dice(words, set(query_tokens(text))) >= SIMILAR
-        }
+        words = set(compared(claim.text)[1])
+        similar = {n for n, text in texts.items() if word_dice(words, compared(text)[1]) >= SIMILAR}
         dropped: list[str] = []
         request = self._request(
             claim,
@@ -178,7 +175,7 @@ class MergeClaims:
             return False
         result.dropped += dropped
         for number, text in self._store.open_texts(claim.scope).items():
-            if squash(text) == squash(claim.text):
+            if compared(text)[0] == compared(claim.text)[0]:
                 opened[_key(claim)] = number
         return True
 
