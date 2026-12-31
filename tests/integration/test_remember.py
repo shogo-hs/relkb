@@ -323,7 +323,11 @@ def test_claim_is_accepted_when_more_are_similar_than_can_be_declared(kb: Knowle
 
     assert reason(refused) == "rejected: similar_exists"
     assert len(shown) == MAX_ITEMS - 2
-    assert accepted.text.startswith(f"c{MAX_ITEMS + 6} を覚えた\n近い主張がある")
+    # 残りの 5 件のうち、並ぶのは 3 件。ほかにもありうると分かる文にする
+    assert accepted.text.startswith(
+        f"c{MAX_ITEMS + 6} を覚えた\n近い主張がある（近い順に 3 件まで）"
+    )
+    assert len(re.findall(r"^c\d+ \[", accepted.text, re.MULTILINE)) == 3
 
 
 def test_unrelated_ids_do_not_count_as_checked(kb: KnowledgeBase) -> None:
@@ -661,7 +665,7 @@ def test_similar_and_near_thresholds_include_the_boundary(kb: KnowledgeBase) -> 
     assert reason(similar) == "rejected: similar_exists"
     assert near.text.splitlines()[:2] == [
         "c2 を覚えた",
-        "近い主張がある。食い違っていないかを確かめる:",
+        "近い主張がある（近い順に 3 件まで）。食い違っていないかを確かめる:",
     ]
 
 

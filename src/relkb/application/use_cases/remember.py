@@ -168,7 +168,7 @@ def _read(request: RememberRequest, today: date, *, check_originals: bool) -> _D
     Args:
         request: 入力。
         today: 今日。
-        check_originals: 偽なら、出所の場所の形を確かめない（前の版で覚えた主張のため）。
+        check_originals: 偽なら、出所の場所の形（前の版で覚えた主張のため）と、distinct_from の件数を確かめない。
 
     Returns:
         形をそろえた主張。
@@ -219,7 +219,7 @@ def _read(request: RememberRequest, today: date, *, check_originals: bool) -> _D
         sources=request.sources,
         about=request.about,
         based_on=request.based_on,
-        distinct_from=request.distinct_from,
+        distinct_from=request.distinct_from if check_originals else (),
     )
     if request.replaces and not (draft.replace_reason and request.valid_from):
         reader.problems.append(
@@ -275,6 +275,7 @@ class RememberClaim:
             request: 入力。
             check_originals: 偽なら、出所の場所の形と、文書があるか・引用が本文にあるかを確かめない（別の relkb が覚えた
                 主張を足すとき。取り込みと同じで、原文の無い古い主張が入らなくならないようにする。ADR 0030）。
+                足すときは似た主張を全部照らしてから渡すので、distinct_from の件数も限らず、残りの似た主張で必ず断る。
 
         Returns:
             覚えた主張の id。断るときは、理由の名前と直し方。
@@ -296,7 +297,7 @@ class RememberClaim:
             old = self._check_claims(draft)
             entities = self._store.entities()
             about, aliases = _resolve(draft.about, entities)
-            near = self._check_similar(draft)
+            near = self._check_similar(draft, limited=check_originals)
         except Rejected as rejected:
             return record_rejection(self._store, call, rejected)
 
@@ -446,16 +447,17 @@ class RememberClaim:
             for claim in self._store.claims(ids)
         )
 
-    def _check_similar(self, draft: _Draft) -> list[Claim]:
+    def _check_similar(self, draft: _Draft, *, limited: bool) -> list[Claim]:
         """同じ範囲に、同じ主張や似た主張が無いかを確かめる。
 
         Args:
             draft: 覚えようとしている主張。
+            limited: 真なら、distinct_from に渡せる件数に限りがある。
 
         Returns:
             止めるほどではないが近い主張（最大 3 件）。「X を使う」と「X を使わない」のような
             短い矛盾は似た主張の判定をすり抜けるので、止めずに見せて確かめさせる。
-            distinct_from に渡せる件数（MAX_ITEMS）だけ似た主張を確かめてあれば、残りの似た主張もここに入れる。
+            limited なら、distinct_from に渡せる件数（MAX_ITEMS）だけ似た主張を確かめてあれば、残りの似た主張もここに入れる。
             同じ形の主張が多い範囲で、断りのとおりに直しても覚えられなくなるのを防ぐ。
 
         Raises:
@@ -487,7 +489,7 @@ class RememberClaim:
         similar = [claim_id for score, claim_id in scored if -score >= SIMILAR]
         checked = sum(-score >= SIMILAR for score, _ in ranked) - len(similar)
         # 一度に全部見せる。先に渡された分と合わせて、次の呼び出しで distinct_from に渡せる件数まで
-        similar = similar[: max(0, MAX_ITEMS - checked)]
+        similar = similar[: max(0, MAX_ITEMS - checked) if limited else MAX_ITEMS]
         if similar:
             raise refuse(
                 "similar_exists",
@@ -532,7 +534,9 @@ class RememberClaim:
             lines += wrap(added)
         lines += warnings
         if near:
-            lines.append(tr("近い主張がある。食い違っていないかを確かめる:"))
+            lines.append(
+                tr(t"近い主張がある（近い順に {MAX_LISTED} 件まで）。食い違っていないかを確かめる:")
+            )
             lines += wrap([headline(claim) for claim in near])
         return lines
 

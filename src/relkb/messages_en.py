@@ -903,7 +903,7 @@ MESSAGES: dict[str, str] = {
     "足す語彙 1 件。name と kind は必須。raw と note は省ける。": "One vocabulary entry to add. name and kind are required; raw and note can be omitted.",
     "足す語彙のリスト。各要素は {name, kind, raw, note}。kind は action・check・read・env・task、raw は「ツール名 コマンドの 1 行目」に当てる正規表現（task の raw は業務が片付いたことを示す操作に当てる）": 'List of vocabulary entries to add. Each item is {name, kind, raw, note}. kind is action, check, read, env, or task; raw is a regular expression matched against "tool name + space + first line of the command" (for a task, raw matches the operation that shows the task is done)',
     "足せなかった": "Not added",
-    "近い主張がある。食い違っていないかを確かめる:": "Some claims are close to this one. Check that they do not contradict it:",
+    "近い主張がある（近い順に {0} 件まで）。食い違っていないかを確かめる:": "Some claims are close to this one (at most the {0} closest are listed). Check that they do not contradict it:",
     "返す件数の上限（整数。既定 8、最大 20）。当たりの続きに出す当たりでない主張は 3 件まで": "Maximum number of claims to return (integer; default 8, max 20). When the matches run out, up to 3 claims that are not matches follow",
     "返す件数（整数。既定 20、最大 200）": "Number of items to return (integer; default 20, max 200)",
     "返事の上限で、ここから先を省いた。read_doc に文書の番号と find を渡して読む": "Cut off here at the reply limit. To read more, pass the document number and find to read_doc",

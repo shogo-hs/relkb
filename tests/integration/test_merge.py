@@ -1,6 +1,7 @@
 """対象で絞って書き出し、中身のある別の relkb に足す（ADR 0030）。"""
 
 import json
+import re
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -595,6 +596,9 @@ def test_similar_claim_of_the_destination_stops_a_merge_even_among_many(
     assert counts(first) == (count, 0, 0, 0)
     assert counts(second) == (0, count, 0, 1)
     assert "similar_exists" in second.refused[0]
+    # 並ぶのは、足せない原因になった、足す先だけにある主張だけ
+    shown = re.findall(r"^c\d+ .*", second.refused[0], re.MULTILINE)
+    assert shown == [f"c{count + 2} [事実] {text(90)}"]
 
 
 def test_new_entities_and_lost_citations_and_bases_are_told(
