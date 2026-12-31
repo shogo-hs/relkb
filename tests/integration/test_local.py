@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 import relate
 
-from relkb.adapters.home import Home
+from relkb.adapters.home import Home, KnowledgeBase, open_knowledge_base
 from relkb.adapters.inbound import local
 from relkb.adapters.inbound.cli import main
 from relkb.adapters.inbound.server import INSTRUCTIONS, Server
@@ -368,6 +368,37 @@ def test_nothing_is_sent_after_the_tool_replies(
         assert main(["call", "search", '{"query": "佐藤"}']) == 0
     # 版を決めてつなぐので、探り（server/discover）も古い形の初期化も送らない
     assert sent == ["tools/list", "tools/call"]
+
+
+def test_call_during_a_server_start_is_answered_once_it_is_ready(
+    home: Home, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # serve は止まるまで置き場を放さない。起動の途中に呼ばれたら、空くのではなく、受け付けが始まるのを待つ
+    monkeypatch.setattr("relkb.adapters.home.LOCK_WAIT_SECONDS", 15)
+    opening = threading.Event()
+
+    def slowly(*args: Any) -> KnowledgeBase:
+        opening.set()
+        time.sleep(1)
+        return open_knowledge_base(*args)
+
+    monkeypatch.setattr("relkb.adapters.inbound.server.open_knowledge_base", slowly)
+    server = Server(home, 0)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        assert opening.wait(30)
+        assert home.serving() is None
+        code = main(["call", "remember", REMEMBERED])
+        out, err = capsys.readouterr()
+        # 手元で開いたのではなく、動き続けている serve が答えた
+        assert (code, out, home.serving() is None) == (0, "c1 を覚えた\n", False)
+        assert "ほかの relkb がこの置き場を使っているので、空くのを 15 秒まで待つ\n" in err
+    finally:
+        server.stop()
+        thread.join(30)
+    # 待つあいだに何度も見に行っても、書き込みは 1 回だけ
+    assert logged(home) == [("relkb-cli", "remember", "ok")]
 
 
 def closed_port() -> int:
