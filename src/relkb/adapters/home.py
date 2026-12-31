@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import IO, Any, ClassVar
 
 import relate
 
@@ -181,9 +181,7 @@ class Home:
             AlreadyRunningError: LOCK_WAIT_SECONDS 秒待っても（wait が偽なら 1 回目で）、別のプロセスがロックを
                 持っているとき。
         """
-        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        # 既にあるフォルダには mkdir の mode が効かないので、毎回直す
-        self.root.chmod(0o700)
+        self._prepare()
         with self._lock_file.open("a") as file:
             deadline = time.monotonic() + (LOCK_WAIT_SECONDS if wait else 0)
             waiting = False
@@ -216,6 +214,45 @@ class Home:
                 yield
             finally:
                 file.truncate(0)
+
+    def _prepare(self) -> None:
+        """データの置き場を作り、本人だけが入れる権限にする。"""
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # 既にあるフォルダには mkdir の mode が効かないので、毎回直す
+        self.root.chmod(0o700)
+
+    @contextmanager
+    def flag(self, name: str) -> Iterator[IO[str]]:
+        """`relkb mcp` と serve が互いの居ることを知らせ合うファイル（`run/`）を開く（ADR 0044）。
+
+        中身は使わず、flock だけを使う。プロセスが落ちても OS が放すので、居ない相手の印が残らない。
+
+        Args:
+            name: `clients`（標準入出力でつないでいるクライアント）・`start`（裏の serve を起動している
+                クライアント）・`serve`（人かサービスが起動した serve）のどれか。
+
+        Yields:
+            開いたファイル。閉じると、取ったロックを放す。
+        """
+        self._prepare()
+        (self.root / "run").mkdir(exist_ok=True)
+        with (self.root / "run" / name).open("a") as file:
+            yield file
+
+    @contextmanager
+    def held(self, name: str, operation: int) -> Iterator[None]:
+        """`flag` のファイルのロックを、取れるまで待って持つ。
+
+        Args:
+            name: ファイルの名前（`flag` を参照）。
+            operation: fcntl.LOCK_SH（何人でも持てる）か fcntl.LOCK_EX（1 人だけ）。
+
+        Yields:
+            ロックを持っているあいだ。
+        """
+        with self.flag(name) as file:
+            fcntl.flock(file, operation)
+            yield
 
     @property
     def _lock_file(self) -> Path:

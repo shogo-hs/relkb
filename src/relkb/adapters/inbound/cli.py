@@ -159,6 +159,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser(
         "serve", help=tr("エージェントがつなぐサーバーを起動する（RELKB_PORT。既定 8765）")
     )
+    commands.add_parser(
+        "mcp",
+        help=tr(
+            "MCP クライアントが起動して、標準入出力でつなぐ（サーバーが動いていなければ裏で起動する）"
+        ),
+    )
     setup = commands.add_parser(
         "setup", help=tr("初めて使う人のために、常駐とエージェントへの接続を、確かめてから済ませる")
     )
@@ -225,6 +231,10 @@ def _run(args: argparse.Namespace, home: Home) -> int:
     """
     if args.command == "serve":
         return _serve(home, setting("RELKB_PORT") or str(home.PORT))
+    if args.command == "mcp":
+        from relkb.adapters.inbound.stdio import bridge
+
+        return bridge(home, sys.stdin.buffer, sys.stdout.buffer)
     if args.command == "setup":
         from relkb.adapters.inbound.setup import setup
 
@@ -364,12 +374,26 @@ def admin_port() -> AdminPort | None:
     return AdminPort(port, parse_origin(origin))
 
 
-def _serve(home: Home, port: str) -> int:
+def serve_clients() -> int:
+    """`relkb mcp` が裏で起動するサーバーを、使うクライアントが居なくなるまで動かす（ADR 0044）。
+
+    ポートは空いているものを使う（RELKB_PORT は見ない）。ほかの設定は `relkb serve` と同じ。
+
+    Returns:
+        終了コード（`_serve` を参照）。
+    """
+    # 起動した relkb mcp が、同じ環境変数の値を確かめている
+    set_language(setting("RELKB_LANG") or "ja")
+    return _serve(Home.from_env(), "0", for_clients=True)
+
+
+def _serve(home: Home, port: str, *, for_clients: bool = False) -> int:
     """サーバーを、止められるまで動かす。
 
     Args:
         home: データの置き場。
         port: 待ち受けるポート（環境変数 RELKB_PORT の文字列）。0 なら空いているポート。
+        for_clients: 真なら、`relkb mcp` が裏で起動したサーバーとして動かす（Server を参照）。
 
     Returns:
         終了コード。0 が止められて終わったとき、LOCK_BUSY がほかの relkb にロックを持たれていたとき、1 が
@@ -406,6 +430,8 @@ def _serve(home: Home, port: str) -> int:
         # MCP Events は試しの機能で、RELKB_EVENTS=1 のときだけ今の口に載せる（ADR 0037）
         if events == "1":
             options["events"] = True
+        if for_clients:
+            options["for_clients"] = True
         Server(
             home, number, embed_model=_embed_model(), allowed_hosts=allowed_hosts(), **options
         ).run()

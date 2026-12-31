@@ -23,13 +23,13 @@ The examples assume that you installed relkb with `uv tool install` and kept the
 
 ## Set it up by hand
 
-These are the steps if you do not use `relkb setup` from the [README](../README.en.md#quick-start). `relkb setup` is for first-time use with the default port and data folder. It stops without changing anything, and points here, if it finds one of these:
+To connect an app without running a server yourself, see [Connect your app](connect.md). The steps below are for running the server yourself, if you do not use `relkb setup` from the [README](../README.en.md#quick-start). `relkb setup` is for first-time use with the default port and data folder. It stops without changing anything, and points here, if it finds one of these:
 
 - an environment variable starting with `RELKB_`, other than `RELKB_LANG`
 - a service file that you wrote, or that you edited after setup wrote it
 - a relkb connection in Claude Code that you added yourself, or changed after setup added it
 
-Also use these steps where a service cannot be registered, such as in a container.
+Where a service cannot be registered, such as in a container, use these steps or [Connect your app](connect.md).
 
 1. Start the server. It runs until you stop it.
 
@@ -149,6 +149,8 @@ uv tool upgrade relkb
 systemctl --user restart relkb
 ```
 
+If your apps run `relkb mcp`, close them all and open them again instead of the last line.
+
 If you copied the skills with `relkb skills`, copy them again.
 
 ### Backups that relkb makes
@@ -250,6 +252,8 @@ uv tool uninstall relkb
 ```
 
 On macOS, run `launchctl bootout gui/$(id -u)/relkb` and delete `~/Library/LaunchAgents/relkb.plist` instead of the first two lines.
+
+If an app runs `relkb mcp`, also remove `relkb` from [its settings](connect.md).
 
 Your data is still there. Delete `~/.local/share/relkb` to remove it. Also remove the lines about relkb from your agent's instructions, and the skills and hook if you [copied them](cli.md).
 
@@ -592,7 +596,7 @@ The reason is the last line of the log (`journalctl --user -u relkb -e`), or of 
 
 | Reason | What to do |
 |---|---|
-| Another relkb is using this data folder | relkb waited 30 seconds. Only one process can write at a time, so wait for the other `serve`, `import`, `merge`, `tools`, or `call`, or stop it |
+| Another relkb is using this data folder | relkb waited 30 seconds. Only one process can write at a time, so wait for the other `serve`, `import`, `merge`, `tools`, or `call`, or stop it. For `import` and `merge`, also close the apps that run `relkb mcp` |
 | Cannot listen on the port | Another program uses it. Set another port with the variable in the message. For the approval page, change the port in `RELKB_ADMIN_ORIGIN` too. If you do not know the program that uses the approval page's port, find out what it is before you go on |
 | Cannot read or write a file | The data folder is in the wrong place or not writable, or the disk is full. Check the path in the message |
 | A setting is wrong, for example `RELKB_ADMIN_ORIGIN must be …` | The message says what to change. The rules are under [environment variables](#environment-variables) |
@@ -612,6 +616,8 @@ If the server is down or the token is wrong, the tools are missing from the sess
 1. Run `claude mcp list`, or open the server list of your client. It shows whether relkb is connected.
 2. If it is not, check that the server is running with `systemctl --user status relkb`.
 3. If the server is running, the token is probably wrong. This also happens if you ran `claude mcp add` before the token file existed. Run `claude mcp remove --scope user relkb` and add it again.
+
+If the app runs `relkb mcp`, see the end of [Connect your app](connect.md#what-happens-in-the-background) instead.
 
 Do not let the agent save its findings somewhere else in the meantime. They would not end up in relkb.
 
@@ -652,6 +658,8 @@ The annotations on the tools, such as read-only, are hints for clients. They do 
 | `admin/passkeys.json` | Public keys of the passkeys for the approval page. relkb reads it only at startup |
 | `models/` | Embedding model, if you use embeddings |
 | `call.log` | What `relkb call` and `relkb tools` print when they open the store |
+| `mcp.log` | Messages from the server that `relkb mcp` starts in the background |
+| `run/` | Empty files that `relkb mcp` and the server lock to tell each other that they are running |
 | `lock` | Makes sure that only one process uses the folder. While the server runs, it contains the port, so that `relkb call` can find it |
 | `store.bak-…`, `ops.bak-…` | [Copies made before a relate update](#backups-that-relkb-makes) |
 

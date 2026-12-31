@@ -6,7 +6,7 @@
 
 [MCP](https://modelcontextprotocol.io) でも[コマンド](docs/cli.ja.md)でも使えます。データは、手元のマシンの 1 つのフォルダに入ります。
 
-[始め方](#始め方) | [詳しい使い方](docs/operations.ja.md) | [変更の一覧](CHANGELOG.md) | [English](README.en.md)
+[始め方](#始め方) | [アプリをつなぐ](docs/connect.ja.md) | [詳しい使い方](docs/operations.ja.md) | [変更の一覧](CHANGELOG.md) | [English](README.en.md)
 
 ![API の上限が変わり、古い事実を新しい事実に置き換えると、それを前提にした推論と決定に、見直しを促す ⚠ が付く](docs/assets/stale.ja.gif)
 
@@ -78,7 +78,9 @@ c4 [事実] Acme API の無料プランは、1 分あたり 60 リクエスト�
 
 ## 始め方
 
-[uv](https://docs.astral.sh/uv/) と git が要ります。Linux と macOS で動きます（Windows は WSL の中で使います）。Python 3.14 は uv が入れます。
+**Codex・Cursor・VS Code・Claude Desktop を使っているなら**、[使っているアプリをつなぐ](docs/connect.ja.md)に進んでください。設定を 1 つ貼れば、アプリが `relkb mcp` を実行してつながります。常駐の登録も、合言葉のコピーも要りません。Claude Code でも使えます。
+
+Claude Code なら、1 つのコマンドで全部の設定が済みます。[uv](https://docs.astral.sh/uv/) と git が要ります。Linux と macOS で動きます（Windows は WSL の中で使います）。Python 3.14 は uv が入れます。
 
 ```bash
 uv tool install git+https://github.com/shogo-hs/relkb && "$(uv tool dir --bin)/relkb" setup
@@ -88,8 +90,6 @@ uv tool install git+https://github.com/shogo-hs/relkb && "$(uv tool dir --bin)/r
 
 - サーバーを常駐させる。`127.0.0.1` だけで待ち受けます。落ちても、マシンを再起動しても、また起動します（macOS では、ログインしたとき）。
 - Claude Code があれば、つないで、いつ relkb を使うかの指示を `~/.claude/CLAUDE.md` に 3 項目足す。relkb が自分から動くことはなく、探すのも書き込むのもエージェントだからです。
-
-Claude Code が無ければ、サーバーを常駐させたあとに、お使いの MCP クライアントに設定する URL と、合言葉のあるファイルを表示します。指示の 3 項目は、[手で設定する](docs/operations.ja.md#手で設定する)からコピーして足してください。
 
 もう一度実行しても、二重にはなりません。setup は、足した物を `~/.config/relkb-setup.json` に控えます。元に戻すには `relkb setup --undo` を実行します。外すのは setup が足した設定だけで、relkb に覚えさせた記録は残ります。控えのファイルも、元に戻し終えると消えます。
 
@@ -215,6 +215,7 @@ Claude Code などの AI エージェントに、調べ物や長く続く仕事�
 
 ## もっと詳しく
 
+- [docs/connect.ja.md](docs/connect.ja.md): Claude Code・Codex・Cursor・VS Code・Claude Desktop に貼る設定
 - [docs/operations.ja.md](docs/operations.ja.md): 常駐・ほかのマシンからの接続・消す提案の承認・中身の読み方・困ったとき
 - [docs/cli.ja.md](docs/cli.ja.md): コマンドから使う
 - [docs/adr/](docs/adr/README.md): 設計判断とその理由

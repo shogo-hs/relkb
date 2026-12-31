@@ -1,6 +1,9 @@
 """英訳の表。鍵はコードの中の日本語の文、値は英語の文（ADR 0041）。"""
 
 MESSAGES: dict[str, str] = {
+    "MCP クライアントが起動して、標準入出力でつなぐ（サーバーが動いていなければ裏で起動する）": "for MCP clients to run: connect over standard input and output (starts the server in the background if none is running)",
+    "ほかの relkb（import・merge・call など）がこの置き場を使っていて、待っても空かなかった。終わってからやり直す": "Another relkb (such as import, merge, or call) kept using this data folder. Try again when it is done",
+    "relkb のサーバーを起動できない: {0}": "Could not start the relkb server: {0}",
     "\nうち {0} 本は、前の提案で「残す」にしたので、初めから「残す」にした": "\nSet to Keep from the start: {0} original(s) marked Keep in an earlier proposal",
     "\nサーバーが中身を取れたので、given は使わなかった（原文はサーバーが取った中身）": "\nThe server fetched the page itself, so given was not used (the original holds what the server fetched)",
     "\n残した: 主張 {0} 件・文書 {1} 本": "\nKept: {0} claim(s), {1} document(s)",

@@ -1,0 +1,127 @@
+# Connect your app
+
+[日本語](connect.ja.md) | [README](../README.en.md) | [Running relkb](operations.md)
+
+Claude Code, Codex, Cursor, VS Code, and Claude Desktop all connect the same way: the app runs `relkb mcp`. You do not need to start a server, register a service, or copy an access token. The apps share the same records: what one app stores, the others can find.
+
+If you ran `relkb setup` and only use Claude Code, it is already connected, and you do not need this page.
+
+## Before you paste
+
+1. Install relkb. You need [uv](https://docs.astral.sh/uv/) and git, on Linux or macOS (on Windows, use WSL).
+
+   ```bash
+   uv tool install git+https://github.com/shogo-hs/relkb
+   ```
+
+2. Find the full path of the command. Apps that you open from the desktop often cannot find `relkb` by its name alone.
+
+   ```bash
+   echo "$(uv tool dir --bin)/relkb"
+   ```
+
+3. Paste the setting for your app below. Replace `/home/you/.local/bin/relkb` with the path from step 2. If the file already has other servers, add only the `relkb` part. `RELKB_LANG` is the language of relkb's messages: `en` or `ja`.
+
+4. [Tell your agent when to use relkb](#tell-your-agent-when-to-use-it).
+
+## Claude Code
+
+Run this in a terminal. You do not need to replace the path.
+
+```bash
+claude mcp add --scope user --env RELKB_LANG=en --transport stdio relkb -- "$(uv tool dir --bin)/relkb" mcp
+```
+
+`claude mcp list` shows whether it is connected.
+
+## Codex
+
+Add this to `~/.codex/config.toml`. The Codex app and the IDE extension read the same file. Restart them after you edit it.
+
+```toml
+[mcp_servers.relkb]
+command = "/home/you/.local/bin/relkb"
+args = ["mcp"]
+env = { RELKB_LANG = "en" }
+startup_timeout_sec = 60
+```
+
+Codex gives a server 10 seconds to start unless you set `startup_timeout_sec`. That can be too short once you have thousands of claims.
+
+## Cursor
+
+Add this to `~/.cursor/mcp.json`, then restart the app. (Its documentation now calls the app Grok Build. The file is the same.)
+
+```json
+{
+  "mcpServers": {
+    "relkb": {
+      "type": "stdio",
+      "command": "/home/you/.local/bin/relkb",
+      "args": ["mcp"],
+      "env": { "RELKB_LANG": "en" }
+    }
+  }
+}
+```
+
+## VS Code
+
+Add this to `~/.copilot/mcp-config.json`, the file that Copilot in VS Code reads for all your workspaces.
+
+```json
+{
+  "mcpServers": {
+    "relkb": {
+      "type": "stdio",
+      "command": "/home/you/.local/bin/relkb",
+      "args": ["mcp"],
+      "env": { "RELKB_LANG": "en" },
+      "tools": ["*"]
+    }
+  }
+}
+```
+
+## Claude Desktop
+
+Add this to `claude_desktop_config.json`, then quit Claude Desktop completely and open it again. The file is in `~/Library/Application Support/Claude/` on macOS and in `~/.config/Claude/` on Linux.
+
+```json
+{
+  "mcpServers": {
+    "relkb": {
+      "command": "/home/you/.local/bin/relkb",
+      "args": ["mcp"],
+      "env": { "RELKB_LANG": "en" }
+    }
+  }
+}
+```
+
+## Other apps
+
+In any other MCP client that can run a local command (a stdio server), set the command to the path from step 2, the argument to `mcp`, and the environment variable `RELKB_LANG` to `en`.
+
+## Tell your agent when to use it
+
+relkb does nothing on its own: your agent does the searching and the writing. Add the three items in step 3 of [Set it up by hand](operations.md#set-it-up-by-hand) to your agent's instructions, such as `~/.claude/CLAUDE.md` for Claude Code or `~/.codex/AGENTS.md` for Codex.
+
+Then ask your agent to look something up. In a new session, or in another app, ask about it again.
+
+## What happens in the background
+
+- The first app that you open starts a relkb server in the background. This takes a few seconds, and longer as your records grow. The other apps use the same server, so they connect faster.
+- The server listens on `127.0.0.1` only, on a free port, and stops a few seconds after the last app closes (longer when you have thousands of claims).
+- If you start `relkb serve` yourself, or run it as a service, the apps use that server instead. The background server makes way for it.
+- If the server crashes, the next request starts it again. A request that was cut off is not sent twice, because it may already have been stored. Your agent gets an error that tells it to check first.
+- The language and the other `RELKB_` settings come from the app that started the server. Give every app the same `env`.
+- Before you run `relkb import` or `relkb merge`, and after you update relkb, close all the apps that use `relkb mcp`.
+
+If an app does not connect, run `relkb mcp` in a terminal, paste the line below, and press Enter. A reply that contains `serverInfo` means that relkb works, so check the path in the app's setting. Otherwise, the reply says what is wrong. The server's messages are in `mcp.log` in the [data folder](operations.md#data-folder).
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}
+```
+
+We tested `relkb mcp` with Claude Code and Codex on Linux. The settings for Cursor, VS Code, and Claude Desktop follow each app's documentation as of December 2026.
