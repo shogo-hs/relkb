@@ -136,7 +136,7 @@ Then ask your agent to look something up. In a new session, or in another app, a
 - The first app that you open starts a relkb server in the background. This takes a few seconds, and longer as your records grow. The other apps use the same server, so they connect faster.
 - The server listens on `127.0.0.1` only, on a free port, and stops a few seconds after the last app closes (longer when you have thousands of claims).
 - If you start `relkb serve` yourself, or run it as a service, the apps use that server instead. The background server makes way for it.
-- If the server crashes, the next request starts it again. A request that was cut off is not sent twice, because it may already have been stored. Your agent gets an error that tells it to check first.
+- If the server crashes, the next request starts it again. A tool call that was cut off is not sent twice, because it may already have been stored. Your agent gets an error that tells it to check first.
 - The language and the other `RELKB_` settings come from the app that started the server, so give every app the same `env`. If you run a service, its own settings apply instead.
 - Before you back up, restore, or move the data folder, or run `relkb import` or `relkb merge`, close all the apps that use `relkb mcp` and [check that relkb has stopped](operations.md#stop-relkb). An app that stays open starts the server again.
 - After you update relkb or change a setting, [restart relkb](operations.md#restart-relkb). If you also run it as a service, for example because you ran `relkb setup`, opening the apps again is not enough: restart the service too.

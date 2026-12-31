@@ -43,8 +43,16 @@ _PARSE_ERROR = -32700
 _INVALID_REQUEST = -32600
 
 
+# 返事を受け取れなくても送り直さない要求。ツールは書き込んだあとかもしれず、購読はもう知らせを渡したかもしれない
+_ONCE = {"tools/call", "subscriptions/listen"}
+
+
 class _FailedError(Exception):
     """要求の返事を渡せないときに送出する（文はクライアントに返す）。"""
+
+
+class _LostError(_FailedError):
+    """送ったあとで、返事を受け取れなかったときに送出する。"""
 
 
 def bridge(home: Home, lines: Iterable[bytes], out: IO[bytes]) -> int:
@@ -135,7 +143,13 @@ class _Bridge:
             line: 元の行。
         """
         try:
-            self._pass_on(message, line)
+            try:
+                self._pass_on(message, line)
+            except _LostError:
+                if message.get("method") in _ONCE:
+                    raise
+                # 裏の serve が常駐の serve に譲って止まるときに切れる。初期化で諦めると、アプリはつながらないままになる
+                self._pass_on(message, line)
         except _FailedError as error:
             # 置き場のパスは出さない（エージェントにファイルを直接読みに行かせない。ADR 0027）
             text = str(error).replace(str(self._home.root), "RELKB_HOME")
@@ -151,7 +165,8 @@ class _Bridge:
             line: 元の行。そのまま送る。
 
         Raises:
-            _FailedError: serve を起動できないか、返事を受け取れなかったとき（送り直さない）。
+            _FailedError: serve を起動できないか、断られたとき。
+            _LostError: 返事を受け取れなかったとき（ここでは送り直さない）。
         """
         opening = message.get("method") == "initialize"
         if opening:
@@ -164,14 +179,14 @@ class _Bridge:
                     self._relay(message, response)
                     return
             except (OSError, HTTPException) as error:
-                raise _FailedError(reply_lost()) from error
+                raise _LostError(reply_lost()) from error
         # serve が替わって、セッションを知らない。要求は走っていないので、作り直してから送ってよい
         self._renew(session)
         with closing(self._connected()) as connection:
             try:
                 self._relay(message, self._post(connection, message, line, self._session))
             except (OSError, HTTPException) as error:
-                raise _FailedError(reply_lost()) from error
+                raise _LostError(reply_lost()) from error
 
     def _relay(self, message: Mapping[str, Any], response: HTTPResponse) -> None:
         """返事を読み、届いた順に標準出力に書く。
@@ -181,7 +196,8 @@ class _Bridge:
             response: serve の返事。
 
         Raises:
-            _FailedError: 要求への返事が無いまま終わったか、MCP の形でない返事で断られたとき。
+            _FailedError: MCP の形でない返事で断られたとき。
+            _LostError: 要求への返事が無いまま終わったとき。
             OSError: 返事の途中で切れたとき。
             HTTPException: 返事の途中で切れたとき。
         """
@@ -191,7 +207,6 @@ class _Bridge:
             texts = (raw[5:] for raw in response if raw.startswith(b"data:"))
         else:
             texts = (raw for raw in [response.read()])
-        answered = "id" not in message
         for text in texts:
             if not text.strip():
                 continue
@@ -205,12 +220,14 @@ class _Bridge:
                     continue
                 # MCP の手前で断られたエラーには、要求の id が付いていない
                 reply["id"] = message["id"]
-                answered = True
                 if message.get("method") == "initialize":
                     self._version = reply.get("result", {}).get("protocolVersion")
+                # 返事は最後に届く。続きを待って切れると、同じ要求に 2 回返すことになる
+                self._write(reply)
+                return
             self._write(reply)
-        if not answered:
-            raise _FailedError(reply_lost())
+        if "id" in message:
+            raise _LostError(reply_lost())
 
     def _post(
         self,

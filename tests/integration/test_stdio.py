@@ -223,6 +223,28 @@ def test_a_crash_does_not_write_twice(home: Home, launch: Callable[..., App]) ->
     assert saved(home)[0] == 1
 
 
+def test_an_app_opened_while_the_server_goes_away_still_connects(
+    home: Home, launch: Callable[..., App]
+) -> None:
+    first = launch()
+    assert "result" in first.open()
+    # 初期化の要求が届いたあと、返事の前にサーバーが居なくなる（常駐の serve に譲って止まるときなど）
+    pid = server_pid(home)
+    os.kill(pid, signal.SIGSTOP)
+    other = launch()
+    info = {"name": "app", "version": "1"}
+    opening = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": info}
+    other.send("initialize", opening, 1)
+    first.send("tools/list", {}, 2)
+    time.sleep(2)
+    os.kill(pid, signal.SIGKILL)
+    # 走ったツールは無いので、送り直してつなぐ
+    assert "result" in other.read()
+    assert "result" in first.read()
+    other.send("notifications/initialized", {})
+    assert other.call("remember", FACT) == "c1 を覚えた"
+
+
 def test_a_server_started_by_a_person_takes_over(home: Home, launch: Callable[..., App]) -> None:
     app = launch()
     assert "result" in app.open()

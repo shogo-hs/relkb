@@ -198,7 +198,7 @@ uv tool install "git+https://github.com/shogo-hs/relkb@$version"
 systemctl --user start relkb
 ```
 
-If relkb starts, you are done. (If you have no service, run `RELKB_LANG=en relkb serve` in a terminal to see if it starts. If it does, it prints `Serving the knowledge base`. Press Ctrl-C to stop it.) If the log says that it cannot open the store, the newer version changed the storage format. Then do one of these:
+If relkb starts, you are done. (If you have no service, run `RELKB_LANG=en relkb serve` in a terminal to see if it starts. If it does, it prints a line with `http://127.0.0.1:8765/mcp`. Press Ctrl-C to stop it.) If the log says that it cannot open the store, the newer version changed the storage format. Then do one of these:
 
 - **Restore the backup you took before updating** ([Back up](#back-up)). You lose what was recorded since.
 - **Rebuild the claims from their text export.** This keeps claims recorded since the update. Operation records and procedures are not in the export, so put their copy back.
