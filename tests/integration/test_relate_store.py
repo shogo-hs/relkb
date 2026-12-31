@@ -5,8 +5,11 @@ from pathlib import Path
 import pytest
 import relate
 
+from relkb.adapters.home import KnowledgeBase
 from relkb.adapters.outbound.relate_store import RelateStore
 from relkb.ports.outbound.store import StoreLockedError
+
+from .conftest import CALLER, fact
 
 
 def test_new_store_gets_schema_and_meta(tmp_path: Path) -> None:
@@ -65,3 +68,18 @@ def test_second_writer_is_refused_and_reader_is_allowed(tmp_path: Path) -> None:
     finally:
         writer.kill()
         writer.wait()
+
+
+def test_narrow_keeps_the_given_order_and_only_what_fits(kb: KnowledgeBase) -> None:
+    kb.remember(CALLER, fact("北口の花屋は水曜に休む", scope="町"))
+    kb.remember(CALLER, fact("市民プールの更衣室は 2 階にある", scope="町"))
+    kb.remember(CALLER, fact("望遠鏡の貸し出しは予約制", scope="星"))
+    kb.retire(CALLER, "c2", "なくなった")
+
+    def narrow(scope: str | None, kind: str | None, *, closed: bool = False) -> list[int]:
+        return kb.store.narrow([3, 9, 2, 1], scope=scope, kind=kind, include_closed=closed)
+
+    assert narrow(None, None) == [3, 1]
+    assert narrow(None, None, closed=True) == [3, 2, 1]
+    assert narrow("町", None) == [1]
+    assert narrow("町", "decision") == []

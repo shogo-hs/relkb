@@ -38,7 +38,7 @@ from relkb.domain.entities.records import (
 )
 from relkb.domain.services.documents import locator_problems
 from relkb.domain.services.freshness import all_dependents
-from relkb.domain.services.ranking import name_likeness, squash, word_dice
+from relkb.domain.services.ranking import compared, name_likeness, word_dice
 from relkb.domain.services.rules import (
     MAX_NAME,
     Problem,
@@ -52,7 +52,7 @@ from relkb.domain.services.rules import (
     refuse,
     shown,
 )
-from relkb.domain.services.tokenize import claim_index, query_tokens
+from relkb.domain.services.tokenize import claim_index
 from relkb.domain.value_objects.dates import to_stamp
 from relkb.domain.value_objects.names import normalize_name
 from relkb.i18n import tr
@@ -461,7 +461,9 @@ class RememberClaim:
         texts = self._store.open_texts(draft.scope)
         if draft.replaces is not None:
             texts.pop(draft.replaces, None)
-        same = [claim_id for claim_id, text in texts.items() if squash(text) == squash(draft.text)]
+        mine, tokens = compared(draft.text)
+        forms = {claim_id: compared(text) for claim_id, text in texts.items()}
+        same = [claim_id for claim_id, (squashed, _) in forms.items() if squashed == mine]
         if same:
             raise refuse(
                 "same_exists",
@@ -472,10 +474,10 @@ class RememberClaim:
             )
         # ponytail: 範囲の中の有効な主張を全部比べる。1 つの範囲が数万件になって遅くなったら、
         # 探すのと同じ方法で候補を絞ってから比べる
-        words = set(query_tokens(draft.text))
+        words = set(tokens)
         scored = sorted(
-            (-word_dice(words, set(query_tokens(text))), claim_id)
-            for claim_id, text in texts.items()
+            (-word_dice(words, theirs), claim_id)
+            for claim_id, (_, theirs) in forms.items()
             if claim_id not in draft.distinct_from
         )
         similar = [claim_id for score, claim_id in scored if -score >= SIMILAR][:MAX_LISTED]

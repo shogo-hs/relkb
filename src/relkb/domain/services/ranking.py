@@ -1,8 +1,11 @@
 """似ている度合いと、順位の足し合わせ。"""
 
+import functools
+import sys
 from collections import defaultdict
-from collections.abc import Collection, Mapping, Sequence, Set
+from collections.abc import Collection, Mapping, Sequence
 
+from relkb.domain.services.tokenize import query_tokens
 from relkb.domain.value_objects.names import normalize_name
 
 # 順位の足し合わせ（RRF）の定数。公式文書が示す値
@@ -27,7 +30,23 @@ def dice(left: str, right: str) -> float:
     return 2 * len(a & b) / (len(a) + len(b))
 
 
-def word_dice(left: Set[str], right: Set[str]) -> float:
+@functools.lru_cache(maxsize=20_000)
+def compared(text: str) -> tuple[str, tuple[str, ...]]:
+    """主張の本文を、同じか・似ているかを比べる形にする。
+
+    1 件覚えるたびに、同じ範囲の有効な主張の全部と比べるので、本文ごとに 1 回だけ作って覚えておく。同じ語は
+    1 つの文字列を使い回して、覚えておく分を小さくする。
+
+    Args:
+        text: 主張の本文。
+
+    Returns:
+        `squash` の結果と、`query_tokens` の結果。
+    """
+    return squash(text), tuple(map(sys.intern, query_tokens(text)))
+
+
+def word_dice(left: set[str], right: Collection[str]) -> float:
     """2 つの文の、語の重なり（Dice 係数）を返す。同じことを言う主張かを見分けるのに使う。
 
     語は `query_tokens` の区切り（日本語などは 2 文字の組、英数字は 1 語）。文字 2 つの組（`dice`）で比べると、
@@ -35,13 +54,13 @@ def word_dice(left: Set[str], right: Set[str]) -> float:
 
     Args:
         left: 比べる文の語。
-        right: 比べる相手の文の語。
+        right: 比べる相手の文の語（同じ語は 1 つだけ）。
 
     Returns:
         共通する語の数 × 2 ÷ 両方の語の数の合計。0〜1 で、1 が同じ。どちらも空なら 0。
     """
     total = len(left) + len(right)
-    return 2 * len(left & right) / total if total else 0.0
+    return 2 * len(left.intersection(right)) / total if total else 0.0
 
 
 def split_by_match(
