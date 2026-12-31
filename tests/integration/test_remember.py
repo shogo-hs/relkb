@@ -6,6 +6,7 @@ import pytest
 
 from relkb.adapters.home import KnowledgeBase
 from relkb.application.use_cases.remember import RememberRequest
+from relkb.domain.services.rules import MAX_ITEMS
 
 from .conftest import (
     CALLER,
@@ -281,6 +282,62 @@ def test_similar_claim_is_accepted_when_declared_distinct(kb: KnowledgeBase) -> 
     reply = kb.remember(CALLER, fact("relate の最新の安定版は 1.2.0", distinct_from=["c1"]))
 
     assert reply.text == "c2 を覚えた"
+
+
+def _one_for_each_project(kb: KnowledgeBase, count: int) -> None:
+    """同じ形で、プロジェクトの名前だけが違う決定を並べる。互いに似ているので、番号で別物だと示して覚える。
+
+    Args:
+        kb: 足す先。
+        count: 件数。
+    """
+    for n in range(1, count + 1):
+        others = [f"c{i}" for i in range(max(1, n - MAX_ITEMS), n)]
+        assert kb.remember(CALLER, fact(_support(n), distinct_from=others)).ok
+
+
+def _support(number: int) -> str:
+    return f"project{number} の本番は acme 9 に据え置き、更新は 2030 年まで待つ"
+
+
+def test_similar_exists_shows_every_similar_claim_at_once(kb: KnowledgeBase) -> None:
+    _one_for_each_project(kb, 7)
+
+    refused = kb.remember(CALLER, fact(_support(8)))
+    shown = re.findall(r"^c\d+", refused.text, re.MULTILINE)
+    accepted = kb.remember(CALLER, fact(_support(8), distinct_from=shown))
+
+    assert reason(refused) == "rejected: similar_exists"
+    assert sorted(shown) == [f"c{n}" for n in range(1, 8)]
+    assert accepted.text.startswith("c8 を覚えた")
+
+
+def test_claim_is_accepted_when_more_are_similar_than_can_be_declared(kb: KnowledgeBase) -> None:
+    _one_for_each_project(kb, MAX_ITEMS + 5)
+    text = _support(MAX_ITEMS + 6)
+
+    # 先に見つけてあった分を足しても、渡せる件数を超えないだけを見せる
+    refused = kb.remember(CALLER, fact(text, distinct_from=["c1", "c2"]))
+    shown = re.findall(r"^c\d+", refused.text, re.MULTILINE)
+    accepted = kb.remember(CALLER, fact(text, distinct_from=["c1", "c2", *shown]))
+
+    assert reason(refused) == "rejected: similar_exists"
+    assert len(shown) == MAX_ITEMS - 2
+    assert accepted.text.startswith(f"c{MAX_ITEMS + 6} を覚えた\n近い主張がある")
+
+
+def test_unrelated_ids_do_not_count_as_checked(kb: KnowledgeBase) -> None:
+    kb.remember(CALLER, fact(_support(1)))
+    unrelated = []
+    for n in range(2, MAX_ITEMS + 2):
+        kb.remember(CALLER, fact(f"alpha{n} beta{n} gamma{n}"))
+        unrelated.append(f"c{n}")
+
+    reply = kb.remember(CALLER, fact(_support(2), distinct_from=unrelated))
+
+    assert claim_count(kb) == MAX_ITEMS + 1
+    assert reason(reply) == "rejected: similar_exists"
+    assert "c1 [事実]" in reply.text
 
 
 def test_near_claims_are_shown_without_stopping(kb: KnowledgeBase) -> None:

@@ -155,13 +155,15 @@ class MergeClaims:
         }
         words = set(compared(claim.text)[1])
         similar = {n for n, text in texts.items() if word_dice(words, compared(text)[1]) >= SIMILAR}
+        # 足す先だけにある似た主張に当たるなら、上限まで渡さずに断らせる（上限まで渡すと、残りは止まらない）
+        distinct = sorted(similar & theirs)[: MAX_ITEMS if similar <= theirs else MAX_ITEMS - 1]
         dropped: list[str] = []
         request = self._request(
             claim,
             snapshot,
             originals,
             opened,
-            similar & theirs,
+            distinct,
             dropped,
             place=similar <= theirs and len(claim.cites) <= MAX_ITEMS,
         )
@@ -231,7 +233,7 @@ class MergeClaims:
             valid_from=claim.valid_from,
             recheck_days=claim.recheck_days,
             based_on=based_on,
-            distinct_from=[f"c{n}" for n in sorted(distinct)[:MAX_ITEMS]],
+            distinct_from=[f"c{n}" for n in distinct],
         )
 
     def _about(self, entity: Entity) -> str | dict[str, str]:

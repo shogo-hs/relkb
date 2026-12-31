@@ -596,7 +596,7 @@ MESSAGES: dict[str, str] = {
     "同じ文書を重ねて渡さない": "The same document was passed more than once",
     "同じ業務の採用済みの手順は無い（比べる相手が無い）": "There is no adopted procedure for this task (nothing to compare with)",
     "同じ範囲に、同じ本文の有効な主張がある（c{0}）。覚え直さなくてよい。今も正しいと確かめ直したのなら recheck を使う": "An active claim in this scope already has the same text: c{0}. You do not need to remember it again. If you checked that it is still true, use recheck",
-    "同じ範囲に似た有効な主張がある。置き換えるなら replaces に、別のことを言っているなら distinct_from に、その id を入れる。同じ内容を確かめ直したのなら recheck を使う": "There are similar active claims in this scope. To replace one, put its id in replaces. If yours says something different, put their ids in distinct_from. If you checked that the same thing is still true, use recheck",
+    "同じ範囲に似た有効な主張がある。置き換えるなら replaces に、別のことを言っているなら distinct_from に、下に並ぶ id を全部入れる。同じ内容を確かめ直したのなら recheck を使う": "There are similar active claims in this scope. To replace one, put its id in replaces. If yours says something different from all of them, put every id listed below in distinct_from. If you checked that the same thing is still true, use recheck",
     "名前が d<番号>.md の形でないので読まないものが {0} 個": "files skipped because their names are not in the form d<number>.md: {0}",
     "名前の決まらない呼び出し（記録の中の順番 {0}{1}）。dry_run で一覧を見て、names で名前を渡すか、vocab でパターンを登録する": "Some calls have no name (positions in the log: {0}{1}). List them with dry_run, then pass their names in names or register a pattern with vocab",
     "名前の解決が締め切りまでに終わらない": "Resolving the host name timed out",

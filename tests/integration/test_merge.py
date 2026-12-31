@@ -21,6 +21,7 @@ from relkb.application.use_cases.transfer import (
 )
 from relkb.domain.entities.documents import DocMeta
 from relkb.domain.entities.records import Claim
+from relkb.domain.services.rules import MAX_ITEMS
 
 from .conftest import CALLER, ERROR_PAGE, FakeClock, claim_count, fact, original
 from .test_embeddings import FakeEmbedder, read
@@ -561,6 +562,39 @@ def test_distinct_claim_is_added_after_its_partner_was_merged_and_replaced(
     )
 
     assert counts(merge(kb, pack(theirs, tmp_path / "second"))) == (1, 1, 0, 0)
+
+
+def test_similar_claim_of_the_destination_stops_a_merge_even_among_many(
+    kb: KnowledgeBase, theirs: KnowledgeBase, tmp_path: Path
+) -> None:
+    """元の中に似た主張が上限より多くても、足す先だけにある似た主張に当たれば足さない（ADR 0030）。"""
+
+    def text(number: int) -> str:
+        return f"project{number} の本番は acme 9 に据え置き、更新は 2030 年まで待つ"
+
+    count = MAX_ITEMS + 2
+    for n in range(1, count + 1):
+        put(
+            theirs,
+            text(n),
+            about=[TOWN if n == 1 else "自治体"],
+            distinct_from=[f"c{i}" for i in range(max(1, n - MAX_ITEMS), n)],
+        )
+    put(kb, "無関係な主張")
+    first = merge(kb, pack(theirs, tmp_path / "first"))
+    put(kb, text(90), distinct_from=[f"c{i}" for i in range(2, MAX_ITEMS + 2)])
+    put(
+        theirs,
+        text(count + 1),
+        about=["自治体"],
+        distinct_from=[f"c{i}" for i in range(1, MAX_ITEMS + 1)],
+    )
+
+    second = merge(kb, pack(theirs, tmp_path / "second"))
+
+    assert counts(first) == (count, 0, 0, 0)
+    assert counts(second) == (0, count, 0, 1)
+    assert "similar_exists" in second.refused[0]
 
 
 def test_new_entities_and_lost_citations_and_bases_are_told(
