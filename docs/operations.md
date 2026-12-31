@@ -340,7 +340,7 @@ relkb export relkb-export-with-calls --calls
 
 `export` writes all claims as text to a folder. `--calls` adds the call log. Documents are not included. `export` without `--calls` refuses a folder that has the call log of an earlier export, so use a new folder each time.
 
-`relkb import` does the reverse. It builds a new store from `kb/`, or from a folder that you name. It works only when there is no `store/` in the data folder, so move the old one away first. If the folder you name contains documents, `import` copies every one that you do not have yet, whether or not a claim cites it.
+`relkb import` does the reverse. It builds a new store from `kb/`, or from a folder that you name. It works only when there is no `store/` in the data folder, so move the old one away first. While it runs, the new store is in `store.import.tmp/`, and it is renamed to `store/` at the end. If the import stops partway, run it again and it starts over. If the folder you name contains documents, `import` copies every one that you do not have yet, whether or not a claim cites it.
 
 `import` lists the documents it did not copy, with the reason: you deleted them, they cannot be read as relkb documents, or you already have a different document with the same number. When you rebuild from your own `kb/`, it copies no documents and lists the notes that are missing from `docs/`.
 
