@@ -357,6 +357,22 @@ def test_setup_continues_where_it_stopped(step: str, machine: Machine) -> None:
 
 
 @BOTH
+def test_undo_then_setup_switches_to_english(platform: str, name: str, machine: Machine) -> None:
+    # README.en.md の、英語の設定を付け忘れた人の手順
+    machine.patch.setattr("sys.platform", platform)
+    assert machine.run() == 0
+    assert "調べ物を始める前に" in machine.guide.read_text()
+    assert machine.run("--undo") == 0
+
+    machine.patch.setenv("RELKB_LANG", "en")
+    assert machine.run() == 0
+
+    assert re.search("RELKB_LANG.*en", (machine.root / name).read_text(), re.DOTALL)
+    assert "Before researching something" in machine.guide.read_text()
+    assert "調べ物を始める前に" not in machine.guide.read_text()
+
+
+@BOTH
 @pytest.mark.parametrize("token", ["", "broken\n", "0" * 64 + "\n"])
 def test_setup_stops_when_the_token_does_not_match_the_running_server(
     token: str, platform: str, name: str, machine: Machine
