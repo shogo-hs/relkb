@@ -410,7 +410,8 @@ class Store(Protocol):
     def load(self, snapshot: Snapshot, text_index: Mapping[int, str]) -> None:
         """空の保存先に、中身をまとめて入れる。id は渡された値をそのまま使う。
 
-        呼び出しの記録のエージェントの名前と query は、上限で切って入れる。
+        呼び出しの記録のエージェントの名前と query は、上限で切って入れる。何回かに分けて確定するので、途中で
+        落ちると一部だけが残る。呼び出し側は、入れ終わるまで本来の場所に置かない。
 
         Args:
             snapshot: 入れる中身。
