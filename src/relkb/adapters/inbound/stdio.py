@@ -6,6 +6,7 @@
 
 import fcntl
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -322,10 +323,14 @@ class _Bridge:
         """
         deadline = time.monotonic() + CONNECT_SECONDS
         while True:
-            port = serving_port(self._home)
-            if port is None:
-                self._start()
+            try:
                 port = serving_port(self._home)
+                if port is None:
+                    self._start()
+                    port = serving_port(self._home)
+            except OSError as error:
+                # 置き場に書けない、ディスクの空きが無いなど。返事をしないと、クライアントは待ち続ける
+                raise _FailedError(tr(t"relkb のサーバーを起動できない: {error}")) from error
             if port is not None:
                 # 環境変数のプロキシは見ない（handover と同じ）
                 connection = HTTPConnection("127.0.0.1", port, timeout=CONNECT_SECONDS)
@@ -354,6 +359,7 @@ class _Bridge:
 
         Raises:
             _FailedError: 起動した serve が、置き場がふさがっていた以外の理由で終わったとき（理由の文を持つ）。
+            OSError: ログに書けないか、プロセスを起動できないとき。
         """
         with self._home.held("start", fcntl.LOCK_EX):
             try:
@@ -368,6 +374,8 @@ class _Bridge:
                     # 最後の引数は使わない。プロセスの一覧で、どの置き場のサーバーかが分かるようにする
                     [sys.executable, "-P", "-c", _SERVE, str(self._home.root)],
                     cwd=self._home.root,
+                    # 相対パスの RELKB_HOME をそのまま渡すと、cwd から数えた別の置き場を開く
+                    env={**os.environ, "RELKB_HOME": str(self._home.root)},
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.DEVNULL,
                     stderr=log,

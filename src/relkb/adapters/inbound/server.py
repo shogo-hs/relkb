@@ -21,7 +21,7 @@ from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence, Se
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Annotated, Any, TypedDict, cast
+from typing import TYPE_CHECKING, Annotated, Any, TypedDict, cast
 from urllib.parse import unquote
 
 import uvicorn
@@ -37,7 +37,7 @@ from pydantic import ConfigDict, Field, with_config
 from pydantic import ValidationError as PydanticValidationError
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from relkb.adapters.home import Home, KnowledgeBase, open_knowledge_base
+from relkb.adapters.home import Home, KnowledgeBase, open_knowledge_base, taken
 from relkb.adapters.inbound.events import add_events
 from relkb.adapters.inbound.handover import INSTRUCTIONS, MAX_BODY
 from relkb.adapters.outbound.fastembed_embedder import FastEmbedder
@@ -1391,22 +1391,6 @@ async def _lifespans(apps: Sequence[Any], receive: Any, send: Any) -> None:
     await send({"type": "lifespan.shutdown.complete"})
 
 
-def _taken(file: IO[str]) -> bool:
-    """ほかに誰も持っていなければ、ファイルのロックを取る。
-
-    Args:
-        file: `Home.flag` で開いたファイル。
-
-    Returns:
-        取れたら真。誰かが持っていれば偽。
-    """
-    try:
-        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return False
-    return True
-
-
 class ServeError(Exception):
     """サーバーを起動できないとき（待ち受けられない）に送出する。"""
 
@@ -1615,12 +1599,16 @@ class Server:
             見張っているあいだ。
         """
         over = threading.Event()
-        with self._home.flag("clients") as clients, self._home.flag("serve") as serve:
+        with (
+            self._home.held("background", fcntl.LOCK_SH),
+            self._home.flag("clients") as clients,
+            self._home.flag("serve") as serve,
+        ):
 
             def watch() -> None:
                 while not over.wait(WATCH_SECONDS):
                     # 起動の途中でクライアントが待ち切れずに終わっても、起動は続ける（開き直した相手が、途中から使える）
-                    if (self.started and _taken(clients)) or not _taken(serve):
+                    if (self.started and taken(clients)) or not taken(serve):
                         self.stop()
                         return
                     fcntl.flock(serve, fcntl.LOCK_UN)

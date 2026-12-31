@@ -566,10 +566,45 @@ def test_undo_finishes_after_claude_code_was_uninstalled(machine: Machine) -> No
     assert f"{machine.root / '.claude.json'} の mcpServers から relkb を消す" in out
 
 
+def test_setup_takes_over_from_the_server_of_an_open_app(machine: Machine) -> None:
+    (machine.fake / "real").touch()
+    command = "import sys; from relkb.adapters.inbound.cli import main; sys.exit(main(['mcp']))"
+    info = {"name": "codex", "version": "1"}
+    params = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": info}
+    with subprocess.Popen(  # noqa: S603  引数はこのテストが決めた値だけ
+        [sys.executable, "-c", command], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    ) as app:
+
+        def ask(method: str, params: dict[str, Any]) -> dict[str, Any]:
+            assert app.stdin is not None
+            assert app.stdout is not None
+            message = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+            # 起動できずに終わっていたら、返事が無いことで分かる
+            with contextlib.suppress(BrokenPipeError):
+                app.stdin.write(json.dumps(message).encode() + b"\n")
+                app.stdin.flush()
+            return dict(json.loads(app.stdout.readline() or "{}"))
+
+        assert "result" in ask("initialize", params)
+        assert _read(machine.data / "lock").strip() not in ("", str(machine.port))
+        # アプリを開いたままでも断らず、裏のサーバーが譲って、常駐のサーバーに替わる
+        assert machine.run() == 0
+        assert _read(machine.data / "lock").strip() == str(machine.port)
+        assert ask("ping", {}).get("result") == {}
+
+
 def test_setup_refuses_a_used_port_and_a_missing_service_manager(machine: Machine) -> None:
     with socket.create_server(("127.0.0.1", machine.port)):
         assert machine.run() == 1
     assert f"ポート {machine.port} を、ほかの" in machine.capsys.readouterr().err
+
+    # 手で起動した relkb serve は譲らないので、止めてもらう
+    machine.data.mkdir(parents=True)
+    with socket.create_server(("127.0.0.1", 0)) as serve:
+        port = serve.getsockname()[1]
+        (machine.data / "lock").write_text(f"{port}\n")
+        assert machine.run() == 1
+    assert f"ポート {port} を、ほかの" in machine.capsys.readouterr().err
 
     machine.break_("systemctl")
     assert machine.run() == 1

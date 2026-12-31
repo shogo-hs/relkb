@@ -204,7 +204,7 @@ The guides that the server hands out are four skills: [writing-claims](src/relkb
 
 ## Your data is one folder
 
-- It is `~/.local/share/relkb` (change it with `RELKB_HOME`). To back it up, stop the server and copy the folder ([how](docs/operations.md#back-up)). Delete the folder to remove everything.
+- It is `~/.local/share/relkb` (change it with `RELKB_HOME`). To back it up, close the apps that use relkb, stop the server, and copy the folder ([how](docs/operations.md#back-up)). Delete the folder to remove everything.
 - relkb sends no telemetry. It never calls a language model, so it needs no API key. Search matches words. To also match different wording, you can add an [embedding model](docs/operations.md#use-embeddings-optional). The server goes online only to fetch a page your agent asked for, and to download that model.
 - The token in that folder is what lets a client connect. Do not commit it.
 - Messages are in Japanese by default. For English, set `RELKB_LANG=en` for the server and in your shell. Your claims stay in whatever language they were written in.

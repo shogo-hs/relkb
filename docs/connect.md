@@ -116,7 +116,7 @@ Then ask your agent to look something up. In a new session, or in another app, a
 - If you start `relkb serve` yourself, or run it as a service, the apps use that server instead. The background server makes way for it.
 - If the server crashes, the next request starts it again. A request that was cut off is not sent twice, because it may already have been stored. Your agent gets an error that tells it to check first.
 - The language and the other `RELKB_` settings come from the app that started the server. Give every app the same `env`.
-- Before you run `relkb import` or `relkb merge`, and after you update relkb, close all the apps that use `relkb mcp`.
+- Before you back up, restore, or move the data folder, or run `relkb import` or `relkb merge`, close all the apps that use `relkb mcp` and [check that relkb has stopped](operations.md#stop-relkb). An app that stays open starts the server again. Close them all after you update relkb, too.
 
 If an app does not connect, run `relkb mcp` in a terminal, paste the line below, and press Enter. A reply that contains `serverInfo` means that relkb works, so check the path in the app's setting. Otherwise, the reply says what is wrong. The server's messages are in `mcp.log` in the [data folder](operations.md#data-folder).
 

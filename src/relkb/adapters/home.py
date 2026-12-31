@@ -110,6 +110,22 @@ def setting(name: str) -> str:
     return os.environ.get(name, "").strip()
 
 
+def taken(file: IO[str]) -> bool:
+    """ほかに誰も持っていなければ、ファイルのロックを取る。
+
+    Args:
+        file: `Home.flag` で開いたファイル。
+
+    Returns:
+        取れたら真。誰かが持っていれば偽。
+    """
+    try:
+        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
 @dataclass(frozen=True)
 class Home:
     """データの置き場。コマンドは今いるフォルダに頼らず、ここを見る。"""
@@ -229,7 +245,7 @@ class Home:
 
         Args:
             name: `clients`（標準入出力でつないでいるクライアント）・`start`（裏の serve を起動している
-                クライアント）・`serve`（人かサービスが起動した serve）のどれか。
+                クライアント）・`serve`（人かサービスが起動した serve）・`background`（裏で起動した serve）のどれか。
 
         Yields:
             開いたファイル。閉じると、取ったロックを放す。
@@ -253,6 +269,15 @@ class Home:
         with self.flag(name) as file:
             fcntl.flock(file, operation)
             yield
+
+    def in_background(self) -> bool:
+        """置き場を開いているのが、`relkb mcp` が裏で起動した serve かを確かめる。
+
+        Returns:
+            裏の serve が動いていれば真。人かサービスが serve を起動すれば、譲って止まる。
+        """
+        with self.flag("background") as file:
+            return not taken(file)
 
     @property
     def _lock_file(self) -> Path:

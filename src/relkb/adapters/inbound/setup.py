@@ -410,7 +410,11 @@ def _start(*, active: bool) -> _Step:
                 t"手で起動する手順: {_manual()}",
             )
         )
-    for port in (Home.PORT, Home.from_env().serving()):
+    home = Home.from_env()
+    serving = home.serving()
+    # `relkb mcp` が裏で起動したサーバーは、サービスが起動すれば譲って止まる（ADR 0044）
+    yielding = serving is not None and home.in_background()
+    for port in (Home.PORT, None if yielding else serving):
         if port and not active and _listening(port):
             raise SetupError(
                 tr(

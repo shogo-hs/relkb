@@ -40,11 +40,14 @@ def wait_until(condition: Callable[[], bool]) -> bool:
 class App:
     """`relkb mcp` を起動してつなぐ MCP クライアント。"""
 
-    def __init__(self, home: Home, name: str = "app") -> None:
+    def __init__(
+        self, home: Home, name: str = "app", *, given: str | None = None, cwd: Path | None = None
+    ) -> None:
         self.name = name
         self.process = subprocess.Popen(  # noqa: S603  引数はこのテストが決めた値だけ
             [sys.executable, "-c", COMMAND, "mcp"],
-            env={**os.environ, "RELKB_HOME": str(home.root), "RELKB_LANG": "ja"},
+            env={**os.environ, "RELKB_HOME": given or str(home.root), "RELKB_LANG": "ja"},
+            cwd=cwd,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -98,8 +101,8 @@ class App:
 def launch(home: Home) -> Iterator[Callable[..., App]]:
     apps: list[App] = []
 
-    def start(name: str = "app") -> App:
-        apps.append(App(home, name))
+    def start(name: str = "app", **options: Any) -> App:
+        apps.append(App(home, name, **options))
         return apps[-1]
 
     yield start
@@ -248,6 +251,35 @@ def test_the_reason_the_server_cannot_start_reaches_the_app(
     # 直せば、同じクライアントのまま使える
     home.token_file.unlink()
     assert "result" in app.open()
+
+
+def test_a_server_that_cannot_be_started_again_is_reported(
+    home: Home, launch: Callable[..., App]
+) -> None:
+    app = launch()
+    assert "result" in app.open()
+    os.kill(server_pid(home), signal.SIGKILL)
+    assert wait_until(lambda: free(home))
+    # ログに書けない（ディスクの空きが無いときと同じく、プロセスを起動する前に OSError になる）
+    (home.root / "mcp.log").unlink()
+    (home.root / "mcp.log").mkdir()
+    said = app.call("search", {"query": "Acme"})
+    assert said.startswith("relkb のサーバーを起動できない: ")
+    assert "RELKB_HOME/mcp.log" in said
+    (home.root / "mcp.log").rmdir()
+    assert app.call("search", {"query": "Acme"}) == "当たる主張は無い"
+
+
+def test_a_relative_data_folder_is_the_same_for_the_server(
+    home: Home, launch: Callable[..., App]
+) -> None:
+    app = launch(given=home.root.name, cwd=home.root.parent)
+    assert "result" in app.open()
+    assert app.call("remember", FACT) == "c1 を覚えた"
+    app.close()
+    assert wait_until(lambda: free(home))
+    assert saved(home)[0] == 1
+    assert not (home.root / home.root.name).exists()
 
 
 def test_messages_that_cannot_be_passed_on_are_answered(launch: Callable[..., App]) -> None:
