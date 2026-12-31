@@ -267,7 +267,7 @@ systemctl --user start relkb
 relkb setup --undo
 ```
 
-「もう一度実行すると外せる」と出なければ、続けて relkb を消します。消したあとは、`--undo` をもう一度実行できません。
+途中で失敗したら、原因を直してもう一度実行します。残した物が表示されたら、表示のとおりに外します（もう一度実行すると、また表示されます）。そのあとで relkb を消します。消したあとは、`--undo` を実行できません。
 
 ```bash
 uv tool uninstall relkb

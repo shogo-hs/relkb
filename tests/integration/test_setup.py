@@ -106,7 +106,7 @@ elif name == "systemctl":
     # 本物は、知らない操作と、名前の無い・違うサービスを断る
     known = {{"show-environment": [], "daemon-reload": []}}
     assert [a for a in args[2:] if a != "--now"] == known.get(args[1], ["relkb"])
-    assert args[1] in {{*known, "is-enabled", "is-active", "enable", "disable"}}
+    assert args[1] in {{*known, "is-enabled", "is-active", "enable", "disable", "stop"}}
     if args[1] in ("is-enabled", "is-active"):
         yes = enabled.exists() if args[1] == "is-enabled" else alive()
         print("yes" if yes else "no")
@@ -120,7 +120,12 @@ elif name == "systemctl":
             # systemd は %% を % に戻し、1 つだけの % を別の値に置き換える
             assert "%" not in line.replace("%%", "")
             start(shlex.split(line.replace("%%", "%")), found)
+    if args[1] == "stop":
+        stop()
     if args[1] == "disable":
+        # ファイルの無いサービスにも disable が通ることは、当てにしない
+        if not (home / "{unit}").exists():
+            sys.exit("Unit file relkb.service does not exist.")
         enabled.unlink(missing_ok=True)
         if "--now" in args:
             stop()
@@ -552,8 +557,13 @@ def test_setup_and_undo_leave_what_the_user_changed_after_setup(
 
     # setup のままなのは、ログアウトしても止めない設定だけ
     linger = [] if name == PLIST else ["loginctl disable-linger"]
-    assert (machine.files(), machine.commands()) == (kept, commands + linger)
+    record = ".config/relkb-setup.json"
+    assert machine.files() == kept | {record: (machine.root / record).read_bytes()}
+    assert machine.commands() == commands + linger
     out = machine.capsys.readouterr().out
+    # 残すサーバーにも効くことを、答える前に見せる
+    asked = out.split("✓")[0]
+    assert ("残す relkb のサービスも、ログアウトすると止まる" in asked) == bool(linger)
     for left in (machine.root / name, machine.guide, "Claude Code に登録した relkb"):
         assert f"{left} は書き直してあるので残す" in out
     assert f"$ rm {machine.root / name}" in out
@@ -562,6 +572,7 @@ def test_setup_and_undo_leave_what_the_user_changed_after_setup(
     # サーバーも、使う人のものとして動かしたままにする
     os.kill(int((machine.fake / "pid").read_text()), 0)
     # 控えの無いマシンでは、よそから持ってきた指示にも触らない
+    (machine.root / ".config/relkb-setup.json").unlink()
     assert machine.run("--undo") == 0
     assert machine.files() == kept
 
@@ -580,12 +591,80 @@ def test_undo_tells_about_instructions_left_without_their_markers(machine: Machi
         f"{machine.guide} は書き直してあるので残す。要らなければ、次を自分で外す:\n{items}" in out
     )
     assert machine.guide.read_text() == f"- my rule\n{items}"
+    # 自分で外したあとは、もう何も言わず、控えも消す
+    machine.guide.write_text("- my rule\n")
+    assert machine.run("--undo") == 0
+    assert machine.capsys.readouterr().out == "変えるものは無い\n"
+    assert not (machine.root / ".config/relkb-setup.json").exists()
     # 3 項目も自分で消してあれば、何も言わない
     machine.guide.unlink()
     assert machine.run() == 0
     machine.guide.write_text("- my rule\n")
     assert machine.run("--undo") == 0
     assert "書き直してある" not in machine.capsys.readouterr().out
+
+
+@BOTH
+def test_undo_shows_how_to_remove_what_stays_every_time(
+    platform: str, name: str, machine: Machine
+) -> None:
+    machine.on(platform)
+    assert machine.run() == 0
+    service = machine.root / name
+    service.write_text(service.read_text().replace("RELKB_LANG", "RELKB_EVENTS"))
+    how = f"$ rm {service}\n"
+    assert machine.run("--undo") == 0
+    assert how in machine.capsys.readouterr().out
+
+    # 画面を閉じてしまっても、もう一度実行すれば外し方が分かる
+    assert machine.run("--undo") == 0
+    out = machine.capsys.readouterr().out
+    assert how in out
+    assert "relkb setup --undo をもう一度実行すると、また見られる" in out
+
+    # 見せたとおりに外したあとは、控えも残らない
+    machine.kill()
+    (machine.fake / "job").unlink(missing_ok=True)
+    service.unlink()
+    assert machine.run("--undo") == 0
+    assert machine.capsys.readouterr().out == "変えるものは無い\n"
+    assert not (machine.root / ".config/relkb-setup.json").exists()
+
+
+@pytest.mark.parametrize("lang", ["ja", "en"])
+def test_undo_tells_setup_lines_from_the_users_own(lang: str, machine: Machine) -> None:
+    machine.patch.setenv("RELKB_LANG", lang)
+    assert machine.run() == 0
+    lines = [x for x in machine.guide.read_text().splitlines() if "relkb:" not in x]
+    # 目印を消し、setup の文を少し直し、relkb に触れる自分の文も書いてある
+    edited = [
+        line.replace("まとめ", "メモ").replace("summary", "short note").replace("doc:d", "doc:D")
+        for line in lines
+    ]
+    own = ["- 社内の relkb は触らない", "- Ask Dana before you change the relkb server"]
+    machine.guide.write_text("\n".join([own[0], *edited, own[1]]) + "\n")
+    machine.capsys.readouterr()
+
+    assert machine.run("--undo") == 0
+
+    out = machine.capsys.readouterr().out
+    assert "\n".join(["", *edited, ""]) in out
+    assert [line for line in own if line in out] == []
+
+
+@BOTH
+def test_undo_stops_the_server_whose_service_file_is_gone(
+    platform: str, name: str, machine: Machine
+) -> None:
+    machine.on(platform)
+    assert machine.run() == 0
+    (machine.root / name).unlink()
+
+    assert machine.run("--undo") == 0
+
+    assert not (machine.fake / "pid").exists()
+    stop = f"launchctl bootout {JOB}" if name == PLIST else "systemctl --user stop relkb"
+    assert stop in machine.commands()
 
 
 def test_an_empty_drop_in_folder_is_not_an_edit(machine: Machine) -> None:
@@ -617,6 +696,9 @@ def test_undo_tells_about_a_drop_in_left_without_its_service(machine: Machine) -
     # 次の setup も、もう無いサービスのファイルではなく、残っている設定を指す
     assert machine.run() == 1
     assert f"サービスの設定（{added.parent}）がある" in machine.capsys.readouterr().err
+    machine.patch.setenv("RELKB_LANG", "en")
+    assert machine.run() == 1
+    assert "service file" not in machine.capsys.readouterr().err
 
 
 def test_undo_on_macos_stops_the_running_server(machine: Machine) -> None:
@@ -724,6 +806,21 @@ def test_undo_removes_the_connection_once_claude_is_back(
     assert machine.server is None
     assert machine.files().keys() == {".claude.json"}
     assert (machine.fake / "linger").exists()
+
+
+def test_undo_without_claude_does_not_promise_to_remove_an_edited_connection(
+    machine: Machine,
+) -> None:
+    assert machine.run() == 0
+    file = machine.root / ".claude.json"
+    file.write_text(file.read_text().replace('"headers": {', '"headers": {"X-Team": "acme", '))
+    (machine.fake / "claude").unlink()
+
+    assert machine.run("--undo") == 0
+
+    out = machine.capsys.readouterr().out
+    assert "Claude Code に登録した relkb は書き直してあるので残す" in out
+    assert "もう一度実行すると外せる" not in out
 
 
 def test_undo_forgets_a_connection_removed_by_hand(machine: Machine) -> None:
