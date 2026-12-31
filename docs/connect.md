@@ -8,7 +8,7 @@ If you ran `relkb setup` and only use Claude Code, it is already connected, and 
 
 ## Before you paste
 
-1. Install relkb. You need [uv](https://docs.astral.sh/uv/) and git, on Linux or macOS (on Windows, use WSL).
+1. Install relkb. You need [uv](https://docs.astral.sh/uv/) and git, on Linux or macOS. On Windows, install it inside WSL. If you open your app on the Windows side, write the setting as in [Windows apps with relkb in WSL](#windows-apps-with-relkb-in-wsl).
 
    ```bash
    uv tool install git+https://github.com/shogo-hs/relkb
@@ -99,6 +99,28 @@ Add this to `claude_desktop_config.json`, then quit Claude Desktop completely an
 }
 ```
 
+## Windows apps with relkb in WSL
+
+An app that you open on the Windows side cannot run a command inside WSL directly. Instead of the settings above, have it go through `wsl.exe`:
+
+```json
+{
+  "mcpServers": {
+    "relkb": {
+      "command": "wsl.exe",
+      "args": ["--exec", "env", "RELKB_LANG=en", "/home/you/.local/bin/relkb", "mcp"]
+    }
+  }
+}
+```
+
+- Settings in `env` do not reach WSL, so put `RELKB_LANG` and any others in `args`, as above.
+- The settings file is on the Windows side. Read `~` on this page as `C:\Users\<your name>`. The Claude Desktop file is in `%APPDATA%\Claude\`.
+- For Codex, use the same values for `command` and `args`, and delete the `env` line. Keep `startup_timeout_sec`. For VS Code, also keep the `"type"` and `"tools"` lines.
+- If relkb is not in your default WSL distribution, put `"--distribution", "<its name>"` at the start of `args`.
+
+Apps that run inside WSL, such as Claude Code in a WSL terminal, use the settings above as they are.
+
 ## Other apps
 
 In any other MCP client that can run a local command (a stdio server), set the command to the path from step 2, the argument to `mcp`, and the environment variable `RELKB_LANG` to `en`.
@@ -125,4 +147,4 @@ If an app does not connect, run `relkb mcp` in a terminal, paste the line below,
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}
 ```
 
-We tested `relkb mcp` with Claude Code and Codex on Linux. The settings for Cursor, VS Code, and Claude Desktop follow each app's documentation as of December 2026.
+We tested `relkb mcp` with Claude Code and Codex on Linux. The settings for Cursor, VS Code, and Claude Desktop follow each app's documentation as of December 2026. We have not yet tested the `wsl.exe` setting for Windows apps.

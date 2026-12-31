@@ -8,7 +8,7 @@ Claude Code・Codex・Cursor・VS Code・Claude Desktop は、どれも同じつ
 
 ## 貼る前に
 
-1. relkb を入れます。[uv](https://docs.astral.sh/uv/) と git が要ります。Linux と macOS で動きます（Windows は WSL の中で使います）。
+1. relkb を入れます。[uv](https://docs.astral.sh/uv/) と git が要ります。Linux と macOS で動きます。Windows では WSL の中に入れます。アプリを Windows 側で開くなら、設定は[Windows のアプリから WSL の relkb を使う](#windows-のアプリから-wsl-の-relkb-を使う)の形で書きます。
 
    ```bash
    uv tool install git+https://github.com/shogo-hs/relkb
@@ -99,6 +99,28 @@ startup_timeout_sec = 60
 }
 ```
 
+## Windows のアプリから WSL の relkb を使う
+
+Windows 側で開いたアプリは、WSL の中のコマンドを直接は実行できません。上の設定の代わりに、`wsl.exe` を通して実行させます。
+
+```json
+{
+  "mcpServers": {
+    "relkb": {
+      "command": "wsl.exe",
+      "args": ["--exec", "env", "RELKB_LANG=ja", "/home/you/.local/bin/relkb", "mcp"]
+    }
+  }
+}
+```
+
+- `env` に書いた設定は WSL の中に届かないので、`RELKB_LANG` などは、上の例のように `args` に書きます。
+- 設定のファイルは Windows 側に置きます。このページの `~` は `C:\Users\<ユーザー名>` に読み替えてください。Claude Desktop のファイルは `%APPDATA%\Claude\` にあります。
+- Codex でも、`command` と `args` に同じ値を書き、`env` の行を消します。`startup_timeout_sec` は残してください。VS Code では、`"type"` と `"tools"` の行も残します。
+- 既定でない WSL に入れたなら、`args` の先頭に `"--distribution", "<WSL の名前>"` を足します。
+
+WSL の中で動かすアプリ（WSL の端末で開いた Claude Code など）には、上の設定をそのまま使います。
+
 ## ほかのアプリ
 
 手元のコマンドを実行してつなぐ（stdio の）サーバーに対応している MCP クライアントなら、コマンドに 2 で出たパス、引数に `mcp`、環境変数 `RELKB_LANG` に `ja` を設定します。
@@ -125,4 +147,4 @@ relkb が自分から動くことはなく、探すのも書き込むのもエ�
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}
 ```
 
-`relkb mcp` は、Linux の Claude Code と Codex で試しました。Cursor・VS Code・Claude Desktop の設定は、2026 年 12 月の各アプリの公式の文書に合わせたものです。
+`relkb mcp` は、Linux の Claude Code と Codex で試しました。Cursor・VS Code・Claude Desktop の設定は、2026 年 12 月の各アプリの公式の文書に合わせたものです。Windows のアプリから `wsl.exe` を通す設定は、まだ試していません。

@@ -187,7 +187,7 @@ relkb stores its data with [relate](https://relatedb.ai), pinned to one version.
 
 ### Go back to an earlier version
 
-If any of your apps run `relkb mcp`, follow [Stop relkb](#stop-relkb) first. Keep them closed until you finish this section. v0.5.7 and earlier do not have `relkb mcp`, so with those versions these apps cannot connect. To use such a version, [set it up by hand](#set-it-up-by-hand).
+If any of your apps run `relkb mcp`, follow [Stop relkb](#stop-relkb) first. Keep them closed until you finish this section. Versions older than the one whose [changelog](../CHANGELOG.md) entry adds `relkb mcp` do not have this command, so with those versions these apps cannot connect. To use such a version, [set it up by hand](#set-it-up-by-hand).
 
 Put the version you want in the first line. The versions are in the changelog.
 
@@ -262,10 +262,15 @@ Passkeys for the approval page keep working only if the name in `RELKB_ADMIN_ORI
 
 ### Uninstall
 
-If you started with `relkb setup`, remove the settings it added, then remove relkb. What you edited after setup (the service file, the connection, or the instructions) stays, and the command below shows how to remove it. Run it before you uninstall Claude Code: without the `claude` command, the connection stays in `~/.claude.json`. If that happens, make `claude` available and run the command again to remove it.
+If you started with `relkb setup`, first remove the settings it added. What you edited after setup (the service file, the connection, or the instructions) stays, and the command below shows how to remove it. Run it before you uninstall Claude Code: without the `claude` command, the connection stays in `~/.claude.json`. If that happens, make `claude` available and run the command again to remove it.
 
 ```bash
 RELKB_LANG=en relkb setup --undo
+```
+
+Unless it tells you to run it again, remove relkb next. After that, you can no longer run `--undo`.
+
+```bash
 uv tool uninstall relkb
 ```
 

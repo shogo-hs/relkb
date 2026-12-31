@@ -130,17 +130,23 @@ def starts(home: Home) -> int:
     return log(home).count("で受け付ける")
 
 
-def server_pid(home: Home) -> int:
+def server_pids(home: Home) -> list[int]:
     listed = subprocess.run(
         ["ps", "-A", "-ww", "-o", "pid=,args="],  # noqa: S607
         capture_output=True,
         text=True,
         check=True,
     ).stdout
-    (line,) = [
-        line for line in listed.splitlines() if "serve_clients" in line and str(home.root) in line
+    return [
+        int(line.split()[0])
+        for line in listed.splitlines()
+        if "serve_clients" in line and str(home.root) in line
     ]
-    return int(line.split()[0])
+
+
+def server_pid(home: Home) -> int:
+    (pid,) = server_pids(home)
+    return pid
 
 
 def saved(home: Home) -> tuple[int, set[str]]:
@@ -251,6 +257,26 @@ def test_the_reason_the_server_cannot_start_reaches_the_app(
     # 直せば、同じクライアントのまま使える
     home.token_file.unlink()
     assert "result" in app.open()
+
+
+def test_a_server_killed_while_starting_is_reported(home: Home, launch: Callable[..., App]) -> None:
+    app = launch()
+    info = {"name": "app", "version": "1"}
+    opening = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": info}
+    app.send("initialize", opening, 1)
+    assert wait_until(lambda: bool(server_pids(home)))
+    os.kill(server_pid(home), signal.SIGKILL)
+    # 「ほかの relkb が使っている」と、居ない相手を探させない
+    message = app.read().get("error", {}).get("message", "")
+    assert message.startswith("relkb のサーバーが、起動の途中でシグナル 9 によって終わった。")
+    assert "result" in app.open()
+
+
+def test_the_log_shows_no_address_that_will_change(home: Home, launch: Callable[..., App]) -> None:
+    assert "result" in launch().open()
+    # ポートは起動のたびに変わる。登録すると、次の起動からつながらない
+    assert starts(home) == 1
+    assert "claude mcp add" not in log(home)
 
 
 def test_a_server_that_cannot_be_started_again_is_reported(

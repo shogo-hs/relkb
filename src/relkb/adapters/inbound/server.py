@@ -1663,7 +1663,8 @@ class Server:
             self._uvicorn.should_exit = self._stopping
             for line in self._announcements(listeners):
                 print(line, file=sys.stderr)
-            if self._first_run:
+            # 裏で起動したサーバーのポートは起動のたびに変わるので、登録するコマンドを見せない
+            if self._first_run and not self._for_clients:
                 print(self._how_to_connect(listeners[0].getsockname()[1]), file=sys.stderr)
             # 保存先を開き終えてから書く（起動の途中の serve に、CLI の要求を待たせない）。消すのは
             # uvicorn の停止の頭（_Uvicorn.shutdown）で、止め方（シグナル・stop）によらず、待ち受けを閉じる前（ADR 0040）

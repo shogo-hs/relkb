@@ -358,7 +358,8 @@ class _Bridge:
         ほかの relkb が置き場を使っていれば、何もせずに戻る。
 
         Raises:
-            _FailedError: 起動した serve が、置き場がふさがっていた以外の理由で終わったとき（理由の文を持つ）。
+            _FailedError: 起動した serve が、置き場がふさがっていた以外の理由で終わったか、シグナルで落ちたとき
+                （理由の文を持つ）。
             OSError: ログに書けないか、プロセスを起動できないとき。
         """
         with self._home.held("start", fcntl.LOCK_EX):
@@ -386,6 +387,14 @@ class _Bridge:
                 if self._home.serving() is not None:
                     return
                 time.sleep(_POLL_SECONDS)
+            if process.returncode < 0:
+                # 理由を返さないと、待ち切ったあとで「ほかの relkb が使っている」と事実と違う文になる
+                raise _FailedError(
+                    tr(
+                        t"relkb のサーバーが、起動の途中でシグナル {-process.returncode} によって終わった。",
+                        "9 なら、メモリが足りずに OS が止めたことが多い",
+                    )
+                )
             if process.returncode == 1:
                 said = (self._home.root / LOG).read_bytes()[before:].decode(errors="replace")
                 raise _FailedError(
