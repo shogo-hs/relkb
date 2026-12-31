@@ -233,7 +233,7 @@ Passkeys for the approval page keep working only if the name in `RELKB_ADMIN_ORI
 
 ### Uninstall
 
-If you started with `relkb setup`, remove the settings it added, then remove relkb. What you edited after setup (the service file, the connection, or the instructions) stays, and the command below shows how to remove it. Run it before you uninstall Claude Code: without the `claude` command, the connection stays in `~/.claude.json`.
+If you started with `relkb setup`, remove the settings it added, then remove relkb. What you edited after setup (the service file, the connection, or the instructions) stays, and the command below shows how to remove it. Run it before you uninstall Claude Code: without the `claude` command, the connection stays in `~/.claude.json`. If that happens, make `claude` available and run the command again to remove it.
 
 ```bash
 RELKB_LANG=en relkb setup --undo
