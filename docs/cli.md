@@ -50,7 +50,7 @@ The data folder is the same as for the server, `~/.local/share/relkb`. Set `RELK
 
 **No server is running.** Each call opens the store itself, which takes a second or more. With about 3,000 claims, a `search` took about 3.5 seconds on a slow computer. If another `relkb call`, `import`, or `merge` is using the data folder, the call waits up to 30 seconds.
 
-**A server is running on the same data folder**, for example to open the [approval page](operations.md#approve-deletions). The command passes the call to that server. You do not need to set anything up ([ADR 0040](adr/0040-hand-cli-calls-to-the-running-server.md)).
+**A server is running on the same data folder**, for example to open the [approval page](operations.md#approve-deletions). The command passes the call to that server. You do not need to set anything up ([ADR 0040](adr/0040-hand-cli-calls-to-the-running-server.md)). This is much faster than opening the store: with an empty data folder on the same kind of slow computer, a `search` usually took 0.4 to 0.7 seconds, against 2.3 seconds or more without a server. If your agent makes many calls, keep a server running.
 
 If the connection breaks after the call was sent, the command exits with code 1 and does not try again, because the server may already have done the work. After a tool that writes, check with `search` or `history` before you call it again.
 

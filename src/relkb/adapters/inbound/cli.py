@@ -27,6 +27,7 @@ from relkb.adapters.home import (
     open_knowledge_base,
     setting,
 )
+from relkb.adapters.inbound.handover import ServerCallError, hand_over
 from relkb.adapters.outbound.doc_folder import DocFiles, place_copy
 from relkb.adapters.outbound.fastembed_embedder import EmbedderError, FastEmbedder
 from relkb.adapters.outbound.kb_folder import (
@@ -448,20 +449,22 @@ def _local(home: Home, args: argparse.Namespace) -> int:
         if parsed is None:
             return 1
         arguments = _anchored(args.tool, parsed)
-    # fastmcp は読み込みが重いので、使うときだけ読み込む（export と import を遅くしない）
-    from relkb.adapters.inbound.local import ServerCallError, call, describe, run
-
+    tool = args.tool if args.command == "call" else None
     try:
-        if args.command == "tools":
-            sys.stdout.write(run(home, _embed_model(), describe))
-            return 0
-        rejected, reply = run(
-            home, _embed_model(), lambda client: call(client, args.tool, arguments)
-        )
+        replied = hand_over(home, tool, arguments)
+        if replied is None:
+            # fastmcp は読み込みが重いので、手元で開くときだけ読み込む（serve に委ねる call や、export を遅くしない）
+            from relkb.adapters.inbound.local import run
+
+            replied = run(home, _embed_model(), tool, arguments)
     except (*OPEN_ERRORS, OSError, relate.OperationalError, ServerCallError) as error:
         # 置き場のパスは出さない（エージェントにファイルを直接読みに行かせない。ADR 0027）
         print(str(error).replace(str(home.root), "RELKB_HOME"), file=sys.stderr)
         return 1
+    rejected, reply = replied
+    if tool is None:
+        sys.stdout.write(reply)
+        return 0
     print(reply, file=sys.stderr if rejected else sys.stdout)
     return 1 if rejected else 0
 
