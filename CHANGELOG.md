@@ -4,6 +4,12 @@ What changes for people who use relkb, by version. How versions are numbered is 
 
 Entries before 0.5.0 are in Japanese. Numbers such as #97 in them refer to the private repository where relkb was developed until 0.5.0.
 
+## 0.5.8 - 2026-12-30
+
+### Fixed
+
+- A git commit that is stopped for taking too long no longer leaves a lock behind that makes every later commit in `kb/` fail.
+
 ## 0.5.7 - 2026-12-25
 
 ### Changed
