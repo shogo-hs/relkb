@@ -4,7 +4,8 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict, astuple, fields
+from dataclasses import asdict, fields
+from operator import attrgetter
 from pathlib import Path
 from typing import Any
 
@@ -299,8 +300,11 @@ class RelateConnection:
         Returns:
             今の最大の id ＋ 1。1 件も無ければ 1。
         """
-        rows = self._rows(f"MATCH (n:{label}) RETURN coalesce(max(n.id), 0) + 1 AS next")
-        return int(rows[0]["next"])
+        # max() は全部のノードを読む。id の範囲で絞って大きい順にすると、番号の索引の端の 1 件だけで済む
+        rows = self._rows(
+            f"MATCH (n:{label}) WHERE n.id > 0 RETURN n.id AS id ORDER BY n.id DESC LIMIT 1"
+        )
+        return int(rows[0]["id"]) + 1 if rows else 1
 
 
 class RelateStore(RelateConnection):
@@ -505,6 +509,32 @@ class RelateStore(RelateConnection):
         """
         found = {claim.id: claim for claim in self._claims(ids)}
         return [found[claim_id] for claim_id in ids if claim_id in found]
+
+    def narrow(
+        self, ids: Sequence[int], *, scope: str | None, kind: str | None, include_closed: bool
+    ) -> list[int]:
+        """主張の id を、範囲・種類・閉じたかで絞る。主張の中身は読まない。
+
+        Args:
+            ids: 主張の id。
+            scope: 残す範囲。None なら絞らない。
+            kind: 残す種類。None なら絞らない。
+            include_closed: 真なら閉じた主張も残す。
+
+        Returns:
+            残った id。渡した順。無い id は飛ばす。
+        """
+        rows = self._rows(
+            "MATCH (c:Claim) WHERE c.id IN $ids AND ($scope IS NULL OR c.scope = $scope) "
+            "AND ($kind IS NULL OR c.kind = $kind) AND ($closed OR c.closed_at IS NULL) "
+            "RETURN c.id AS id",
+            ids=list(ids),
+            scope=scope,
+            kind=kind,
+            closed=include_closed,
+        )
+        kept = {row["id"] for row in rows}
+        return [claim_id for claim_id in ids if claim_id in kept]
 
     def open_texts(self, scope: str) -> dict[int, str]:
         """ある範囲の、有効な主張の本文を全部返す。
@@ -1220,13 +1250,12 @@ class RelateStore(RelateConnection):
         Returns:
             id の小さい順の主張。
         """
-        where = "" if ids is None else "WHERE c.id IN $ids"
-        params = {} if ids is None else {"ids": list(ids)}
+        # `WHERE c.id IN $ids` は、数件でも主張を全部たどることがある。1 件ずつ番号の索引で引く
+        start = "MATCH (c:Claim)" if ids is None else "UNWIND $ids AS i MATCH (c:Claim {id: i})"
+        params = {} if ids is None else {"ids": list(dict.fromkeys(ids))}
 
         def read(pattern: str, returns: str) -> list[dict[str, Any]]:
-            return self._rows(
-                f"MATCH (c:Claim){pattern} {where} RETURN c.id AS c, {returns}", **params
-            )
+            return self._rows(f"{start}{pattern} RETURN c.id AS c, {returns}", **params)
 
         about: defaultdict[int, list[tuple[int, int]]] = defaultdict(list)
         cites: defaultdict[int, list[Citation]] = defaultdict(list)
@@ -1240,13 +1269,13 @@ class RelateStore(RelateConnection):
         older = {row["c"]: row["o"] for row in read("-[:SUPERSEDES]->(o:Claim)", "o.id AS o")}
         claims = [
             Claim(
-                **{name: row["p"].get(name) for name in _CLAIM_PROPERTIES},
+                **{name: row[name] for name in _CLAIM_PROPERTIES},
                 about=tuple(entity for _, entity in sorted(about[row["c"]])),
-                cites=tuple(sorted(cites[row["c"]], key=astuple)),
-                based_on=tuple(sorted(based[row["c"]], key=astuple)),
+                cites=tuple(sorted(cites[row["c"]], key=attrgetter("source", "quote", "at"))),
+                based_on=tuple(sorted(based[row["c"]], key=attrgetter("claim", "effect"))),
                 supersedes=older.get(row["c"]),
             )
-            for row in read("", "properties(c) AS p")
+            for row in read("", ", ".join(f"c.{name} AS {name}" for name in _CLAIM_PROPERTIES))
         ]
         return sorted(claims, key=lambda claim: claim.id)
 

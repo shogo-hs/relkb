@@ -30,6 +30,8 @@ UNIT = ".config/systemd/user/relkb.service"
 PLIST = "Library/LaunchAgents/relkb.plist"
 JOB = f"gui/{os.getuid()}/relkb"
 BOTH = pytest.mark.parametrize(("platform", "name"), [("linux", UNIT), ("darwin", PLIST)])
+# どちらのサービスのファイルでも、RELKB_LANG の値そのものが en
+ENGLISH = r"RELKB_LANG(=|</key>\s*<string>)en\b"
 # 代役のサーバー。強制終了と同じく、止まってもロックのファイルにポートを残す
 LIGHT = """
 import http.server, os, pathlib, socketserver
@@ -357,6 +359,24 @@ def test_setup_continues_where_it_stopped(step: str, machine: Machine) -> None:
 
 
 @BOTH
+def test_undo_then_setup_switches_to_english(platform: str, name: str, machine: Machine) -> None:
+    # README.en.md の、英語の設定を付け忘れた人の手順
+    machine.patch.setattr("sys.platform", platform)
+    assert machine.run() == 0
+    assert "調べ物を始める前に" in machine.guide.read_text()
+    assert "この内容で変える? [y/N]" in machine.capsys.readouterr().out
+
+    machine.patch.setenv("RELKB_LANG", "en")
+    assert machine.run("--undo") == 0
+    assert "Make these changes? [y/N]" in machine.capsys.readouterr().out
+    assert machine.run() == 0
+
+    assert re.search(ENGLISH, (machine.root / name).read_text())
+    assert "Before researching something" in machine.guide.read_text()
+    assert "調べ物を始める前に" not in machine.guide.read_text()
+
+
+@BOTH
 @pytest.mark.parametrize("token", ["", "broken\n", "0" * 64 + "\n"])
 def test_setup_stops_when_the_token_does_not_match_the_running_server(
     token: str, platform: str, name: str, machine: Machine
@@ -438,7 +458,7 @@ def test_setup_rewrites_its_own_service_when_the_server_does_not_run(
     assert machine.run() == 0
 
     assert machine.server
-    assert re.search("RELKB_LANG.*en", (machine.root / name).read_text(), re.DOTALL)
+    assert re.search(ENGLISH, (machine.root / name).read_text())
     # 合言葉が変わっていれば、つなぎ直す
     machine.kill()
     (machine.data / "token").write_text("0" * 64 + "\n")
@@ -553,17 +573,76 @@ def test_undo_leaves_a_service_with_a_drop_in(machine: Machine) -> None:
     assert f"$ rm -r {machine.root / UNIT} {added.parent}\n" in out
 
 
-def test_undo_finishes_after_claude_code_was_uninstalled(machine: Machine) -> None:
+@pytest.mark.parametrize(
+    ("lang", "shown"),
+    [
+        (
+            "ja",
+            "claude コマンドが無いので、Claude Code に登録した relkb は残す。"
+            "claude を使えるようにしてから relkb setup --undo をもう一度実行すると外せる。",
+        ),
+        (
+            "en",
+            "The claude command was not found, so the relkb connection in Claude Code stays. "
+            "To remove it, make claude available and run relkb setup --undo again.",
+        ),
+    ],
+)
+def test_undo_removes_the_connection_once_claude_is_back(
+    lang: str, shown: str, machine: Machine
+) -> None:
+    machine.patch.setenv("RELKB_LANG", lang)
     assert machine.run() == 0
     connection = machine.server
+    (machine.fake / "claude").rename(machine.fake / "hidden")
+
+    # claude が見えないまま何度実行しても、接続のほかは外し終え、残した接続の外し方を見せる
+    for _ in range(2):
+        machine.capsys.readouterr()
+        assert machine.run("--undo") == 0
+        out = machine.capsys.readouterr().out
+        assert shown in out
+        assert str(machine.root / ".claude.json") in out
+        assert machine.server == connection
+        assert machine.files().keys() == {".claude.json", ".config/relkb-setup.json"}
+    # そのあとで使う人が自分で有効にした設定は、続きの --undo で外さない
+    (machine.fake / "linger").touch()
+
+    (machine.fake / "hidden").rename(machine.fake / "claude")
+    assert machine.run("--undo") == 0
+
+    assert machine.server is None
+    assert machine.files().keys() == {".claude.json"}
+    assert (machine.fake / "linger").exists()
+
+
+def test_undo_forgets_a_connection_removed_by_hand(machine: Machine) -> None:
+    assert machine.run() == 0
     (machine.fake / "claude").unlink()
+    assert machine.run("--undo") == 0
+    (machine.root / ".claude.json").write_text("{}")
 
     assert machine.run("--undo") == 0
 
-    assert machine.files().keys() == {".claude.json"}
+    assert machine.files() == {".claude.json": b"{}"}
+
+
+def test_setup_works_again_after_an_undo_without_claude(machine: Machine) -> None:
+    assert machine.run() == 0
+    connection = machine.server
+    (machine.fake / "claude").rename(machine.fake / "hidden")
+    assert machine.run("--undo") == 0
+    (machine.fake / "hidden").rename(machine.fake / "claude")
+
+    # 残した接続を、使う人が自分で足した物と取り違えて断らない
+    assert machine.run() == 0
+
     assert machine.server == connection
-    out = machine.capsys.readouterr().out
-    assert f"{machine.root / '.claude.json'} の mcpServers から relkb を消す" in out
+    assert (machine.root / UNIT).exists()
+    assert "relkb の search で探す" in machine.guide.read_text()
+    assert machine.run("--undo") == 0
+    assert machine.files().keys() == {".claude.json"}
+    assert machine.server is None
 
 
 def test_setup_takes_over_from_the_server_of_an_open_app(machine: Machine) -> None:

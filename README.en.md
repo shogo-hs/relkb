@@ -93,7 +93,7 @@ uv tool install git+https://github.com/shogo-hs/relkb && RELKB_LANG=en "$(uv too
 
 Running it again does not add anything twice. Setup keeps a list of what it added in `~/.config/relkb-setup.json`. To undo it, run `RELKB_LANG=en relkb setup --undo`. That removes only the settings that setup added, and keeps what relkb has stored. The list is deleted once everything is undone.
 
-relkb's messages are in Japanese by default, and `RELKB_LANG=en` switches them to English. The server that setup starts keeps using the language you ran setup with.
+relkb's messages are in Japanese by default, and `RELKB_LANG=en` switches them to English. The server that setup starts keeps using the language you ran setup with. Do not leave it out: with Japanese messages, your agent may write its claims in Japanese too, and an English search can miss those. If you already ran setup without it, run `RELKB_LANG=en relkb setup --undo`, then `RELKB_LANG=en relkb setup`. This keeps your claims, but does not translate them.
 
 Now ask your agent to look something up. In a new session, ask about it again.
 
@@ -207,7 +207,7 @@ The guides that the server hands out are four skills: [writing-claims](src/relkb
 - It is `~/.local/share/relkb` (change it with `RELKB_HOME`). To back it up, close the apps that use relkb, stop the server, and copy the folder ([how](docs/operations.md#back-up)). Delete the folder to remove everything.
 - relkb sends no telemetry. It never calls a language model, so it needs no API key. Search matches words. To also match different wording, you can add an [embedding model](docs/operations.md#use-embeddings-optional). The server goes online only to fetch a page your agent asked for, and to download that model.
 - The token in that folder is what lets a client connect. Do not commit it.
-- Messages are in Japanese by default. For English, set `RELKB_LANG=en` for the server and in your shell. Your claims stay in whatever language they were written in.
+- Messages are in Japanese by default. For English, set `RELKB_LANG=en` for the server and in your shell. Your agent may write claims in the language of the messages, and relkb does not translate them afterwards.
 
 To uninstall, run `RELKB_LANG=en relkb setup --undo`, then `uv tool uninstall relkb`. If you set relkb up by hand, [remove those settings too](docs/operations.md#uninstall).
 

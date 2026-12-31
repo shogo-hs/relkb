@@ -1,6 +1,7 @@
 """コマンド `relkb`。"""
 
 import argparse
+import errno
 import filecmp
 import json
 import math
@@ -27,7 +28,7 @@ from relkb.adapters.home import (
     open_knowledge_base,
     setting,
 )
-from relkb.adapters.inbound.handover import ServerCallError, hand_over
+from relkb.adapters.inbound.handover import ServerCallError, hand_over, sandbox_guide
 from relkb.adapters.outbound.doc_folder import DocFiles, place_copy
 from relkb.adapters.outbound.fastembed_embedder import EmbedderError, FastEmbedder
 from relkb.adapters.outbound.kb_folder import (
@@ -67,6 +68,8 @@ LOCK_BUSY = 75
 OPEN_ERRORS = (AlreadyRunningError, BackupError, EmbedderError, StoreLockedError, StoreBehindError)
 # ツールの名前と、そのツールがファイルのパスとして読む引数の欄。`relkb call` が絶対パスにする（_anchored）
 _READ_PATHS = {"ingest_run": "source", "share_procedure": "path"}
+# エージェントの sandbox がデータの置き場への書き込みを止めたときの errno（読み取り専用のマウントか、権限）
+_BLOCKED = (errno.EROFS, errno.EACCES, errno.EPERM)
 
 
 class _Version(argparse.Action):
@@ -486,6 +489,15 @@ def _local(home: Home, args: argparse.Namespace) -> int:
     except (*OPEN_ERRORS, OSError, relate.OperationalError, ServerCallError) as error:
         # 置き場のパスは出さない（エージェントにファイルを直接読みに行かせない。ADR 0027）
         print(str(error).replace(str(home.root), "RELKB_HOME"), file=sys.stderr)
+        if isinstance(error, OSError) and error.errno in _BLOCKED:
+            print(
+                tr(
+                    "データの置き場（RELKB_HOME）に書き込めない。エージェントの sandbox が止めているなら、",
+                    "RELKB_HOME を別の場所に変えない（記録が分かれ、ほかのセッションから探せなくなる）。",
+                    t"sandbox から書けるようにする設定を、人に頼む: {sandbox_guide()}",
+                ),
+                file=sys.stderr,
+            )
         return 1
     rejected, reply = replied
     if tool is None:

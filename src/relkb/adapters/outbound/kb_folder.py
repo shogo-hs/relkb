@@ -6,7 +6,7 @@ import os
 import signal
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, fields, is_dataclass
+from dataclasses import fields, is_dataclass
 from pathlib import Path
 from types import UnionType
 from typing import Any, get_args, get_origin
@@ -35,6 +35,9 @@ _TOMBSTONES, _CLAIMS, _ENTITIES, _SOURCES = _FILES = (
     "sources.jsonl",
 )
 _CALLS = "calls.jsonl"
+# 書き込みのたびに全件を書くので、行ごとに asdict（中身を深くコピーする）と json.dumps（設定つきだと毎回作り直す）を
+# 使わない。欄は宣言の順に並ぶ
+_ENCODE = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"), default=vars).encode
 _DOCS = "docs"
 _README = (
     "# relkb の書き出し\n\n"
@@ -107,10 +110,7 @@ def write_snapshot(folder: Path, snapshot: Snapshot, *, with_calls: bool) -> Non
         records.append(snapshot.calls)
         names.append(_CALLS)
     for name, rows in zip(names, records, strict=True):
-        text = "".join(
-            json.dumps(asdict(row), ensure_ascii=False, separators=(",", ":")) + "\n"  # type: ignore[call-overload]
-            for row in rows
-        )
+        text = "".join(_ENCODE(row) + "\n" for row in rows)
         # 一時ファイルに書いてから差し替える。途中で落ちても、壊れたファイルが残らない
         temporary = folder / f"{name}.tmp"
         temporary.write_text(text, encoding="utf-8")
@@ -348,9 +348,10 @@ class KbFolder:
         Raises:
             OSError: git が入っていないとき。
             subprocess.SubprocessError: git が失敗したか、時間切れのとき。時間切れのときは、git が起こした
-                子（gc の repack・pack-objects）まで止めてから送出する。
+                子（gc の repack・pack-objects）まで止め、残ったロックを消してから送出する。
         """
         command = [*_GIT, *args]
+        before = self._locks()
         with subprocess.Popen(  # noqa: S603  引数は、このモジュールが決めた値とコミットのメッセージだけ
             command,
             cwd=self._folder,
@@ -367,10 +368,23 @@ class KbFolder:
                 stdout, stderr = process.communicate(timeout=timeout)
             except subprocess.TimeoutExpired:
                 _stop_group(process)
+                # 強制で止めた git はロックを片付けられない。残すと、以後のコミットが全部断られる（ADR 0032）。
+                # 前からあったロックは、ほかの git が使っているかもしれないので消さない
+                for lock in self._locks() - before:
+                    lock.unlink(missing_ok=True)
                 raise
         if process.returncode:
             raise subprocess.CalledProcessError(process.returncode, command, stdout, stderr)
         return stdout
+
+    def _locks(self) -> set[Path]:
+        """データ用の git に今あるロックのファイル（索引・HEAD・ブランチなど）を返す。
+
+        Returns:
+            ロックのファイルのパス。リポジトリがまだ無ければ空。
+        """
+        inside = self._folder / ".git"
+        return {*inside.glob("*.lock"), *(inside / "refs").rglob("*.lock")}
 
 
 def _stop_group(process: subprocess.Popen[str]) -> None:

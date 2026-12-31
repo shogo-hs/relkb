@@ -2,6 +2,8 @@
 
 [English](cli.md) | [README](../README.md) | [relkb を動かす](operations.ja.md)
 
+> **In English:** use the commands in [cli.md](cli.md), which set `RELKB_LANG=en`.
+
 エージェントが MCP で呼べるツールは、どれもコマンドから使えます。サーバーを起動する必要が無いので、スクリプトからも、会社が管理する機械など MCP のサーバーを足せない環境でも使えます。入力の検査、断りの文、返事、呼び出しの記録は、MCP でつないだときと同じです（[ADR 0027](adr/0027-call-tools-from-the-command-line.md)）。
 
 ## 準備
@@ -19,6 +21,8 @@
    - relkb は MCP ではなく `relkb call` で使う。最初に `relkb tools` を実行して読む。
    ```
 
+3. エージェントにコマンドの実行を許可します。Claude Code と Codex には、それぞれ[設定](#確認で止まらずに使わせる)が要ります。
+
 relkb を更新したら、`relkb skills` をもう一度実行します。4 本のスキルが新しい版に入れ替わります。コピーしたスキルをエージェントが読んでも、呼び出しの記録には残りません。
 
 ## ツールを呼ぶ
@@ -30,11 +34,16 @@ relkb call search '{"query": "リクエストの上限"}'
 
 `relkb tools` は、案内文、コマンドでの使い方、ツールの一覧と引数の形を出します。`relkb call` には、ツールの名前と、引数の JSON を渡します。
 
-引数が長いときは、ファイルに書いて `-` を渡します。
+長い JSON も、改行のある JSON も、同じように渡します。JSON の中の `'` は、シェルの引用符がそこで終わらないように `\u0027` と書きます。
 
 ```bash
-echo '{"query": "リクエストの上限"}' > args.json
-relkb call search - < args.json
+relkb call search '{"query": "vendor\u0027s free plan"}'
+```
+
+JSON が 100 KB を超えるときは、ファイルに書いて `-` を渡します。
+
+```bash
+relkb call write_doc - < args.json
 ```
 
 - 返事は標準出力に出て、終了コードは 0 です。
@@ -52,6 +61,40 @@ relkb call search - < args.json
 渡したあとで接続が切れると、コマンドは呼び直さずに、終了コード 1 で終わります。サーバーがもう処理を終えているかもしれないためです。書き込むツールを呼んでいたなら、`search` か `history` で通ったかを確かめてから、呼び直してください。
 
 `ingest_run` の `source` と `share_procedure` の `path` には、相対パスを書けます。サーバーの有無によらず、コマンドを実行したフォルダからのパスとして扱います。
+
+## 確認で止まらずに使わせる
+
+**Claude Code** は、許可していないコマンドを実行する前に確認を求めます。relkb のツールを許可するには、`~/.claude/settings.json` に次を足します。
+
+```json
+{
+  "permissions": {
+    "allow": ["Bash(relkb tools)", "Bash(relkb call:*)"]
+  }
+}
+```
+
+許可しても、JSON をヒアドキュメント（`<<`）や `$(...)`、作業フォルダの外のファイルで渡すと、確認を求められます。そのため `relkb tools` は、JSON を引数で渡すようエージェントに案内します。
+
+### エージェントの sandbox の中で使う
+
+エージェントによっては、作業フォルダの外に書き込めない sandbox の中でコマンドを実行します。relkb は、`search` でも呼び出しの記録を残すので、呼ぶたびにデータの置き場へ書き込みます。そのため、データの置き場を許可するまでは、どの呼び出しも `Read-only file system` などのエラーで失敗します。
+
+**Codex** は、既定でこの sandbox を使います。データの置き場ができるように、自分のターミナルで `relkb tools` を 1 回実行してから、`~/.codex/config.toml` に次を足します。
+
+```toml
+sandbox_mode = "workspace-write"
+
+[sandbox_workspace_write]
+writable_roots = ["~/.local/share/relkb"]
+network_access = true
+```
+
+- `RELKB_HOME` を変えているなら、そのフォルダを書きます。
+- `network_access` が要るのは、`fetch_doc` で Web ページを取得するときと、同じ置き場で relkb のサーバーが動いているときのすべての呼び出しです。どちらも無ければ、この行は書かないでください。
+- この設定は、relkb だけでなく、Codex が実行するすべてのコマンドに効きます。`writable_roots` を書くと、どのコマンドもデータの置き場のファイルを変えたり消したりでき、`network_access` を書くと、どのコマンドもインターネットにつなげます。
+
+Linux の Codex CLI 0.177 で確かめました。
 
 ## データの置き場を読ませない
 

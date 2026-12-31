@@ -40,9 +40,12 @@ propose_disposal で消すことを提案する。消すのは人で、人が承
 # `relkb tools` で案内文のあとに足す、CLI での使い方
 USAGE = """\
 この機械では MCP でつながず、コマンドで使う。
-- ツールは `relkb call <ツール名> '<引数の JSON>'` で呼ぶ（引数が長いときは `-` を渡して標準入力から）。\
-返事は標準出力、断られたら標準エラーに出て、終了コードが 1 になる。
-- 案内文やツールの説明が指す skill://<名前>/SKILL.md は、`relkb skills <フォルダ>` でコピーした同じ名前のスキル。"""
+- ツールは `relkb call <ツール名> '<引数の JSON>'` で呼ぶ。JSON は長くても引数にそのまま書き、\
+値の中の ' は \\u0027、改行は \\n と書く。python3 などで組み立てた $(…)・ヒアドキュメント（<<）・作業フォルダの外のファイルでは渡さない\
+（エージェントの権限の確認で止められる）。100 KB を超えるときだけ、作業フォルダのファイルに書いて `relkb call <ツール名> - < <ファイル>` で渡す。
+- 返事は標準出力、断られたら標準エラーに出て、終了コードが 1 になる。
+- 案内文やツールの説明が指す skill://<名前>/SKILL.md は、あなたのスキルの置き場（.claude/skills など）にある、同じ名前のスキル。\
+人がコピーしてあるので、`relkb skills` を自分で実行しない。見つからなければ人に伝える。"""
 # 呼び出しの記録に残すエージェントの名前。シェルから呼ぶので、どのエージェントかは分からない
 CLIENT = "relkb-cli"
 # serve が受け付ける、要求の本体の上限。欄の上限（rules.py）を足し忘れたときの最後の守り
@@ -57,6 +60,13 @@ PROTOCOL = "2026-07-28"
 
 class ServerCallError(Exception):
     """置き場を開いている serve に委ねたのに、返事を受け取れなかったときに送出する（文は人に見せる）。"""
+
+
+def sandbox_guide() -> str:
+    """エージェントの sandbox の中で使うための設定の URL を返す（uv で入れた人の手元に docs/ は無い）。"""
+    return tr(
+        "https://github.com/shogo-hs/relkb/blob/main/docs/cli.ja.md#エージェントの-sandbox-の中で使う"
+    )
 
 
 def hand_over(
@@ -76,7 +86,8 @@ def hand_over(
         いないので、手元で開いてよい）。
 
     Raises:
-        ServerCallError: 合言葉が無いか違うか、要求が大きすぎるか、返事を受け取れなかったとき（手元では開き直さない）。
+        ServerCallError: 合言葉が無いか違うか、接続を許されていないか、要求が大きすぎるか、返事を受け取れなかったとき
+            （手元では開き直さない）。
         OSError: データの置き場のロックのファイルを開けないとき。
     """
     port = serving_port(home)
@@ -89,6 +100,14 @@ def hand_over(
     with closing(HTTPConnection("127.0.0.1", port, timeout=CONNECT_SECONDS)) as connection:
         try:
             connection.connect()
+        except PermissionError:
+            # 止まる途中の serve なら ConnectionRefusedError になる。待っても通らないので、待たずに断る
+            raise ServerCallError(
+                tr(
+                    "置き場を開いている relkb serve への接続を、エージェントの sandbox に止められた。",
+                    t"sandbox から通信できるようにする設定を、人に頼む: {sandbox_guide()}",
+                )
+            ) from None
         except OSError:
             return None
         return _through(connection, token, tool, arguments)

@@ -119,6 +119,22 @@ class Store(Protocol):
         """
         ...
 
+    def narrow(
+        self, ids: Sequence[int], *, scope: str | None, kind: str | None, include_closed: bool
+    ) -> list[int]:
+        """主張の id を、範囲・種類・閉じたかで絞る。主張の中身は読まない。
+
+        Args:
+            ids: 主張の id。
+            scope: 残す範囲。None なら絞らない。
+            kind: 残す種類。None なら絞らない。
+            include_closed: 真なら閉じた主張も残す。
+
+        Returns:
+            残った id。渡した順。無い id は飛ばす。
+        """
+        ...
+
     def open_texts(self, scope: str) -> dict[int, str]:
         """ある範囲の、有効な主張の本文を全部返す。
 
