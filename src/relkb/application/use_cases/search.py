@@ -1,6 +1,7 @@
 """探す。主張を、問いに合う順に決まった件数だけ返す。"""
 
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from functools import partial
 
 from relkb.application.services.embeddings import embed_one
 from relkb.application.services.quotes import Texts
@@ -36,11 +37,13 @@ _MAX_TERMS = 256
 # 当たりでない主張は、当たりの続きとして出すときはこの件数までにする（ADR 0023）
 MAX_WEAK = 3
 # 検索は中で絞り込めないので、当たりを全部取ってから絞る。続きを読んでも並びが変わらない（ADR 0023）
-# ponytail: 当たりの数に比例して遅くなる（主張 約 6,000 件で中央値 0.24 秒）。数万件で遅くなったら、当たった主張を
-# 全部読むのをやめ、範囲・種類・閉じたかも保存先の中で絞る
+# ponytail: 当たりの数に比例して遅くなる。範囲・種類・閉じたかは保存先の中で絞り、主張を読むのは返す分だけにして
+# ある。数万件で遅くなったら、割合を数える主張も減らす
 _ALL_HITS = 100_000
-# 主張と、問いの語のうちその主張に入っている割合（分けないときは None）
-type _Rated = list[tuple[Claim, float | None]]
+# 主張の id と、問いの語のうちその主張に入っている割合（分けないときは None）
+type _Rated = list[tuple[int, float | None]]
+# 主張の id のうち、範囲・種類・閉じたかで絞って残すものを、渡した順に返す口
+type _Keep = Callable[[Sequence[int]], list[int]]
 
 
 class SearchClaims:
@@ -113,31 +116,28 @@ class SearchClaims:
 
         limit, offset = max(1, min(limit, MAX_LIMIT)), max(0, offset)
 
-        def keep(claim: Claim, within: str | None = scope, sort: str | None = kind) -> bool:
-            return (
-                (include_closed or claim.closed_at is None)
-                and within in (None, claim.scope)
-                and sort in (None, claim.kind)
+        def narrow(within: str | None, sort: str | None) -> _Keep:
+            return partial(
+                self._store.narrow, scope=within, kind=sort, include_closed=include_closed
             )
 
-        def anywhere(claim: Claim) -> bool:
-            return keep(claim, None, None)
+        keep, anywhere = narrow(scope, kind), narrow(None, None)
 
         def count(within: str | None, sort: str | None) -> int:
-            return self._by_words(
-                query, lambda claim: keep(claim, within, sort), anywhere, 0, _ALL_HITS
-            )[1]
+            return self._by_words(query, narrow(within, sort), anywhere, 0, _ALL_HITS)[1]
 
         # ベクトルにするのは、渡された探す言葉そのまま。計算に失敗したら全文検索だけで探す
         vector = embed_one(self._embedder, query) if self._embedder is not None else None
         if vector is None:
-            page, strong, total = self._by_words(query, keep, anywhere, offset, limit)
+            rated, strong, total = self._by_words(query, keep, anywhere, offset, limit)
         else:
             # ponytail: 埋め込みの当たりは語が重ならないので、一致の割合で分けない。使うと決めたら測って決める
             first = self._store.citing(normalize_locator(query))
             hits = self._hits(terms, vector, first, keep)
-            page = [(claim, None) for claim in hits[offset : offset + limit]]
-            strong, total = len(page), len(hits)
+            rated = [(claim_id, None) for claim_id in hits[offset : offset + limit]]
+            strong, total = len(rated), len(hits)
+        rates = dict(rated)
+        page = [(claim, rates[claim.id]) for claim in self._store.claims(list(rates))]
         self._log(caller, query, "ok", [claim.id for claim, _ in page])
         lines = self._render(query, page, strong, offset, total)
         if not strong and not offset:
@@ -155,8 +155,8 @@ class SearchClaims:
         terms: Sequence[str],
         vector: Sequence[float],
         first: Sequence[int],
-        keep: Callable[[Claim], bool],
-    ) -> list[Claim]:
+        keep: _Keep,
+    ) -> list[int]:
         """全文検索とベクトル検索の順位を足し合わせ（RRF）、絞り込んだ主張を問いに合う順に返す。
 
         どちらも当たりを全部取ってから足し合わせる。取る件数を変えると順位が変わり、続きを読んだときに
@@ -166,21 +166,21 @@ class SearchClaims:
             terms: 問いの語。
             vector: 問いのベクトル。
             first: 先頭に置く主張の id（問いが出所の場所と一致したとき、その出所を引く主張）。
-            keep: 残す主張なら真を返す関数。
+            keep: 主張の id を絞り込む口。
 
         Returns:
-            絞り込んだあとの主張の全部。
+            絞り込んだあとの主張の id の全部。
         """
         text = self._store.search_text(terms, _ALL_HITS)
         near = self._store.search_vector(vector, _ALL_HITS)
         ids = list(dict.fromkeys([*first, *fuse(text, near)]))
-        return [claim for claim in self._store.claims(ids) if keep(claim)]
+        return keep(ids)
 
     def _by_words(
         self,
         query: str,
-        keep: Callable[[Claim], bool],
-        anywhere: Callable[[Claim], bool],
+        keep: _Keep,
+        anywhere: _Keep,
         offset: int,
         limit: int,
     ) -> tuple[_Rated, int, int]:
@@ -197,13 +197,13 @@ class SearchClaims:
 
         Args:
             query: 探す言葉。
-            keep: 残す主張なら真を返す関数。
+            keep: 主張の id を絞り込む口。
             anywhere: 範囲と種類で絞らないときの keep。
             offset: 飛ばす件数。
             limit: 返す件数の上限。
 
         Returns:
-            返す主張と割合、そのうち先頭から何件が当たりか、並べた主張の全部の件数。
+            返す主張の id と割合、そのうち先頭から何件が当たりか、並べた主張の全部の件数。
         """
         first = self._store.citing(normalize_locator(query))
         terms = search_terms(query)[:_MAX_TERMS]
@@ -272,7 +272,7 @@ class SearchClaims:
         self,
         terms: Sequence[str],
         first: Sequence[int],
-        keep: Callable[[Claim], bool],
+        keep: _Keep,
         names: Mapping[str, Sequence[str]],
     ) -> tuple[_Rated, _Rated]:
         """全文検索で当たった主張を全部取り、当たりとそれ以外に分ける。
@@ -280,21 +280,20 @@ class SearchClaims:
         Args:
             terms: 問いの語。
             first: 問いが出所の場所と一致した主張の id。割合によらず当たりにする。
-            keep: 残す主張なら真を返す関数。
+            keep: 主張の id を絞り込む口。
             names: 問いの語から、その語の代わりに書いてあってもよい名前への対応。
 
         Returns:
-            当たりと、それ以外。どちらも主張と割合の組で、全文検索の得点の順。
+            当たりと、それ以外。どちらも主張の id と割合の組で、全文検索の得点の順。
         """
         # 1 つの語に合う名前がいくつあっても、relate が受け付ける語の数を超えないようにする
         also = sorted({name for found in names.values() for name in found})[:_MAX_TERMS]
         found_ids = self._store.search_text([*terms, *also], _ALL_HITS)
-        ids = list(dict.fromkeys([*first, *found_ids]))
-        hits = {claim.id: claim for claim in self._store.claims(ids) if keep(claim)}
-        counts = self._store.count_terms([[t, *names.get(t, ())] for t in terms], list(hits))
+        hits = keep(list(dict.fromkeys([*first, *found_ids])))
+        counts = self._store.count_terms([[t, *names.get(t, ())] for t in terms], hits)
         rates = {i: counts[i] / len(terms) for i in hits}
-        strong, weak = split_by_match(list(hits), rates, set(first))
-        return [(hits[i], rates[i]) for i in strong], [(hits[i], rates[i]) for i in weak]
+        strong, weak = split_by_match(hits, rates, set(first))
+        return [(i, rates[i]) for i in strong], [(i, rates[i]) for i in weak]
 
     def _render(
         self,
