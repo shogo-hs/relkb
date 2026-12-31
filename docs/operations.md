@@ -129,6 +129,15 @@ Settings are [environment variables](#environment-variables).
 
 The service does not see variables from your shell, and your shell does not see the ones in the service file. If you change `RELKB_HOME` or `RELKB_LANG`, set it in both places, so that commands such as `relkb read` use the same folder and language as the server.
 
+If you have no service, put the settings in the `env` of every app that runs [`relkb mcp`](connect.md) instead, then [restart relkb](#restart-relkb).
+
+### Restart relkb
+
+A running server keeps its old version and settings until it restarts. If you use both a service and apps that run [`relkb mcp`](connect.md), do both steps: the apps connect to the service, so opening them again does not restart it.
+
+1. If you have a service, run `systemctl --user restart relkb`. If you ran `relkb serve` by hand, press Ctrl-C and run it again.
+2. Close all the apps that run `relkb mcp`, then open them again. If you did not need step 1, check that relkb has stopped (step 3 of [Stop relkb](#stop-relkb)) before you open them. If you open an app too soon, it connects to the old server.
+
 ### Stop relkb
 
 Before you copy, replace, or edit files in the data folder by hand, make sure that nothing is using it. Copying or changing files while relkb is writing can damage your records.
@@ -165,7 +174,7 @@ uv tool upgrade relkb
 systemctl --user restart relkb
 ```
 
-If your apps run `relkb mcp`, close them all and open them again instead of the last line.
+If you have no service, leave out the last line. If any of your apps run `relkb mcp`, also close and reopen them as in [Restart relkb](#restart-relkb), whether or not you have a service.
 
 If you copied the skills with `relkb skills`, copy them again.
 
@@ -178,7 +187,7 @@ relkb stores its data with [relate](https://relatedb.ai), pinned to one version.
 
 ### Go back to an earlier version
 
-If any of your apps run `relkb mcp`, follow [Stop relkb](#stop-relkb) first. Keep them closed until you finish this section, except to see if relkb starts.
+If any of your apps run `relkb mcp`, follow [Stop relkb](#stop-relkb) first. Keep them closed until you finish this section. v0.5.7 and earlier do not have `relkb mcp`, so with those versions these apps cannot connect. To use such a version, [set it up by hand](#set-it-up-by-hand).
 
 Put the version you want in the first line. The versions are in the changelog.
 
@@ -189,7 +198,7 @@ uv tool install "git+https://github.com/shogo-hs/relkb@$version"
 systemctl --user start relkb
 ```
 
-If relkb starts, you are done. (If you have no service, open one app to see if relkb starts. The log is `mcp.log` in the data folder.) If the log says that it cannot open the store, the newer version changed the storage format. Then do one of these:
+If relkb starts, you are done. (If you have no service, run `RELKB_LANG=en relkb serve` in a terminal to see if it starts. If it does, it prints `Serving the knowledge base`. Press Ctrl-C to stop it.) If the log says that it cannot open the store, the newer version changed the storage format. Then do one of these:
 
 - **Restore the backup you took before updating** ([Back up](#back-up)). You lose what was recorded since.
 - **Rebuild the claims from their text export.** This keeps claims recorded since the update. Operation records and procedures are not in the export, so put their copy back.
@@ -201,7 +210,7 @@ cd ~/.local/share/relkb
 ls -d ops.bak-*
 ```
 
-If you opened an app, follow [Stop relkb](#stop-relkb) again. Then put the name of the copy in the first line, and run:
+Then put the name of the copy in the first line, and run:
 
 ```bash
 backup=ops.bak-1.6.0-8b54454ecf00

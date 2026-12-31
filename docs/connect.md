@@ -115,10 +115,11 @@ Then ask your agent to look something up. In a new session, or in another app, a
 - The server listens on `127.0.0.1` only, on a free port, and stops a few seconds after the last app closes (longer when you have thousands of claims).
 - If you start `relkb serve` yourself, or run it as a service, the apps use that server instead. The background server makes way for it.
 - If the server crashes, the next request starts it again. A request that was cut off is not sent twice, because it may already have been stored. Your agent gets an error that tells it to check first.
-- The language and the other `RELKB_` settings come from the app that started the server. Give every app the same `env`.
-- Before you back up, restore, or move the data folder, or run `relkb import` or `relkb merge`, close all the apps that use `relkb mcp` and [check that relkb has stopped](operations.md#stop-relkb). An app that stays open starts the server again. Close them all after you update relkb, too.
+- The language and the other `RELKB_` settings come from the app that started the server, so give every app the same `env`. If you run a service, its own settings apply instead.
+- Before you back up, restore, or move the data folder, or run `relkb import` or `relkb merge`, close all the apps that use `relkb mcp` and [check that relkb has stopped](operations.md#stop-relkb). An app that stays open starts the server again.
+- After you update relkb or change a setting, [restart relkb](operations.md#restart-relkb). If you also run it as a service, for example because you ran `relkb setup`, opening the apps again is not enough: restart the service too.
 
-If an app does not connect, run `relkb mcp` in a terminal, paste the line below, and press Enter. A reply that contains `serverInfo` means that relkb works, so check the path in the app's setting. Otherwise, the reply says what is wrong. The server's messages are in `mcp.log` in the [data folder](operations.md#data-folder).
+If an app does not connect, run `relkb mcp` in a terminal, paste the line below, and press Enter. A reply that contains `serverInfo` means that relkb works, so check the path in the app's setting. Otherwise, the reply says what is wrong. The server's messages are in `mcp.log` in the [data folder](operations.md#data-folder) or, if you run a service, in [its log](operations.md#keep-it-running).
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}
