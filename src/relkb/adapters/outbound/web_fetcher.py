@@ -94,6 +94,13 @@ _ATOM = "{http://www.w3.org/2005/Atom}"
 _WRAP, _EDGE, _CELL = "\ufdd0", "\ufdd1", "\ufdd2"
 _GAP = re.compile(rf"[ \t\n\u3000{_WRAP}{_EDGE}{_CELL}]+")
 _SOURCE_BREAK = re.compile(r"[\n\r\f]")
+# pre の中の空白は、画面にそのまま出る（コードの字下げや、字でそろえた列）。_gap がまとめないように印に替えておき、
+# 最後に戻す
+_KEEP = {0x20: "\ufdd3", 0x09: "\ufdd4", 0x3000: "\ufdd5"}
+_RESTORE = {ord(mark): space for space, mark in _KEEP.items()}
+_MARKED = "".join(_KEEP.values())
+# 続きの途中から探し直さない（空白だけが何 MB も続くページで、長さの 2 乗の時間がかかる）
+_KEPT_AT_END = re.compile(rf"(?<![{_MARKED}])[{_MARKED}]++(?=\n|\Z)")
 # 捨てる要素の入れ子を覚える深さ。限らないと、開いたままの要素を並べたページで、終わりのタグのたびに全部を探す
 _MAX_SKIPPING = 100
 
@@ -417,7 +424,7 @@ def _gap(found: re.Match[str]) -> str:
     """続く空白と印を、画面での離れ方に合わせて 1 つにする。
 
     ブロックの境目を含めば改行（要素の始まりと HTML のソースの改行が 2 つ以上なら空行）、表のマスの間ならタブ、ほかは
-    空白にする。行の頭の空のマスは、下の行と列がずれないようタブを残す。pre の中の字下げは空白 1 つにする。
+    空白にする。行の頭の空のマスは、下の行と列がずれないようタブを残す。
     """
     run = found[0]
     if "\n" not in run and _EDGE not in run:
@@ -432,6 +439,7 @@ class _TextExtractor(HTMLParser):
     """HTML から本文のテキストと題を取り出す。画面に出ない要素と、周りの飾り（nav など）は捨てる。
 
     行を分けるのは、ブロックの要素と pre の中の改行だけ。ソースの折り返しの改行は、画面と同じく空白にする。
+    pre の中は、字下げと続く空白も画面のとおりに残す。
     """
 
     # annotation は MathML の中の LaTeX の原文。画面には出ないので、残すと数式が二重になる。
@@ -493,8 +501,10 @@ class _TextExtractor(HTMLParser):
             self.skipping.append(tag)
         if tag == "title" and not (self._title_done or self._in_body or "svg" in self.skipping):
             self._in_title = True
+        # pre の中で 1 行ずつ要素に分けたコードは、行の間に空行が無い。要素の境目だけにして、改行は数えない
+        line = self._in_pre and tag in self.BLOCK and tag != "br"
         self._in_pre = self._in_pre or tag == "pre"
-        self.parts.append(self.MARKS.get(tag, ""))
+        self.parts.append(_EDGE if line else self.MARKS.get(tag, ""))
 
     def handle_endtag(self, tag: str) -> None:
         """捨てる要素を出て、ブロックの要素の後ろに境目を挟む。
@@ -515,15 +525,18 @@ class _TextExtractor(HTMLParser):
         if self._in_title:
             self.title += data
         elif not self.skipping:
-            self.parts.append(data if self._in_pre else _SOURCE_BREAK.sub(_WRAP, data))
+            self.parts.append(
+                data.translate(_KEEP) if self._in_pre else _SOURCE_BREAK.sub(_WRAP, data)
+            )
 
     def text(self) -> str:
-        """空白を 1 つに、空行の連続を 1 つにした本文を返す（まとめ方は _gap）。
+        """空白（pre の中を除く）を 1 つに、空行の連続を 1 つにした本文を返す（まとめ方は _gap）。
 
         U+2061〜2064 は MathML の目に見えない演算子。残ると引用が一致しないので消す。
         """
         joined = re.sub("[⁡-⁤]", "", _lines("".join(self.parts)))
-        return re.sub(r"\n\s*\n+", "\n\n", _GAP.sub(_gap, joined)).lstrip(" \n").rstrip()
+        gathered = _KEPT_AT_END.sub("", _GAP.sub(_gap, joined)).lstrip(" \n")
+        return re.sub(r"\n\s*\n+", "\n\n", gathered.translate(_RESTORE)).rstrip()
 
 
 def _html_text(body: str, check: Callable[[], object]) -> tuple[str, str]:
