@@ -7,6 +7,7 @@
 import asyncio
 import contextlib
 import errno
+import fcntl
 import hashlib
 import hmac
 import importlib.metadata
@@ -36,7 +37,7 @@ from pydantic import ConfigDict, Field, with_config
 from pydantic import ValidationError as PydanticValidationError
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from relkb.adapters.home import Home, KnowledgeBase, open_knowledge_base
+from relkb.adapters.home import Home, KnowledgeBase, open_knowledge_base, taken
 from relkb.adapters.inbound.events import add_events
 from relkb.adapters.inbound.handover import INSTRUCTIONS, MAX_BODY
 from relkb.adapters.outbound.fastembed_embedder import FastEmbedder
@@ -70,6 +71,8 @@ DRAIN_SECONDS = 1
 TOO_LONG_DRAIN_BYTES = 64 * 1024
 # 止めるときに、終わっていない接続を待つ秒数。過ぎたら切って保存先を閉じる（送りかけの接続で止まらなくならない）
 SHUTDOWN_SECONDS = 3
+# `relkb mcp` が裏で起動したサーバーが、使うクライアントが居るかを見る間隔（秒）
+WATCH_SECONDS = 1
 # 公開口（ADR 0031）の MCP のサーバーの名前と、そこからの呼び出しの記録で、相手の名前の頭に付ける印
 PUBLIC_NAME = "relkb-public"
 PUBLIC_PREFIX = "public:"
@@ -1483,6 +1486,7 @@ class Server:
         events: bool = False,
         admin: AdminPort | None = None,
         ticks: Callable[[], float] = time.monotonic,
+        for_clients: bool = False,
     ) -> None:
         """データの置き場と待ち受けるポートを受け取る。
 
@@ -1497,6 +1501,8 @@ class Server:
             events: 真なら、今の口に MCP Events（試し、ADR 0037）を載せる。
             admin: 承認画面（ADR 0038）の設定。None なら承認画面を開かない。
             ticks: 秒を返す時計（増えるだけのもの）。承認画面の期限を測る。
+            for_clients: 真なら、`relkb mcp` が裏で起動したサーバーとして動く。置き場が空くのを待たず、使う
+                クライアントが居なくなるか、人かサービスが serve を起動したら止まる（ADR 0044）。
         """
         self._home = home
         self._port = port
@@ -1508,6 +1514,7 @@ class Server:
         self._events = events
         self._admin = admin
         self._ticks = ticks
+        self._for_clients = for_clients
         self._uvicorn: uvicorn.Server | None = None
         self._stopping = False
         self.address: tuple[str, int] | None = None
@@ -1536,7 +1543,11 @@ class Server:
             EmbedderError: 埋め込みモデルの名前があるのに、ライブラリが無いか、モデルを読み込めないか、
                 起動時にそろえる途中で計算に失敗したとき。
         """
-        with _signals_stop(self.stop), self._home.lock():
+        # 裏で起動したサーバーが置き場を持っていれば、`serve` の印を見て譲る
+        present = (
+            self._while_used() if self._for_clients else self._home.held("serve", fcntl.LOCK_SH)
+        )
+        with _signals_stop(self.stop), present, self._home.lock(wait=not self._for_clients):
             self._first_run = not self._home.token_file.exists()
             token = _announced(
                 self._home.token_file,
@@ -1576,6 +1587,39 @@ class Server:
                             )
                         )
                 self._serve(listeners, token, public_token)
+
+    @contextmanager
+    def _while_used(self) -> Iterator[None]:
+        """使うクライアントが居なくなるか、人かサービスが serve を起動したら、サーバーを止める。
+
+        居なくなって止めるときは、`clients` のロックを、保存先を閉じて置き場のロックを放すまで持ち続ける。
+        そのあいだに開いたクライアントは、止まりかけのサーバーに要求を送らず、止まり切るのを待つ。
+
+        Yields:
+            見張っているあいだ。
+        """
+        over = threading.Event()
+        with (
+            self._home.held("background", fcntl.LOCK_SH),
+            self._home.flag("clients") as clients,
+            self._home.flag("serve") as serve,
+        ):
+
+            def watch() -> None:
+                while not over.wait(WATCH_SECONDS):
+                    # 起動の途中でクライアントが待ち切れずに終わっても、起動は続ける（開き直した相手が、途中から使える）
+                    if (self.started and taken(clients)) or not taken(serve):
+                        self.stop()
+                        return
+                    fcntl.flock(serve, fcntl.LOCK_UN)
+
+            thread = threading.Thread(target=watch, daemon=True)
+            thread.start()
+            try:
+                yield
+            finally:
+                over.set()
+                thread.join()
 
     def _serve(
         self, listeners: Sequence[socket.socket], token: str, public_token: str | None
@@ -1619,7 +1663,8 @@ class Server:
             self._uvicorn.should_exit = self._stopping
             for line in self._announcements(listeners):
                 print(line, file=sys.stderr)
-            if self._first_run:
+            # 裏で起動したサーバーのポートは起動のたびに変わるので、登録するコマンドを見せない
+            if self._first_run and not self._for_clients:
                 print(self._how_to_connect(listeners[0].getsockname()[1]), file=sys.stderr)
             # 保存先を開き終えてから書く（起動の途中の serve に、CLI の要求を待たせない）。消すのは
             # uvicorn の停止の頭（_Uvicorn.shutdown）で、止め方（シグナル・stop）によらず、待ち受けを閉じる前（ADR 0040）

@@ -6,7 +6,7 @@
 
 Use it over [MCP](https://modelcontextprotocol.io) or [from the command line](docs/cli.md). relkb keeps its data in one folder on your machine.
 
-[Quick start](#quick-start) | [Docs](docs/operations.md) | [Changelog](CHANGELOG.md) | [日本語](README.md)
+[Quick start](#quick-start) | [Connect your app](docs/connect.md) | [Docs](docs/operations.md) | [Changelog](CHANGELOG.md) | [日本語](README.md)
 
 ![An API limit changes, the old fact is replaced, and the inference and the decision that relied on it get a ⚠ asking for review](docs/assets/stale.gif)
 
@@ -78,7 +78,9 @@ c4 [fact] The Acme API's free plan allows 60 requests per minute.
 
 ## Quick start
 
-You need [uv](https://docs.astral.sh/uv/) and git, on Linux or macOS (on Windows, use WSL). uv installs Python 3.14 for you.
+**Using Codex, Cursor, VS Code, or Claude Desktop?** Go to [Connect your app](docs/connect.md). One setting makes the app run `relkb mcp`, with no service to register and no token to copy. It works in Claude Code too.
+
+For Claude Code, you can set up everything with one command. You need [uv](https://docs.astral.sh/uv/) and git, on Linux or macOS (on Windows, use WSL). uv installs Python 3.14 for you.
 
 ```bash
 uv tool install git+https://github.com/shogo-hs/relkb && RELKB_LANG=en "$(uv tool dir --bin)/relkb" setup
@@ -88,8 +90,6 @@ uv tool install git+https://github.com/shogo-hs/relkb && RELKB_LANG=en "$(uv too
 
 - Runs the server in the background. It listens on `127.0.0.1` only, and starts again after a crash or a reboot (on macOS, when you log in).
 - If you have Claude Code, connects it to the server and adds three items to `~/.claude/CLAUDE.md` that say when to use relkb. relkb does nothing on its own: your agent does the searching and the writing.
-
-If you do not have Claude Code, setup still runs the server in the background. Then it shows the URL to set in your MCP client and the file that holds the access token. Copy the three items from [Set it up by hand](docs/operations.md#set-it-up-by-hand) into your agent's instructions.
 
 Running it again does not add anything twice. Setup keeps a list of what it added in `~/.config/relkb-setup.json`. To undo it, run `RELKB_LANG=en relkb setup --undo`. That removes only the settings that setup added, and keeps what relkb has stored. The list is deleted once everything is undone.
 
@@ -204,7 +204,7 @@ The guides that the server hands out are four skills: [writing-claims](src/relkb
 
 ## Your data is one folder
 
-- It is `~/.local/share/relkb` (change it with `RELKB_HOME`). To back it up, stop the server and copy the folder ([how](docs/operations.md#back-up)). Delete the folder to remove everything.
+- It is `~/.local/share/relkb` (change it with `RELKB_HOME`). To back it up, close the apps that use relkb, stop the server, and copy the folder ([how](docs/operations.md#back-up)). Delete the folder to remove everything.
 - relkb sends no telemetry. It never calls a language model, so it needs no API key. Search matches words. To also match different wording, you can add an [embedding model](docs/operations.md#use-embeddings-optional). The server goes online only to fetch a page your agent asked for, and to download that model.
 - The token in that folder is what lets a client connect. Do not commit it.
 - Messages are in Japanese by default. For English, set `RELKB_LANG=en` for the server and in your shell. Your agent may write claims in the language of the messages, and relkb does not translate them afterwards.
@@ -217,6 +217,7 @@ relkb is maintained by one person, who uses it every day. The storage format can
 
 ## Learn more
 
+- [docs/connect.md](docs/connect.md): settings to paste for Claude Code, Codex, Cursor, VS Code, and Claude Desktop
 - [docs/operations.md](docs/operations.md): run it as a service, connect from other machines, approve deletions, read your data, fix problems
 - [docs/cli.md](docs/cli.md): use it from the command line
 - [docs/adr/](docs/adr/README.md): design decisions and their reasons (in Japanese)

@@ -23,13 +23,13 @@ The examples assume that you installed relkb with `uv tool install` and kept the
 
 ## Set it up by hand
 
-These are the steps if you do not use `relkb setup` from the [README](../README.en.md#quick-start). `relkb setup` is for first-time use with the default port and data folder. It stops without changing anything, and points here, if it finds one of these:
+To connect an app without running a server yourself, see [Connect your app](connect.md). The steps below are for running the server yourself, if you do not use `relkb setup` from the [README](../README.en.md#quick-start). `relkb setup` is for first-time use with the default port and data folder. It stops without changing anything, and points here, if it finds one of these:
 
 - an environment variable starting with `RELKB_`, other than `RELKB_LANG`
 - a service file that you wrote, or that you edited after setup wrote it
 - a relkb connection in Claude Code that you added yourself, or changed after setup added it
 
-Also use these steps where a service cannot be registered, such as in a container.
+Where a service cannot be registered, such as in a container, use these steps or [Connect your app](connect.md).
 
 1. Start the server. It runs until you stop it.
 
@@ -129,6 +129,31 @@ Settings are [environment variables](#environment-variables).
 
 The service does not see variables from your shell, and your shell does not see the ones in the service file. If you change `RELKB_HOME` or `RELKB_LANG`, set it in both places, so that commands such as `relkb read` use the same folder and language as the server.
 
+If you have no service, put the settings in the `env` of every app that runs [`relkb mcp`](connect.md) instead, then [restart relkb](#restart-relkb).
+
+### Restart relkb
+
+A running server keeps its old version and settings until it restarts. If you use both a service and apps that run [`relkb mcp`](connect.md), do both steps: the apps connect to the service, so opening them again does not restart it.
+
+1. If you have a service, run `systemctl --user restart relkb`. If you ran `relkb serve` by hand, press Ctrl-C and run it again.
+2. Close all the apps that run `relkb mcp`, then open them again. If you did not need step 1, check that relkb has stopped (step 3 of [Stop relkb](#stop-relkb)) before you open them. If you open an app too soon, it connects to the old server.
+
+### Stop relkb
+
+Before you copy, replace, or edit files in the data folder by hand, make sure that nothing is using it. Copying or changing files while relkb is writing can damage your records.
+
+1. Close all the apps that run [`relkb mcp`](connect.md). Quit them completely, not just their windows. If you leave one open, its next request starts a server in the background again, even after you stop the service.
+2. Stop the service with `systemctl --user stop relkb`. If you ran `relkb serve` by hand, press Ctrl-C. If you have no service, leave out the `systemctl` lines here and in the steps below.
+3. Check that relkb has stopped:
+
+   ```bash
+   pgrep -f '/relkb (mcp|serve)$|serve_client[s]'
+   ```
+
+   If this prints nothing, relkb has stopped. If it prints numbers, relkb is still running. Wait a few seconds and run it again. If the numbers stay, an app is still open.
+
+Keep the apps closed until you finish. To start relkb again, start the service, or just open an app that runs `relkb mcp`.
+
 ### Exit codes
 
 | Code | Meaning | Restart it? |
@@ -149,6 +174,8 @@ uv tool upgrade relkb
 systemctl --user restart relkb
 ```
 
+If you have no service, leave out the last line. If any of your apps run `relkb mcp`, also close and reopen them as in [Restart relkb](#restart-relkb), whether or not you have a service.
+
 If you copied the skills with `relkb skills`, copy them again.
 
 ### Backups that relkb makes
@@ -160,6 +187,8 @@ relkb stores its data with [relate](https://relatedb.ai), pinned to one version.
 
 ### Go back to an earlier version
 
+If any of your apps run `relkb mcp`, follow [Stop relkb](#stop-relkb) first. Keep them closed until you finish this section. Versions older than the one whose [changelog](../CHANGELOG.md) entry adds `relkb mcp` do not have this command, so with those versions these apps cannot connect. To use such a version, [set it up by hand](#set-it-up-by-hand).
+
 Put the version you want in the first line. The versions are in the changelog.
 
 ```bash
@@ -169,7 +198,7 @@ uv tool install "git+https://github.com/shogo-hs/relkb@$version"
 systemctl --user start relkb
 ```
 
-If relkb starts, you are done. If the log says that it cannot open the store, the newer version changed the storage format. Then do one of these:
+If relkb starts, you are done. (If you have no service, run `RELKB_LANG=en relkb serve` in a terminal to see if it starts. If it does, it prints a line with `http://127.0.0.1:8765/mcp`. Press Ctrl-C to stop it.) If the log says that it cannot open the store, the newer version changed the storage format. Then do one of these:
 
 - **Restore the backup you took before updating** ([Back up](#back-up)). You lose what was recorded since.
 - **Rebuild the claims from their text export.** This keeps claims recorded since the update. Operation records and procedures are not in the export, so put their copy back.
@@ -181,7 +210,7 @@ cd ~/.local/share/relkb
 ls -d ops.bak-*
 ```
 
-Then put that name in the first line, and run:
+Then put the name of the copy in the first line, and run:
 
 ```bash
 backup=ops.bak-1.6.0-8b54454ecf00
@@ -201,7 +230,7 @@ Rebuilding loses the call log, deletion proposals, and operation records made si
 
 ### Back up
 
-Everything is in the data folder. Stop the server and copy the folder.
+Everything is in the data folder. Stop relkb and copy the folder. If any of your apps run `relkb mcp`, follow [Stop relkb](#stop-relkb) first. Stopping the service is not enough: an open app starts a server again, and a copy made while it is writing may not be usable.
 
 ```bash
 systemctl --user stop relkb
@@ -209,15 +238,15 @@ cp -a ~/.local/share/relkb ~/relkb-backup-$(date +%F)
 systemctl --user start relkb
 ```
 
-To restore, stop the server, move the current folder away, put the copy in its place, and start the server again.
+To restore, [stop relkb](#stop-relkb), including the apps that run `relkb mcp`. Then move the current folder away, put the copy in its place, and start relkb again.
 
 - The copy is not encrypted, and it contains your access token. Keep it private.
 - `kb/` alone is not a full backup. It has your claims and notes, but not the fetched web pages, operation records, procedures, call log, or token.
 
 ### Move to another machine
 
-1. Install relkb on the new machine, and do not start it yet.
-2. Stop the server on the old machine.
+1. Install relkb on the new machine. Do not start it yet, and do not open an app that runs `relkb mcp`.
+2. [Stop relkb](#stop-relkb) on the old machine, including the apps that run `relkb mcp`.
 3. Copy the folder. Replace `new-machine` with a name that SSH accepts:
 
    ```bash
@@ -227,16 +256,21 @@ To restore, stop the server, move the current folder away, put the copy in its p
 
 4. Start relkb on the new machine, and connect your agents there. The access token stays the same.
 
-From then on, use only one of the two folders. They do not sync. To bring over a few topics instead of everything, use [export and merge](#copy-some-claims-to-another-relkb).
+From then on, use only one of the two folders. They do not sync. If apps on the old machine run `relkb mcp`, remove `relkb` from [their settings](connect.md). To bring over a few topics instead of everything, use [export and merge](#copy-some-claims-to-another-relkb).
 
 Passkeys for the approval page keep working only if the name in `RELKB_ADMIN_ORIGIN` stays the same and you still have the same authenticator. Otherwise, [register again](#you-lost-all-passkeys).
 
 ### Uninstall
 
-If you started with `relkb setup`, remove the settings it added, then remove relkb. What you edited after setup (the service file, the connection, or the instructions) stays, and the command below shows how to remove it. Run it before you uninstall Claude Code: without the `claude` command, the connection stays in `~/.claude.json`. If that happens, make `claude` available and run the command again to remove it.
+If you started with `relkb setup`, first remove the settings it added. What you edited after setup (the service file, the connection, or the instructions) stays, and the command below shows how to remove it. Run it before you uninstall Claude Code: without the `claude` command, the connection stays in `~/.claude.json`. If that happens, make `claude` available and run the command again to remove it.
 
 ```bash
 RELKB_LANG=en relkb setup --undo
+```
+
+Unless it tells you to run it again, remove relkb next. After that, you can no longer run `--undo`.
+
+```bash
 uv tool uninstall relkb
 ```
 
@@ -251,7 +285,9 @@ uv tool uninstall relkb
 
 On macOS, run `launchctl bootout gui/$(id -u)/relkb` and delete `~/Library/LaunchAgents/relkb.plist` instead of the first two lines.
 
-Your data is still there. Delete `~/.local/share/relkb` to remove it. Also remove the lines about relkb from your agent's instructions, and the skills and hook if you [copied them](cli.md).
+If an app runs `relkb mcp`, also remove `relkb` from [its settings](connect.md) and close the app.
+
+Your data is still there. To remove it, make sure that relkb has [stopped](#stop-relkb), then delete `~/.local/share/relkb`. Also remove the lines about relkb from your agent's instructions, and the skills and hook if you [copied them](cli.md).
 
 ## Read your data
 
@@ -318,7 +354,7 @@ relkb export acme --about 'Acme API'
 
 Before you share the folder, check the list that `export` prints. It shows the notes, supplied documents, and sources that are not URLs, because these can contain file paths and names.
 
-Copy the folder to the other machine, stop the server there, and add the claims:
+Copy the folder to the other machine, [stop relkb](#stop-relkb) there, and add the claims:
 
 ```bash
 relkb merge acme
@@ -451,12 +487,12 @@ What happens next:
 | "There is nothing to delete (every original was either marked Keep or used …)" | Reject the proposal. If you still want a cleanup, create a new one |
 | "Invalid signature" | A signature request works once, for 2 minutes, and only until the server restarts. Reload the page and try again |
 | "Could not verify the signature" or "the registration" | Reload the page and try again. The log has the reason |
-| "Cannot read the passkey file" | relkb refuses everything until the file is fixed. Stop the server, then repair or delete `~/.local/share/relkb/admin/passkeys.json` |
+| "Cannot read the passkey file" | relkb refuses everything until the file is fixed. [Stop relkb](#stop-relkb), then repair or delete `~/.local/share/relkb/admin/passkeys.json` |
 | 421 | The address in the browser is not the one in `RELKB_ADMIN_ORIGIN`, or the proxy changed the `Host` header |
 
 #### You lost all passkeys
 
-Stop the server before you delete the file. While it runs, relkb uses the list in memory.
+[Stop relkb](#stop-relkb) before you delete the file, including the apps that run `relkb mcp`. While it runs, relkb uses the list in memory.
 
 ```bash
 systemctl --user stop relkb
@@ -493,7 +529,7 @@ If a page is being fetched when you stop the server, the process can take up to 
 
 Notes and fetched pages are files in the data folder, `docs/d1.md`, `docs/d2.md`, and so on.
 
-Stop the server before you delete, restore, or edit one by hand. relkb reads the list of files only when it starts. For example, to remove a page that contains a secret, stop the server, delete the file, and start again. Claims that cite it stay, and relkb reports that the document has no body. For a note, also remove the copy in `kb/docs/`, which is in the git history of `kb/` too.
+[Stop relkb](#stop-relkb) before you delete, restore, or edit one by hand. relkb reads the list of files only when it starts. For example, to remove a page that contains a secret, stop relkb, delete the file, and start again. Claims that cite it stay, and relkb reports that the document has no body. For a note, also remove the copy in `kb/docs/`, which is in the git history of `kb/` too.
 
 The data folder must be on a file system that supports hard links. On FAT and some network drives, storing a document fails with `write_failed`.
 
@@ -592,7 +628,7 @@ The reason is the last line of the log (`journalctl --user -u relkb -e`), or of 
 
 | Reason | What to do |
 |---|---|
-| Another relkb is using this data folder | relkb waited 30 seconds. Only one process can write at a time, so wait for the other `serve`, `import`, `merge`, `tools`, or `call`, or stop it |
+| Another relkb is using this data folder | relkb waited 30 seconds. Only one process can write at a time, so wait for the other `serve`, `import`, `merge`, `tools`, or `call`, or [stop relkb](#stop-relkb). For `import` and `merge`, also close the apps that run `relkb mcp` |
 | Cannot listen on the port | Another program uses it. Set another port with the variable in the message. For the approval page, change the port in `RELKB_ADMIN_ORIGIN` too. If you do not know the program that uses the approval page's port, find out what it is before you go on |
 | Cannot read or write a file | The data folder is in the wrong place or not writable, or the disk is full. Check the path in the message |
 | A setting is wrong, for example `RELKB_ADMIN_ORIGIN must be …` | The message says what to change. The rules are under [environment variables](#environment-variables) |
@@ -612,6 +648,8 @@ If the server is down or the token is wrong, the tools are missing from the sess
 1. Run `claude mcp list`, or open the server list of your client. It shows whether relkb is connected.
 2. If it is not, check that the server is running with `systemctl --user status relkb`.
 3. If the server is running, the token is probably wrong. This also happens if you ran `claude mcp add` before the token file existed. Run `claude mcp remove --scope user relkb` and add it again.
+
+If the app runs `relkb mcp`, see the end of [Connect your app](connect.md#what-happens-in-the-background) instead.
 
 Do not let the agent save its findings somewhere else in the meantime. They would not end up in relkb.
 
@@ -652,6 +690,8 @@ The annotations on the tools, such as read-only, are hints for clients. They do 
 | `admin/passkeys.json` | Public keys of the passkeys for the approval page. relkb reads it only at startup |
 | `models/` | Embedding model, if you use embeddings |
 | `call.log` | What `relkb call` and `relkb tools` print when they open the store |
+| `mcp.log` | Messages from the server that `relkb mcp` starts in the background |
+| `run/` | Empty files that `relkb mcp` and the server lock to tell each other that they are running |
 | `lock` | Makes sure that only one process uses the folder. While the server runs, it contains the port, so that `relkb call` can find it |
 | `store.bak-…`, `ops.bak-…` | [Copies made before a relate update](#backups-that-relkb-makes) |
 

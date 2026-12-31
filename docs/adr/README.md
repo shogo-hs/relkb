@@ -57,3 +57,4 @@ Architecture decision records, written in Japanese. If you need one in English, 
 - [0041: 返事・画面・スキルを英語と日本語で出し、日本語の文を鍵にして英訳の表を引く](./0041-speak-english-and-japanese-from-one-catalog.md) - 承認済み(accepted)
 - [0042: リリースの前に、前の版からの変更分の変異を最後まで流す](./0042-run-all-changed-mutants-before-a-release.md) - 承認済み(accepted)
 - [0043: 始めるための設定を、確かめてから 1 つのコマンドで済ませ、足した物だけを元に戻せるようにする](./0043-set-up-with-one-command-that-asks-first.md) - 承認済み(accepted)
+- [0044: MCP クライアントが標準入出力で relkb を起動し、1 つのサーバーを分け合えるようにする](./0044-let-mcp-clients-start-relkb-over-stdio.md) - 承認済み(accepted)

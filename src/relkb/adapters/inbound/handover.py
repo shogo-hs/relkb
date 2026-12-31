@@ -90,23 +90,12 @@ def hand_over(
             （手元では開き直さない）。
         OSError: データの置き場のロックのファイルを開けないとき。
     """
-    if home.serving() is None:
-        return None
-    try:
-        with home.lock(wait=False):
-            return None
-    except AlreadyRunningError:
-        port = home.serving()
+    port = serving_port(home)
     if port is None:
         return None
     token = home.existing_token()
     if token is None:
-        raise ServerCallError(
-            tr(
-                "置き場を開いている relkb serve につなげない（合言葉のファイルが、serve の起動のあとで消されたか",
-                "書き換えられた）。serve を起動し直す",
-            )
-        )
+        raise ServerCallError(no_token())
     # http.client は環境変数のプロキシ（HTTP_PROXY など）を見ない。見ると、127.0.0.1 宛ての合言葉がプロキシへ行く
     with closing(HTTPConnection("127.0.0.1", port, timeout=CONNECT_SECONDS)) as connection:
         try:
@@ -122,6 +111,74 @@ def hand_over(
         except OSError:
             return None
         return _through(connection, token, tool, arguments)
+
+
+def serving_port(home: Home) -> int | None:
+    """置き場を開いている serve のポートを返す。落ちた serve の残したポートは返さない。
+
+    Args:
+        home: データの置き場。
+
+    Returns:
+        ポート。serve が居ないか、受け付けの前か、止まり始めたあとなら None。
+
+    Raises:
+        OSError: データの置き場のロックのファイルを開けないとき。
+    """
+    if home.serving() is None:
+        return None
+    try:
+        with home.lock(wait=False):
+            return None
+    except AlreadyRunningError:
+        return home.serving()
+
+
+def no_token() -> str:
+    """合言葉のファイルを読めないときの文を返す。
+
+    Returns:
+        直し方を添えた文。
+    """
+    return tr(
+        "置き場を開いている relkb serve につなげない（合言葉のファイルが、serve の起動のあとで消されたか",
+        "書き換えられた）。serve を起動し直す",
+    )
+
+
+def reply_lost() -> str:
+    """要求を送ったあとで返事を受け取れなかったときの文を返す（送り直すと、書き込みが 2 回になりうる）。
+
+    Returns:
+        確かめ方を添えた文。
+    """
+    return tr(
+        "置き場を開いている relkb serve に要求を送ったあとで、返事を受け取れなかった。",
+        "書き込むツールなら、通ったかを search や history で確かめてから呼び直す",
+    )
+
+
+def too_long() -> str:
+    """要求の本体が上限を超えるときの文を返す。
+
+    Returns:
+        断った理由の名前と直し方の文。
+    """
+    return tr(
+        t"rejected: too_long\ntoo_long: serve に委ねたときの要求の本体は {MAX_BODY} バイトまで。値を分けて渡す"
+    )
+
+
+def name_header(name: str) -> str:
+    """`Mcp-Name` のヘッダーの値を作る。ヘッダーに書けない字が入りうるので、MCP の決まりの形で base64 にする。
+
+    Args:
+        name: ツールの名前か、リソースの URI。
+
+    Returns:
+        ヘッダーの値。
+    """
+    return f"=?base64?{base64.b64encode(name.encode(errors='replace')).decode()}?="
 
 
 def _through(
@@ -158,12 +215,7 @@ def _through(
         connection.sock.settimeout(None)
     result = _ask(connection, token, "tools/call", {"name": tool, "arguments": dict(arguments)})
     if result is None:
-        raise ServerCallError(
-            tr(
-                "置き場を開いている relkb serve に要求を送ったあとで、返事を受け取れなかった。",
-                "書き込むツールなら、通ったかを search や history で確かめてから呼び直す",
-            )
-        )
+        raise ServerCallError(reply_lost())
     texts = [block["text"] for block in result["content"] if block["type"] == "text"]
     return bool(result.get("isError")), "\n".join(texts)
 
@@ -194,11 +246,7 @@ def _ask(
     # UTF-8 にできない字（コマンドの引数やフォルダの名前の、不正なバイト）は ? にして、ツールに断らせる
     body = json.dumps(request, ensure_ascii=False).encode(errors="replace")
     if len(body) > MAX_BODY:
-        raise ServerCallError(
-            tr(
-                t"rejected: too_long\ntoo_long: serve に委ねたときの要求の本体は {MAX_BODY} バイトまで。値を分けて渡す"
-            )
-        )
+        raise ServerCallError(too_long())
     headers = {
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json",
@@ -207,9 +255,7 @@ def _ask(
         "Mcp-Method": method,
     }
     if "name" in params:
-        # ヘッダーに書けない字が入りうるので、MCP の決まりの形で base64 にする
-        name = base64.b64encode(params["name"].encode(errors="replace")).decode()
-        headers["Mcp-Name"] = f"=?base64?{name}?="
+        headers["Mcp-Name"] = name_header(params["name"])
     try:
         connection.request("POST", "/mcp", body, headers)
         response = connection.getresponse()

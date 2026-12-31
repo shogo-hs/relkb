@@ -6,7 +6,7 @@
 
 [MCP](https://modelcontextprotocol.io) でも[コマンド](docs/cli.ja.md)でも使えます。データは、手元のマシンの 1 つのフォルダに入ります。
 
-[始め方](#始め方) | [詳しい使い方](docs/operations.ja.md) | [変更の一覧](CHANGELOG.md) | [English](README.en.md)
+[始め方](#始め方) | [アプリをつなぐ](docs/connect.ja.md) | [詳しい使い方](docs/operations.ja.md) | [変更の一覧](CHANGELOG.md) | [English](README.en.md)
 
 > **In English:** read [README.en.md](README.en.md), and set `RELKB_LANG=en` when you install and whenever you run relkb. The commands are in its [Quick start](README.en.md#quick-start), or in [docs/cli.md](docs/cli.md) to use relkb without MCP. The commands on this page set relkb up in Japanese, and your agent may then write what it records in Japanese too.
 
@@ -80,7 +80,9 @@ c4 [事実] Acme API の無料プランは、1 分あたり 60 リクエスト�
 
 ## 始め方
 
-[uv](https://docs.astral.sh/uv/) と git が要ります。Linux と macOS で動きます（Windows は WSL の中で使います）。Python 3.14 は uv が入れます。
+**Codex・Cursor・VS Code・Claude Desktop を使っているなら**、[使っているアプリをつなぐ](docs/connect.ja.md)に進んでください。設定を 1 つ貼れば、アプリが `relkb mcp` を実行してつながります。常駐の登録も、合言葉のコピーも要りません。Claude Code でも使えます。
+
+Claude Code なら、1 つのコマンドで全部の設定が済みます。[uv](https://docs.astral.sh/uv/) と git が要ります。Linux と macOS で動きます（Windows は WSL の中で使います）。Python 3.14 は uv が入れます。
 
 ```bash
 uv tool install git+https://github.com/shogo-hs/relkb && "$(uv tool dir --bin)/relkb" setup
@@ -90,8 +92,6 @@ uv tool install git+https://github.com/shogo-hs/relkb && "$(uv tool dir --bin)/r
 
 - サーバーを常駐させる。`127.0.0.1` だけで待ち受けます。落ちても、マシンを再起動しても、また起動します（macOS では、ログインしたとき）。
 - Claude Code があれば、つないで、いつ relkb を使うかの指示を `~/.claude/CLAUDE.md` に 3 項目足す。relkb が自分から動くことはなく、探すのも書き込むのもエージェントだからです。
-
-Claude Code が無ければ、サーバーを常駐させたあとに、お使いの MCP クライアントに設定する URL と、合言葉のあるファイルを表示します。指示の 3 項目は、[手で設定する](docs/operations.ja.md#手で設定する)からコピーして足してください。
 
 もう一度実行しても、二重にはなりません。setup は、足した物を `~/.config/relkb-setup.json` に控えます。元に戻すには `relkb setup --undo` を実行します。外すのは setup が足した設定だけで、relkb に覚えさせた記録は残ります。控えのファイルも、元に戻し終えると消えます。
 
@@ -204,7 +204,7 @@ Claude Code などの AI エージェントに、調べ物や長く続く仕事�
 
 ## データは 1 つのフォルダに入る
 
-- 場所は `~/.local/share/relkb` です（`RELKB_HOME` で変えられます）。バックアップは、サーバーを止めてからフォルダをコピーします（[手順](docs/operations.ja.md#控えを取る)）。フォルダを消せば、データは全部消えます。
+- 場所は `~/.local/share/relkb` です（`RELKB_HOME` で変えられます）。バックアップは、relkb を使うアプリを閉じ、サーバーを止めてからフォルダをコピーします（[手順](docs/operations.ja.md#控えを取る)）。フォルダを消せば、データは全部消えます。
 - 利用状況の送信はありません。relkb 自身は言語モデルを呼ばないので、API キーは要りません。検索は言葉の一致で動き、言い回しの違いも拾いたければ[埋め込みモデル](docs/operations.ja.md#埋め込みを使う任意)を足せます。外につなぐのは、エージェントが頼んだページを取得するときと、埋め込みモデルをダウンロードするときだけです。
 - フォルダの中の `token` は、接続に要る合言葉です。リポジトリに入れないでください。
 - ツールの出力や画面の文言は、既定では日本語です。`RELKB_LANG=en` で英語になります。主張を書く言語も、これに引きずられることがあります。書いたあとの主張は訳しません。
@@ -217,6 +217,7 @@ Claude Code などの AI エージェントに、調べ物や長く続く仕事�
 
 ## もっと詳しく
 
+- [docs/connect.ja.md](docs/connect.ja.md): Claude Code・Codex・Cursor・VS Code・Claude Desktop に貼る設定
 - [docs/operations.ja.md](docs/operations.ja.md): 常駐・ほかのマシンからの接続・消す提案の承認・中身の読み方・困ったとき
 - [docs/cli.ja.md](docs/cli.ja.md): コマンドから使う
 - [docs/adr/](docs/adr/README.md): 設計判断とその理由
