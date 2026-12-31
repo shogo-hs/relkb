@@ -30,6 +30,8 @@ UNIT = ".config/systemd/user/relkb.service"
 PLIST = "Library/LaunchAgents/relkb.plist"
 JOB = f"gui/{os.getuid()}/relkb"
 BOTH = pytest.mark.parametrize(("platform", "name"), [("linux", UNIT), ("darwin", PLIST)])
+# どちらのサービスのファイルでも、RELKB_LANG の値そのものが en
+ENGLISH = r"RELKB_LANG(=|</key>\s*<string>)en\b"
 # 代役のサーバー。強制終了と同じく、止まってもロックのファイルにポートを残す
 LIGHT = """
 import http.server, os, pathlib, socketserver
@@ -362,12 +364,14 @@ def test_undo_then_setup_switches_to_english(platform: str, name: str, machine: 
     machine.patch.setattr("sys.platform", platform)
     assert machine.run() == 0
     assert "調べ物を始める前に" in machine.guide.read_text()
-    assert machine.run("--undo") == 0
+    assert "この内容で変える? [y/N]" in machine.capsys.readouterr().out
 
     machine.patch.setenv("RELKB_LANG", "en")
+    assert machine.run("--undo") == 0
+    assert "Make these changes? [y/N]" in machine.capsys.readouterr().out
     assert machine.run() == 0
 
-    assert re.search("RELKB_LANG.*en", (machine.root / name).read_text(), re.DOTALL)
+    assert re.search(ENGLISH, (machine.root / name).read_text())
     assert "Before researching something" in machine.guide.read_text()
     assert "調べ物を始める前に" not in machine.guide.read_text()
 
@@ -454,7 +458,7 @@ def test_setup_rewrites_its_own_service_when_the_server_does_not_run(
     assert machine.run() == 0
 
     assert machine.server
-    assert re.search("RELKB_LANG.*en", (machine.root / name).read_text(), re.DOTALL)
+    assert re.search(ENGLISH, (machine.root / name).read_text())
     # 合言葉が変わっていれば、つなぎ直す
     machine.kill()
     (machine.data / "token").write_text("0" * 64 + "\n")
