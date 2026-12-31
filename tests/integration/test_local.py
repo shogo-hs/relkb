@@ -399,14 +399,28 @@ def test_call_and_tools_go_through_a_running_server(
         assert "担当は佐藤さん" in out.split(INSTRUCTIONS)[0]
         assert re.findall(r"^## (\S+)$", out, re.MULTILINE) == TOOLS
         assert err == ""
+        # 断られたことも、標準エラーと終了コードで分かる
+        assert main(["call", "search", '{"query": 3}']) == 1
+        nothing, refused = capsys.readouterr()
+        assert nothing == ""
         # 止め始めたら、待ち受けを閉じる前にポートを消す（空いたポートを別のプロセスが取りうる）
         server.stop()
         assert port_after_closing(home, server.address[1]) is None
+    # serve が居ないときと、同じ文を返す
+    capsys.readouterr()
+    assert main(["call", "search", '{"query": 3}']) == 1
+    reply = capsys.readouterr().err
+    assert reply.startswith("rejected: bad_value\n")
+    assert refused.endswith(reply)
+    assert main(["tools"]) == 0
+    assert out.endswith(capsys.readouterr().out)
     assert main(["call", "search", '{"query": "佐藤"}']) == 0
     assert "担当は佐藤さん" in capsys.readouterr().out
     assert logged(home) == [
         ("relkb-cli", "remember", "ok"),
         ("relkb-cli", "search", "ok"),
+        ("relkb-cli", "search", "bad_value"),
+        ("relkb-cli", "search", "bad_value"),
         ("relkb-cli", "search", "ok"),
     ]
 

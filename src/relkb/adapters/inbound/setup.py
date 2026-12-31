@@ -199,8 +199,9 @@ def _check_untouched() -> dict[str, Any] | None:
         raise _by_hand(tr(t"環境変数 {', '.join(sorted(ours))} が設定してある"))
     record, file = _json(_record_file()), _service_file()
     changed = file.exists() and file.read_bytes() != record.get("service", "").encode()
-    if changed or _drop_ins().exists():
-        raise _by_hand(tr(t"自分で書いたか書き直したサービスの設定（{file}）がある"))
+    if changed or _extended():
+        found = file if changed else _drop_ins()
+        raise _by_hand(tr(t"自分で書いたか書き直したサービスの設定（{found}）がある"))
     entry = _registered() if _claude() else None
     others = [entry] if entry and record.get("mcp") != _digest(entry) else []
     if _claude():
@@ -222,6 +223,10 @@ def _undo_steps() -> list[_Step]:
     record, guide = _json(_record_file()), _guide_file()
     if "service" in record and _service_file().exists():
         steps += _undo_service(record["service"])
+    elif "service" in record and _extended():
+        # サービスのファイルだけを、使う人が先に消してある
+        reload = _shell(_systemctl("daemon-reload"))
+        print(_kept(str(_drop_ins()), f"$ rm -r {_drop_ins()}\n{reload}"))
     if record.get("linger") and _lingers():
         command = ("loginctl", "disable-linger")
         title = tr("ログアウトすると、この利用者のサービスが止まる設定に戻す")
@@ -281,13 +286,13 @@ def _undo_service(text: str) -> list[_Step]:
         変更 1 つ。残すなら空。
     """
     file = _service_file()
-    extra = _drop_ins()
+    extra = _drop_ins() if _extended() else None
     stop = [_systemctl("disable", "--now", "relkb")]
     if _mac():
         # 止めてあると、登録を外すコマンドは失敗する
         stop = [("launchctl", "bootout", _job())] if _output(*_print_job()) else []
     after = [] if _mac() else [_systemctl("daemon-reload")]
-    delete = f"$ rm -r {file} {extra}" if extra.exists() else f"$ rm {file}"
+    delete = f"$ rm -r {file} {extra}" if extra else f"$ rm {file}"
     shown = "\n".join([*map(_shell, stop), delete, *map(_shell, after)])
 
     def remove() -> None:
@@ -297,7 +302,7 @@ def _undo_service(text: str) -> list[_Step]:
         for command in after:
             _do(*command)
 
-    if file.read_bytes() == text.encode() and not extra.exists():
+    if file.read_bytes() == text.encode() and not extra:
         return [_Step(tr("サーバーを止め、自動の起動をやめる"), shown, remove)]
     print(_kept(str(file), shown))
     return []
@@ -347,6 +352,11 @@ def _service_file() -> Path:
 def _drop_ins() -> Path:
     """`systemctl --user edit relkb` が、使う人の足した設定を置くフォルダを返す。"""
     return _service_file().with_name(f"{_service_file().name}.d")
+
+
+def _extended() -> bool:
+    """使う人の足した設定があれば真。空のフォルダは、systemd が何も読まないので数えない。"""
+    return any(_drop_ins().glob("*.conf"))
 
 
 def _systemctl(*args: str) -> tuple[str, ...]:
