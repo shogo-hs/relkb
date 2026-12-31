@@ -854,8 +854,10 @@ def _tools(kb: KnowledgeBase, fetches: Fetches) -> list[tuple[_Tool, dict[str, A
         recheck_days: Annotated[
             int | None,
             Field(
-                description="再確認の間隔（日数の整数）。事実は必須（版・価格は 30、ふつうは 180 が目安）。"
-                "手順は省くと 180、決定と教訓は省くと期限なし"
+                description="再確認の間隔（日数の整数）。事実は必須。"
+                "今の版・価格のように変わりやすいことは 30、ふつうは 180 が目安。"
+                "決まった版の仕様・済んだ測定・過去の出来事のように、あとから変わらないことは 3650"
+                "（迷ったら 180）。手順は省くと 180、決定と教訓は省くと期限なし"
             ),
         ] = None,
         based_on: Annotated[
