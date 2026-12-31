@@ -1092,6 +1092,50 @@ def test_a_real_page_is_fetched_through_the_server(home: Home, clock: FakeClock)
 
 
 @pytest.mark.parametrize(
+    "code",
+    [
+        "<pre>spec:\n  containers:\n  - name: web\n    image: acme/web\n\n  restart: Never\n</pre>",
+        # 1 行ずつ要素に分けたコード。画面では、br だけの行のほかに空行は無い
+        "<pre><code><div>spec:<br></div><div>  containers:<br></div><div>  - name: web<br></div>"
+        "<div>    <span>image:</span> acme/web<br></div><div><br></div>"
+        "<div>  restart: Never<br></div></code></pre>",
+    ],
+    ids=["text", "line-by-line"],
+)
+def test_code_on_a_page_is_read_with_its_indentation(
+    home: Home, clock: FakeClock, code: str
+) -> None:
+    with serve(Site()) as site:
+        site.routes["/page"] = html(f"<p>{LINE * 20}</p>{code}")
+        fetcher, _ = make(site)
+        running = start(home, clock, fetcher=fetcher)
+        try:
+            url = "http://example.org/page"
+            error, text = call(running, "fetch_doc", {"url": url})
+            assert error is False, text
+            read = content(call(running, "read_doc", {"doc": url, "from_line": 2})[1])
+            shown = [line.partition("\t")[2] for line in read[-6:]]
+            assert shown == [
+                "spec:",
+                "  containers:",
+                "  - name: web",
+                "    image: acme/web",
+                "",
+                "  restart: Never",
+            ]
+            # 字下げの付いた行も、字下げを書かずに引ける
+            quoted = {
+                "kind": "fact",
+                "recheck_days": 30,
+                "text": "web のコンテナは acme/web を使う",
+                "sources": [{"locator": url, "quote": "image: acme/web"}],
+            }
+            assert call(running, "remember", quoted) == (False, "c1 を覚えた")
+        finally:
+            running.stop()
+
+
+@pytest.mark.parametrize(
     ("value", "expected", "told"),
     [
         (None, None, False),
