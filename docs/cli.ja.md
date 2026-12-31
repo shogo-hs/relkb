@@ -2,6 +2,8 @@
 
 [English](cli.md) | [README](../README.md) | [relkb を動かす](operations.ja.md)
 
+> **In English:** use the commands in [cli.md](cli.md), which set `RELKB_LANG=en`.
+
 エージェントが MCP で呼べるツールは、どれもコマンドから使えます。サーバーを起動する必要が無いので、スクリプトからも、会社が管理する機械など MCP のサーバーを足せない環境でも使えます。入力の検査、断りの文、返事、呼び出しの記録は、MCP でつないだときと同じです（[ADR 0027](adr/0027-call-tools-from-the-command-line.md)）。
 
 ## 準備

@@ -8,6 +8,8 @@
 
 [始め方](#始め方) | [詳しい使い方](docs/operations.ja.md) | [変更の一覧](CHANGELOG.md) | [English](README.en.md)
 
+> **In English:** read [README.en.md](README.en.md), and set `RELKB_LANG=en` when you install and whenever you run relkb. The commands are in its [Quick start](README.en.md#quick-start), or in [docs/cli.md](docs/cli.md) to use relkb without MCP. The commands on this page set relkb up in Japanese, and your agent may then write what it records in Japanese too.
+
 ![API の上限が変わり、古い事実を新しい事実に置き換えると、それを前提にした推論と決定に、見直しを促す ⚠ が付く](docs/assets/stale.ja.gif)
 
 ## メモでは失われる、出所・正しかった期間・根拠のつながりを残す
@@ -205,7 +207,7 @@ Claude Code などの AI エージェントに、調べ物や長く続く仕事�
 - 場所は `~/.local/share/relkb` です（`RELKB_HOME` で変えられます）。バックアップは、サーバーを止めてからフォルダをコピーします（[手順](docs/operations.ja.md#控えを取る)）。フォルダを消せば、データは全部消えます。
 - 利用状況の送信はありません。relkb 自身は言語モデルを呼ばないので、API キーは要りません。検索は言葉の一致で動き、言い回しの違いも拾いたければ[埋め込みモデル](docs/operations.ja.md#埋め込みを使う任意)を足せます。外につなぐのは、エージェントが頼んだページを取得するときと、埋め込みモデルをダウンロードするときだけです。
 - フォルダの中の `token` は、接続に要る合言葉です。リポジトリに入れないでください。
-- ツールの出力や画面の文言は、既定では日本語です。`RELKB_LANG=en` で英語になります。主張の中身は、書いたときの言語のままです。
+- ツールの出力や画面の文言は、既定では日本語です。`RELKB_LANG=en` で英語になります。主張を書く言語も、これに引きずられることがあります。書いたあとの主張は訳しません。
 
 やめるときは、`relkb setup --undo` を実行してから `uv tool uninstall relkb` を実行します。手で設定したなら、[その設定も外します](docs/operations.ja.md#やめる)。
 

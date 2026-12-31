@@ -14,7 +14,7 @@ Every tool that your agent can call over MCP is also a command. You do not need 
    relkb skills ~/.claude/skills
    ```
 
-   relkb's messages and skills are in Japanese by default. Add `export RELKB_LANG=en` to your shell's startup file too, such as `~/.bashrc`, so that the commands your agent runs are in English.
+   relkb's messages and skills are in Japanese by default. Add `export RELKB_LANG=en` to your shell's startup file too, such as `~/.bashrc`, so that the commands your agent runs are in English. Without it, your agent may write its claims in Japanese too.
 
 2. Tell your agent to use the commands. For Claude Code, add this to `~/.claude/CLAUDE.md`, together with the three items from [Set it up by hand](operations.md#set-it-up-by-hand):
 
