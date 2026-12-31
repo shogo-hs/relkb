@@ -177,7 +177,9 @@ class Home:
         return self.root / "kb"
 
     @contextmanager
-    def lock(self, *, wait: bool = True) -> Iterator[None]:
+    def lock(
+        self, *, wait: bool = True, served: Callable[[], bool] = lambda: False
+    ) -> Iterator[bool]:
         """データの置き場を本人だけが入れる権限にして、サーバーのロックを取る。
 
         サーバーの起動・取り込み（`relkb import`）・足す（`relkb merge`）・`relkb tools` と `relkb call` のいちばん最初に取る。relate の
@@ -189,9 +191,12 @@ class Home:
 
         Args:
             wait: 偽なら待たない。ほかのプロセスが持っていれば、待つと知らせずにすぐ AlreadyRunningError を送出する。
+            served: ほかのプロセスが持っているとわかるたびに呼ぶ。真を返せば、用は済んだとみて待つのをやめる
+                （待つあいだに受け付けを始めた serve に、要求を渡すため）。
 
         Yields:
-            ロックを持っているあいだ。抜けると放す（プロセスが落ちても OS が放す）。
+            ロックを取れたら真、served が真を返して取らなかったら偽。取れたロックは抜けると放す（プロセスが
+            落ちても OS が放す）。
 
         Raises:
             AlreadyRunningError: LOCK_WAIT_SECONDS 秒待っても（wait が偽なら 1 回目で）、別のプロセスがロックを
@@ -206,6 +211,9 @@ class Home:
                     fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     break
                 except BlockingIOError:
+                    if served():
+                        yield False
+                        return
                     if time.monotonic() >= deadline:
                         raise AlreadyRunningError(
                             tr(
@@ -227,7 +235,7 @@ class Home:
             # 落ちた前の持ち主が残したポートを、次の持ち主の分として読ませない
             file.truncate(0)
             try:
-                yield
+                yield True
             finally:
                 file.truncate(0)
 

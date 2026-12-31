@@ -34,8 +34,8 @@ def run(
 ) -> tuple[bool, str]:
     """置き場のロックを取って手元で開き、ツールを 1 回呼ぶ。
 
-    このモジュールを読み込むあいだに serve が受け付けを始めていれば、その serve に委ねる。ほかの relkb が置き場を
-    使っていれば、空くのを待つ。
+    ほかの relkb が置き場を使っていれば、空くのを待つ。待つあいだに serve が受け付けを始めれば、その serve に委ねる
+    （serve は止まるまでロックを放さないので、起動の途中に呼ばれると、空くのだけを待っても通らない）。
 
     Args:
         home: データの置き場。
@@ -57,11 +57,19 @@ def run(
         StoreLockedError: ほかのプロセスが保存先を書き込み用に開いているとき。
         EmbedderError: 埋め込みモデルを読み込めないか、そろえる途中で計算に失敗したとき。
     """
-    handed = hand_over(home, tool, arguments)
-    if handed is not None:
-        return handed
-    with home.lock(), _opened(home, embed_model, clock) as mcp:
-        return asyncio.run(_call(mcp, tool, arguments))
+    replies: list[tuple[bool, str]] = []
+
+    def served() -> bool:
+        reply = hand_over(home, tool, arguments)
+        if reply is not None:
+            replies.append(reply)
+        return reply is not None
+
+    with home.lock(served=served) as locked:
+        if not locked:
+            return replies[0]
+        with _opened(home, embed_model, clock) as mcp:
+            return asyncio.run(_call(mcp, tool, arguments))
 
 
 async def _call(mcp: FastMCP, tool: str | None, arguments: Mapping[str, Any]) -> tuple[bool, str]:

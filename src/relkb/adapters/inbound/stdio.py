@@ -336,7 +336,8 @@ class _Bridge:
             つないだ接続。
 
         Raises:
-            _FailedError: serve を起動できないか、ほかの relkb が置き場を使い続けているとき。
+            _FailedError: serve を起動できないか、締め切りまでに受け付けを始めないか、ほかの relkb が置き場を
+                使い続けているとき。
         """
         deadline = time.monotonic() + CONNECT_SECONDS
         while True:
@@ -362,8 +363,8 @@ class _Bridge:
             if time.monotonic() >= deadline:
                 raise _FailedError(
                     tr(
-                        "ほかの relkb（import・merge・call など）がこの置き場を使っていて、待っても空かなかった。",
-                        "終わってからやり直す",
+                        "relkb のサーバーにつながるのを待ったが、時間切れになった。サーバーがまだ起動の途中か、",
+                        "ほかの relkb（import・merge・call など）がこの置き場を使っている。少し待ってからやり直す",
                     )
                 )
             time.sleep(_POLL_SECONDS)

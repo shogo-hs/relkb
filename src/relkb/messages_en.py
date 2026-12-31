@@ -2,7 +2,7 @@
 
 MESSAGES: dict[str, str] = {
     "MCP クライアントが起動して、標準入出力でつなぐ（サーバーが動いていなければ裏で起動する）": "for MCP clients to run: connect over standard input and output (starts the server in the background if none is running)",
-    "ほかの relkb（import・merge・call など）がこの置き場を使っていて、待っても空かなかった。終わってからやり直す": "Another relkb (such as import, merge, or call) kept using this data folder. Try again when it is done",
+    "relkb のサーバーにつながるのを待ったが、時間切れになった。サーバーがまだ起動の途中か、ほかの relkb（import・merge・call など）がこの置き場を使っている。少し待ってからやり直す": "Timed out waiting for the relkb server. Either the server is still starting, or another relkb (such as import, merge, or call) is using this data folder. Wait a little and try again",
     "relkb のサーバーが、起動の途中でシグナル {0} によって終わった。9 なら、メモリが足りずに OS が止めたことが多い": "Signal {0} ended the relkb server while it was starting. Signal 9 usually means that the system ran out of memory",
     "relkb のサーバーを起動できない: {0}": "Could not start the relkb server: {0}",
     "\nうち {0} 本は、前の提案で「残す」にしたので、初めから「残す」にした": "\nSet to Keep from the start: {0} original(s) marked Keep in an earlier proposal",
