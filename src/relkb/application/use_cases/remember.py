@@ -40,6 +40,7 @@ from relkb.domain.services.documents import locator_problems
 from relkb.domain.services.freshness import all_dependents
 from relkb.domain.services.ranking import compared, name_likeness, word_dice
 from relkb.domain.services.rules import (
+    MAX_ITEMS,
     MAX_NAME,
     Problem,
     Rejected,
@@ -65,7 +66,7 @@ from relkb.ports.outbound.store import Store
 SIMILAR = 0.6  # これ以上似た有効な主張があれば止める
 NEAR = 0.3  # これ以上なら、止めずに「近い主張」として見せる
 ENTITY_NEAR = 0.5  # これ以上似た名前の対象を、unknown_entity の候補に出す
-# 拒否と成功の返事に並べる、似た主張・近い主張・似た対象の件数
+# 返事に並べる、近い主張・似た対象の件数（似た主張は、distinct_from に渡せるだけ全部を並べる）
 MAX_LISTED = 3
 PROCEDURE_RECHECK_DAYS = 180
 
@@ -454,6 +455,8 @@ class RememberClaim:
         Returns:
             止めるほどではないが近い主張（最大 3 件）。「X を使う」と「X を使わない」のような
             短い矛盾は似た主張の判定をすり抜けるので、止めずに見せて確かめさせる。
+            distinct_from に渡せる件数（MAX_ITEMS）だけ似た主張を確かめてあれば、残りの似た主張もここに入れる。
+            同じ形の主張が多い範囲で、断りのとおりに直しても覚えられなくなるのを防ぐ。
 
         Raises:
             Rejected: 同じ本文の主張があるとき（same_exists）と、似た主張があるとき（similar_exists）。
@@ -475,18 +478,22 @@ class RememberClaim:
         # ponytail: 範囲の中の有効な主張を全部比べる。1 つの範囲が数万件になって遅くなったら、
         # 探すのと同じ方法で候補を絞ってから比べる
         words = set(tokens)
-        scored = sorted(
-            (-word_dice(words, theirs), claim_id)
-            for claim_id, (_, theirs) in forms.items()
-            if claim_id not in draft.distinct_from
+        ranked = sorted(
+            (-word_dice(words, theirs), claim_id) for claim_id, (_, theirs) in forms.items()
         )
-        similar = [claim_id for score, claim_id in scored if -score >= SIMILAR][:MAX_LISTED]
+        scored = [
+            (score, claim_id) for score, claim_id in ranked if claim_id not in draft.distinct_from
+        ]
+        similar = [claim_id for score, claim_id in scored if -score >= SIMILAR]
+        checked = sum(-score >= SIMILAR for score, _ in ranked) - len(similar)
+        # 一度に全部見せる。先に渡された分と合わせて、次の呼び出しで distinct_from に渡せる件数まで
+        similar = similar[: max(0, MAX_ITEMS - checked)]
         if similar:
             raise refuse(
                 "similar_exists",
                 tr(
                     "同じ範囲に似た有効な主張がある。置き換えるなら replaces に、",
-                    "別のことを言っているなら distinct_from に、その id を入れる。",
+                    "別のことを言っているなら distinct_from に、下に並ぶ id を全部入れる。",
                     "同じ内容を確かめ直したのなら recheck を使う",
                 ),
                 content=[headline(claim) for claim in self._store.claims(similar)],
