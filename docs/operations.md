@@ -268,7 +268,7 @@ If you started with `relkb setup`, first remove the settings it added. What you 
 RELKB_LANG=en relkb setup --undo
 ```
 
-Unless it tells you to run it again, remove relkb next. After that, you can no longer run `--undo`.
+If it fails partway, fix the cause and run it again. If it lists something that stays, remove that as shown; you can run the command again to see the list. Then remove relkb. After that, you can no longer run `--undo`.
 
 ```bash
 uv tool uninstall relkb
