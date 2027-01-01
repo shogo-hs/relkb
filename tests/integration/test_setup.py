@@ -178,6 +178,7 @@ class Machine:
         self.break_("")
         for name in [n for n in os.environ if n.startswith(("RELKB_", "CLAUDE_CONFIG_DIR"))]:
             monkeypatch.delenv(name)
+        monkeypatch.setenv("RELKB_LANG", "ja")
         monkeypatch.setenv("HOME", str(root))
         monkeypatch.setenv("PATH", f"{self.fake}:/usr/bin:/bin")
         self.on("linux")
@@ -391,8 +392,46 @@ def test_setup_continues_where_it_stopped(step: str, machine: Machine) -> None:
 
 
 @BOTH
+def test_setup_without_the_language_setting_is_in_english(
+    platform: str, name: str, machine: Machine
+) -> None:
+    machine.on(platform)
+    machine.patch.delenv("RELKB_LANG")
+
+    assert machine.run() == 0
+
+    out, err = machine.capsys.readouterr()
+    guide = machine.guide.read_text()
+    assert "Make these changes? [y/N]" in out
+    assert "Before researching something" in guide
+    assert not re.search("[ぁ-んァ-ヶ一-龠]", out + err + guide)
+    assert re.search(ENGLISH, (machine.root / name).read_text())
+
+
+@pytest.mark.parametrize(
+    ("lang", "shown"),
+    [("ja", "保存先（"), ("en", "There is no store")],
+)
+def test_other_commands_keep_the_language_setup_ran_with(
+    lang: str, shown: str, machine: Machine
+) -> None:
+    machine.patch.setenv("RELKB_LANG", lang)
+    assert machine.run() == 0
+    machine.patch.delenv("RELKB_LANG")
+    machine.capsys.readouterr()
+
+    assert main(["read"]) == 1
+
+    assert shown in machine.capsys.readouterr().err
+    # 設定があれば、控えより優先する
+    machine.patch.setenv("RELKB_LANG", "en" if lang == "ja" else "ja")
+    assert main(["read"]) == 1
+    assert shown not in machine.capsys.readouterr().err
+
+
+@BOTH
 def test_undo_then_setup_switches_to_english(platform: str, name: str, machine: Machine) -> None:
-    # README.en.md の、英語の設定を付け忘れた人の手順
+    # README.md の、前の版の setup で日本語になった人の手順
     machine.on(platform)
     assert machine.run() == 0
     assert "調べ物を始める前に" in machine.guide.read_text()

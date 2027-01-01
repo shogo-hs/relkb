@@ -1,6 +1,6 @@
 # Use relkb from the command line
 
-[日本語](cli.ja.md) | [README](../README.en.md) | [Running relkb](operations.md)
+[日本語](cli.ja.md) | [README](../README.md) | [Running relkb](operations.md)
 
 Every tool that your agent can call over MCP is also a command. You do not need to run a server, so this also works in scripts, and on a computer where you cannot add MCP servers, such as one that your company manages. The checks, error messages, replies, and call log are the same as over MCP ([ADR 0027](adr/0027-call-tools-from-the-command-line.md)).
 
@@ -10,11 +10,10 @@ Every tool that your agent can call over MCP is also a command. You do not need 
 
    ```bash
    uv tool install git+https://github.com/shogo-hs/relkb
-   export RELKB_LANG=en
    relkb skills ~/.claude/skills
    ```
 
-   relkb's messages and skills are in Japanese by default. Add `export RELKB_LANG=en` to your shell's startup file too, such as `~/.bashrc`, so that the commands your agent runs are in English. Without it, your agent may write its claims in Japanese too.
+   relkb's messages and skills are in English. To use Japanese, follow [the Japanese page](cli.ja.md).
 
 2. Tell your agent to use the commands. For Claude Code, add this to `~/.claude/CLAUDE.md`, together with the three items from [Set it up by hand](operations.md#set-it-up-by-hand):
 
