@@ -119,6 +119,7 @@ flowchart LR
 - **relkb reads the source itself.** It fetches the page, keeps the text, and checks the quote against it. If the quote is not on the page, the claim is not stored.
 - **Facts expire.** Each fact has the day it was last checked and a recheck interval. After that, search marks it `recheck due` until someone reads the source again.
 - **Marks follow every link.** When a claim is replaced or closed, the claims that rest on it are marked `basis closed`, and so are the claims that rest on those.
+- **Everything that needs review is in one list.** Ask your agent which decisions rest on something that changed, and relkb gives it [one list](docs/operations.md#see-every-decision-that-needs-review), with the old fact and the current one. Decisions with no linked reason, where relkb cannot tell, are listed separately.
 - **"It changed" is not "we were wrong".** A claim that changed keeps the dates it was true. A claim that was wrong from the start is closed as never true.
 - **Your decisions stand apart.** A decision that cites no person is marked `not confirmed by a person`.
 - **Only you can delete.** For a claim recorded by mistake, an agent can only propose deleting it. You approve that with a passkey.

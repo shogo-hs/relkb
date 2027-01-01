@@ -313,6 +313,30 @@ The output comes from your knowledge base, and some of it was copied from the we
 
 If an agent writes the queries, install relate's own skill with `relate skill install`. The `relate` command is not part of relkb. relate is new, and models that write queries from memory often use syntax that it does not accept.
 
+### See every decision that needs review
+
+```bash
+relkb call search '{"needs_review": true}'
+```
+
+Your agent gets the same list from the same `search` tool with `needs_review`. Part of the reply (the data is an example):
+
+```text
+Claims that need review (a claim they rest on was closed): 2 in total
+Decisions to check by hand (no reason is linked, so relkb cannot tell whether one changed): 1 in total
+…
+c3 [decision] Ship the nightly sync without a request queue.
+   rested on (via c2): c1 [fact] The Acme API's free plan allows 100 requests per minute.
+   now: c5 [fact] The Acme API's free plan allows 60 requests per minute.
+…
+c4 [decision] Show auditors the log screen as it is.
+```
+
+- Claims that rest on a closed claim come first, and decisions come before the others. After them come the decisions with no linked basis. If the reason behind one of those changes, relkb cannot tell.
+- A claim leaves the list when your agent replaces it (`remember` with `replaces`) or confirms that it still holds (`recheck`). After a recheck, the reply still counts it as left out. Rechecking only the claim underneath does not take the decision off. If a linked basis changes again after that, the claim comes back. That includes indirect bases and the claims that replaced them. A decision with no linked basis does not come back after a recheck, even if its reason changes later. To keep track of it, replace it and link the fact behind it.
+- One reply has 8 claims. Raise `limit` up to 20, and read on with `offset`. If you narrow the list with `scope`, `kind`, or `query`, the reply says how many were left out.
+- relkb reads the time of a recheck from its call log. If you rebuild the store from `kb/` or from an export made without `--calls`, those times are gone, so the claims you had rechecked come back to the list.
+
 ### Ask about a past day
 
 A claim has two periods. `valid_from` and `valid_to` say when it was true in the world. `recorded_at` and `closed_at` say when relkb held it as current. So you can ask two different questions about the same day.

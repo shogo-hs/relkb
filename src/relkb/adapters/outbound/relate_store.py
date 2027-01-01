@@ -693,6 +693,17 @@ class RelateStore(RelateConnection):
         )
         return [(str(row["at"]), int(row["id"])) for row in rows]
 
+    def rechecked_at(self) -> dict[int, str]:
+        """再確認（recheck）した主張と、最後に再確認した日時を返す。呼び出しの記録から読む。
+
+        Returns:
+            主張の id から日時（`to_stamp` の形）への対応。再確認していない主張は入らない。
+        """
+        rows = self._rows(
+            "MATCH (k:Call {tool: 'recheck'})-[:WROTE]->(c:Claim) RETURN c.id AS id, max(k.at) AS at"
+        )
+        return {int(row["id"]): str(row["at"]) for row in rows}
+
     def lineage(self, claim_id: int) -> list[int]:
         """ある主張の置き換えの経緯を返す。
 

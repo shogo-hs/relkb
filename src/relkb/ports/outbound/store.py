@@ -203,6 +203,14 @@ class Store(Protocol):
         """
         ...
 
+    def rechecked_at(self) -> dict[int, str]:
+        """再確認（recheck）した主張と、最後に再確認した日時を返す。呼び出しの記録から読む。
+
+        Returns:
+            主張の id から日時（`to_stamp` の形）への対応。再確認していない主張は入らない。
+        """
+        ...
+
     def lineage(self, claim_id: int) -> list[int]:
         """ある主張の置き換えの経緯を返す。
 
