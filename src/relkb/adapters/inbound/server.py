@@ -60,6 +60,10 @@ if TYPE_CHECKING:
 HOST = "127.0.0.1"
 # 承認画面だけは、IPv6 のループバックでも同じポートで待ち受ける（Server.run）
 HOST_V6 = "::1"
+# MCP でつないだ相手にだけ、案内文のあとに足す。コマンドで使う相手には、handover.py の USAGE が読み方を示す
+OPEN_SKILLS = """\
+- skill:// で始まる場所は、このサーバーが MCP のリソースとして配る手引き。MCP のリソースを読むツール（Claude Code なら ReadMcpResourceTool）に、\
+サーバーの名前と場所を渡して読む。スキルを呼ぶツールで「無い」と返っても、こちらで読める。"""
 # サーバーが配る手順書（スキル）のフォルダ。中は言語ごと（en・ja）に分かれる。開発に使う .agents/skills とは別で、パッケージに入って配られる
 SKILLS = Path(__file__).parent / "skills"
 # 合言葉が違う要求を断る前に読み捨てる本体の上限と、待つ秒数。ふつうの大きさの要求には 401 がそのまま届き、
@@ -651,7 +655,8 @@ def build_mcp(kb: KnowledgeBase, clock: Clock, fetches: Fetches) -> FastMCP:
     Returns:
         MCP のサーバー（まだ外には出していない）。
     """
-    mcp = new_mcp("relkb", tr(INSTRUCTIONS), kb, clock, _tools(kb, fetches))
+    guide = f"{tr(INSTRUCTIONS)}\n{tr(OPEN_SKILLS)}"
+    mcp = new_mcp("relkb", guide, kb, clock, _tools(kb, fetches))
     # 主張の書き方の手順書を、MCP の Skills の拡張（io.modelcontextprotocol/skills）で配る（ADR 0016）
     mcp.add_provider(SkillsDirectoryProvider(skills_folder()))
     return mcp

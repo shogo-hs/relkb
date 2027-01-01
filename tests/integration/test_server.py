@@ -436,7 +436,7 @@ def test_the_server_tells_the_agent_to_search_first(running: Running) -> None:
             return client.instructions, sorted(tool.name for tool in await client.list_tools())
 
     instructions, tools = asyncio.run(run())
-    assert instructions == INSTRUCTIONS
+    assert (instructions or "").startswith(INSTRUCTIONS)
     assert tools == [
         "decide_procedure",
         "edit_doc",
@@ -500,6 +500,27 @@ def test_the_server_offers_the_skills_and_points_to_them(running: Running, home:
         )
         for skill in skills
     ]
+
+
+def test_the_server_says_how_to_open_its_skills(
+    running: Running, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async def run() -> str:
+        async with Client(running.url, auth=running.token) as client:
+            return client.instructions or ""
+
+    # 場所だけを書くと、エージェントは自分のスキルとして呼び、「無い」と返って読まずに書く
+    instructions = asyncio.run(run())
+    lines = [line for line in instructions.splitlines() if "MCP のリソース" in line]
+    assert [line.split("。")[0] for line in lines] == [
+        "- skill:// で始まる場所は、このサーバーが MCP のリソースとして配る手引き"
+    ]
+    assert "ReadMcpResourceTool" in lines[0]
+    # コマンドで使う相手は MCP のリソースを読めないので、コピーしたスキルだけを案内する
+    assert main(["tools"]) == 0
+    out = capsys.readouterr().out
+    assert "ReadMcpResourceTool" not in out
+    assert "あなたのスキルの置き場（.claude/skills など）にある" in out
 
 
 def _sha(path: Path) -> str:
