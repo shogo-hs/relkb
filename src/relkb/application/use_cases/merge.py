@@ -2,8 +2,9 @@
 
 足す先に今ある主張は、1 件も変えない（置き換えない・閉じない・出所も足さない）。元で変わった・閉じた主張は、挙げるだけに
 する。番号は保存先ごとの連番なので、渡された番号は使わず、同じ主張かは範囲と本文が同じかで見る。覚えるのは remember を
-通すので、決まりの検査・呼び出しの記録・書き出しは、エージェントが覚えたときと同じになる。途中で止まっても、もう一度流せば
-続きから足される。
+通すので、決まりの検査と呼び出しの記録は、エージェントが覚えたときと同じになる。テキストの書き出しは、終わりに 1 回だけ
+行う（1 件ごとに書き出して git にコミットすると、待ち時間の大半になる）。途中で止まっても、次に開いたときに書き出しがそろい、
+もう一度流せば続きから足される。
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -44,6 +45,8 @@ class Merged:
     changed: list[str] = field(default_factory=list)
     # 断られたもの。人が決める
     refused: list[str] = field(default_factory=list)
+    # 書き出しに失敗したときの 1 行。足したことは変わらない
+    warnings: list[str] = field(default_factory=list)
 
 
 class MergeClaims:
@@ -71,6 +74,8 @@ class MergeClaims:
         self._docs = docs
         self._publisher = publisher
         self._clock = clock
+        # 置いたまとめのうち、まだ書き出しに写していないもの
+        self._unpublished: dict[int, str] = {}
 
     def __call__(self, snapshot: Snapshot, originals: DocReader) -> Merged:
         """渡された中身のうち、足す先に無い有効な主張を足す。
@@ -89,16 +94,59 @@ class MergeClaims:
         problems = snapshot_problems(snapshot, self._clock().date())
         if problems:
             raise ImportRefusedError(problems)
-        claims = {claim.id: claim for claim in snapshot.claims}
         mine = self._store.snapshot(with_calls=False).claims
         # 足す先の有効な主張と、閉じたものも含めた主張
         opened = {_key(c): c.id for c in mine if c.closed_at is None}
         known = {_key(c) for c in mine}
+        before = {normalize_name(e.name) for e in self._store.entities()}
+        result = Merged()
+        try:
+            self._add_all(snapshot, originals, opened, known, result)
+        finally:
+            # 途中で失敗しても、足せた分は書き出す
+            self._publish(result)
+        result.entities = [
+            e.name for e in self._store.entities() if normalize_name(e.name) not in before
+        ]
+        return result
+
+    def _publish(self, result: Merged) -> None:
+        """足した主張と置いたまとめを、まとめて書き出す。
+
+        Args:
+            result: 結果。失敗したときの 1 行を書き足す。
+        """
+        message = f"merge {result.added} claims"
+        notes, self._unpublished = self._unpublished, {}
+        warnings = [
+            self._publisher.publish_docs(notes, message) if notes else None,
+            self._publisher.publish(self._store.snapshot(with_calls=False), message)
+            if result.added
+            else None,
+        ]
+        result.warnings += [warning for warning in warnings if warning]
+
+    def _add_all(
+        self,
+        snapshot: Snapshot,
+        originals: DocReader,
+        opened: dict[Key, int],
+        known: set[Key],
+        result: Merged,
+    ) -> None:
+        """足す先に無い主張を足し、元と違うものを挙げる。
+
+        Args:
+            snapshot: 渡された中身。
+            originals: 渡された文書。
+            opened: 足す先の有効な主張。足したら書き足す。
+            known: 足す先の、閉じたものも含めた主張。
+            result: 結果。書き足す。
+        """
+        claims = {claim.id: claim for claim in snapshot.claims}
         # 元で有効な主張（前に閉じた同じ本文の主張があっても、そちらで扱う）
         current = {_key(c) for c in snapshot.claims if c.closed_at is None}
-        before = {normalize_name(e.name) for e in self._store.entities()}
         older = {claim.supersedes for claim in snapshot.claims}
-        result = Merged()
         for head in snapshot.claims:
             if head.id in older:
                 continue
@@ -119,10 +167,6 @@ class MergeClaims:
                 head, claims, snapshot, originals, opened, result
             ):
                 result.added += 1
-        result.entities = [
-            e.name for e in self._store.entities() if normalize_name(e.name) not in before
-        ]
-        return result
 
     def _add(
         self,
@@ -169,7 +213,7 @@ class MergeClaims:
             # 根拠の無い推論は remember が断る（ADR 0035）。足す側で取れる手を、merge の言葉で挙げる
             result.refused.append(tr(t"元の {headline(claim)}\n  {_no_basis(claim, claims)}"))
             return False
-        reply = self._remember(CALLER, request, check_originals=False)
+        reply = self._remember(CALLER, request, check_originals=False, publish=False)
         if not reply.ok:
             result.refused.append(tr(t"元の {headline(claim)}\n  足す先の返事: {reply.text}"))
             return False
@@ -231,7 +275,7 @@ class MergeClaims:
             valid_from=claim.valid_from,
             recheck_days=claim.recheck_days,
             based_on=based_on,
-            distinct_from=[f"c{n}" for n in sorted(distinct)[:MAX_ITEMS]],
+            distinct_from=[f"c{n}" for n in sorted(distinct)],
         )
 
     def _about(self, entity: Entity) -> str | dict[str, str]:
@@ -328,7 +372,7 @@ class MergeClaims:
         return self._create(meta, body)
 
     def _create(self, meta: DocMeta, body: str) -> int:
-        """文書を足す先の新しい番号で置く。取得元は、置くときと引くときで同じ形にそろえる。まとめは書き出しにも写す。
+        """文書を足す先の新しい番号で置く。取得元は、置くときと引くときで同じ形にそろえる。まとめは、あとで書き出しにも写す。
 
         Args:
             meta: 渡された文書の欄。
@@ -347,7 +391,7 @@ class MergeClaims:
         )
         text = self._docs.file_text(made.id)
         if made.kind == "note" and text is not None:
-            self._publisher.publish_doc(made.id, text, f"merge d{made.id}")
+            self._unpublished[made.id] = text
         return made.id
 
 

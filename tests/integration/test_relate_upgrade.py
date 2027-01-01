@@ -6,11 +6,13 @@
 import shutil
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import pytest
 import relate
 
 from relkb.adapters.home import Home, KnowledgeBase, _probe, open_knowledge_base
+from relkb.adapters.outbound import relate_store
 from relkb.adapters.outbound.kb_folder import read_snapshot
 from relkb.adapters.outbound.relate_ops_store import RelateOpsStore
 from relkb.adapters.outbound.relate_store import (
@@ -183,6 +185,51 @@ def test_words_split_by_an_old_rule_are_split_again(
         }
         assert kb.store.search_text(search_terms("café"), 10) == [1]
         assert kb.store.search_text(search_terms("Muller"), 10) == [1]
+    finally:
+        kb.close()
+
+
+@pytest.mark.parametrize("column", ["text_index", "terms"])
+def test_a_reindex_stopped_between_batches_is_done_over(
+    home: Home, clock: FakeClock, monkeypatch: pytest.MonkeyPatch, column: str
+) -> None:
+    kb = open_knowledge_base(home, clock)
+    for number in range(1, 6):
+        assert kb.remember(CALLER, fact(f"Shelf{number} holds café{number} cups")).ok
+    before = index_copies(kb)
+    kb.close()
+    conn = relate.connect(str(home.store))
+    conn.execute("MATCH (c:Claim) SET c.text_index = 'old', c.terms = 'old'")
+    conn.execute("MATCH (m:Meta) REMOVE m.terms_version")
+    conn.close()
+    # 1 件ずつ確定させ、2 件目まで入れたところで落とす
+    monkeypatch.setattr(relate_store, "_BATCH", 1)
+    rows = RelateStore._rows
+    written: list[str] = []
+
+    def stop(self: RelateStore, query: str, **params: object) -> list[dict[str, Any]]:
+        if f"SET {'c' if column == 'text_index' else 'n'}.{column} = row." in query:
+            if len(written) == 2:
+                self.close()
+                raise RuntimeError
+            written.append(query)
+        return rows(self, query, **params)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(RelateStore, "_rows", stop)
+        with pytest.raises(RuntimeError):
+            RelateStore(home.store)
+    half = RelateStore(home.store, read_only=True)
+    assert half.query(f"MATCH (c:Claim) WHERE c.{column} = 'old' RETURN count(c) AS n") == [
+        {"n": 3}
+    ]
+    half.close()
+
+    kb = open_knowledge_base(home, clock)
+    try:
+        assert index_copies(kb) == before
+        for number in range(1, 6):
+            assert kb.store.search_text(search_terms(f"café{number}"), 10) == [number]
     finally:
         kb.close()
 

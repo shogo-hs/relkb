@@ -57,3 +57,8 @@ Architecture decision records, written in Japanese. If you need one in English, 
 - [0041: 返事・画面・スキルを英語と日本語で出し、日本語の文を鍵にして英訳の表を引く](./0041-speak-english-and-japanese-from-one-catalog.md) - 承認済み(accepted)
 - [0042: リリースの前に、前の版からの変更分の変異を最後まで流す](./0042-run-all-changed-mutants-before-a-release.md) - 承認済み(accepted)
 - [0043: 始めるための設定を、確かめてから 1 つのコマンドで済ませ、足した物だけを元に戻せるようにする](./0043-set-up-with-one-command-that-asks-first.md) - 承認済み(accepted)
+- [0044: MCP クライアントが標準入出力で relkb を起動し、1 つのサーバーを分け合えるようにする](./0044-let-mcp-clients-start-relkb-over-stdio.md) - 承認済み(accepted)
+- [0045: 見直しが要る主張と、見直しが要るかを調べられない決定を、search の needs_review で全部挙げる](./0045-list-everything-that-needs-review.md) - 承認済み(accepted)
+- [0046: PyPI と MCP の公式の一覧に載せるための、README と server.json の形を決める](./0046-publish-to-pypi-and-the-mcp-registry.md) - 承認済み(accepted)
+- [0047: リリースを作ると確かめてから止まり、人が承認したら PyPI と公式の一覧に載せる](./0047-publish-after-a-person-approves.md) - 承認済み(accepted)
+- [0048: 覚えた日で絞った主張を、話題ごとの件数と一緒に、search の since・until で全部並べる](./0048-list-claims-by-the-day-they-were-remembered.md) - 承認済み(accepted)

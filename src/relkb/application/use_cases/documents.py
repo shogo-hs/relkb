@@ -117,7 +117,7 @@ class WriteDoc:
         warning = None
         text = self._docs.file_text(meta.id)
         if meta.kind == "note" and text is not None:
-            warning = self._publisher.publish_doc(meta.id, text, f"write_doc d{meta.id}")
+            warning = self._publisher.publish_docs({meta.id: text}, f"write_doc d{meta.id}")
         locator = doc_locator(meta.id)
         lines = [
             tr(
@@ -343,7 +343,7 @@ class EditDoc:
         warning = (
             None
             if text is None
-            else self._publisher.publish_doc(meta.id, text, f"edit_doc d{meta.id}")
+            else self._publisher.publish_docs({meta.id: text}, f"edit_doc d{meta.id}")
         )
         return Reply(ok=True, text="\n".join(reply + ([warning] if warning else [])))
 

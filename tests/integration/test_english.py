@@ -5,6 +5,7 @@ import json
 import re
 from collections.abc import Iterator
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -228,12 +229,25 @@ def test_the_approval_page_is_in_english(home: Home, clock: FakeClock) -> None:
     assert [page for page in pages if JAPANESE.search(page)] == []
 
 
-def test_without_the_setting_the_command_speaks_japanese(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    "record", [None, "broken", "[]", "{}", '{"lang": ["ja"]}', '{"lang": "fr"}']
+)
+def test_without_the_setting_the_command_speaks_english(
+    record: str | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.delenv("RELKB_LANG")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    # setup の控えが無くても、読めなくても、英語で動く
+    if record is not None:
+        (tmp_path / ".config").mkdir()
+        (tmp_path / ".config/relkb-setup.json").write_text(record)
 
     with pytest.raises(SystemExit):
         main(["--help"])
 
-    assert "エージェントと人が使う、グラフ構造のナレッジベース" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "A graph knowledge base" in out
+    assert JAPANESE.search(out) is None

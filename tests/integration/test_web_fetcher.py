@@ -1063,15 +1063,46 @@ def test_source_line_wraps_are_spaces_and_blocks_are_lines(site: Site) -> None:
         "first item",
         "second",
         "after",
-        # pre の中の改行は、色分けの要素が閉じたあとも残す（字下げは今までどおり空白 1 つ）
+        # pre の中の改行と字下げは、色分けの要素が閉じたあとも残す
         "def f():",
-        " return 1",
+        "    return 1",
         "",
         "f()",
         "",
         "The end.",
         "",
         TEXT,
+    ]
+
+
+def test_spaces_inside_pre_stay_as_they_are_on_the_screen(site: Site) -> None:
+    code = "NAME      READY   \nweb-1     1/1\n   \n\n\tindented\n\u3000全角"
+    site.routes["/"] = html(f"<p>{TEXT}</p><pre>{code}   </pre><p>a   b\n   c</p>")
+    fetcher, _ = make(site)
+    assert fetcher.fetch("http://example.org/").text.split("\n") == [
+        TEXT,
+        # 字でそろえた列は残し、画面で見えない行末の空白と、空白だけの行は落とす
+        "NAME      READY",
+        "web-1     1/1",
+        "",
+        "\tindented",
+        "\u3000全角",
+        "a b c",
+    ]
+
+
+@pytest.mark.parametrize("empty", ["<li></li>", "<li><span></span></li>", "<li>"])
+def test_an_empty_list_item_inside_pre_is_a_blank_line(site: Site, empty: str) -> None:
+    lines = f"<li>def a():</li><li>    return 1</li>{empty}<li>def b():</li><li>    return 2</li>"
+    site.routes["/"] = html(f"<p>{TEXT}</p><pre><ol>{lines}</ol></pre>")
+    fetcher, _ = make(site)
+    assert fetcher.fetch("http://example.org/").text.split("\n") == [
+        TEXT,
+        "def a():",
+        "    return 1",
+        "",
+        "def b():",
+        "    return 2",
     ]
 
 

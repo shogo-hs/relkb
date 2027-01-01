@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, fields
 from operator import attrgetter
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import relate
 
@@ -49,6 +49,8 @@ _NOT_ADOPTED = "still carries the legacy"
 
 # 全文索引の欄（terms）の作り方の版。語の区切り方やそろえ方（tokenize の index_tokens・stem）、置き換え方を変えたら上げる
 TERMS_VERSION = 3
+# 1 回の文で書く量（文字の数）の目安。relate は 1 回の確定で書ける量を 256 MB までにしている（1.7.0 で実測）
+_BATCH = 4_000_000
 # この語数までは、当たりの割合を relate の中で数える方が、欄を取り出して数えるより速い（約 6,000 件の主張で実測）
 _FEW_TERMS = 40
 
@@ -122,6 +124,8 @@ _CREATE = {
     "RETURNED": _PAIR.format(a="Call", b="Claim") + "CREATE (a)-[:RETURNED]->(b)",
     "WROTE": _PAIR.format(a="Call", b="Claim") + "CREATE (a)-[:WROTE]->(b)",
 }
+# 主張から出る関係。書くと、その主張（行の a）の中身が変わる
+_FROM_CLAIM = ("ABOUT", "CITES", "BASED_ON", "SUPERSEDES")
 # 提案の欄のうち、番号のリストで持つもの
 _PROPOSAL_LISTS = ("claims", "docs", "carried_docs", "kept_claims", "kept_docs")
 _CLAIM_PROPERTIES = (
@@ -247,6 +251,28 @@ class RelateConnection:
         """
         return [dict(row) for row in self._conn.execute(query, params).data()]
 
+    def _write(self, query: str, rows: Sequence[Mapping[str, object]]) -> None:
+        """行のリストを、1 回に書く量（_BATCH）ごとに分けて書く。行が無ければ何もしない。
+
+        トランザクションの外で呼ぶと、分けたひとまとまりごとに確定する（全部を一度に確定すると、件数の多い
+        保存先で relate の上限を超える）。
+
+        Args:
+            query: `UNWIND $rows AS row` で始まる Cypher の文。
+            rows: 渡す行。
+        """
+        batch: list[Mapping[str, object]] = []
+        size = 0
+        for row in rows:
+            batch.append(row)
+            # ノードや関係そのものの分は、1 行 100 字とみなす
+            size += 100 + sum(len(str(value)) for value in row.values())
+            if size >= _BATCH:
+                self._rows(query, rows=batch)
+                batch, size = [], 0
+        if batch:
+            self._rows(query, rows=batch)
+
     @contextmanager
     def _transaction(self) -> Iterator[None]:
         """中の書き込みを、全部入るか、どれも入らないかにする。
@@ -280,9 +306,9 @@ class RelateConnection:
             f"MATCH (n:{label}) WHERE n.{source} IS NOT NULL {missing}"
             f"RETURN n.id AS id, n.{source} AS text"
         )
-        self._rows(
+        self._write(
             f"UNWIND $rows AS row MATCH (n:{label} {{id: row.id}}) SET n.terms = row.terms",
-            rows=[{"id": row["id"], "terms": index_terms(row["text"])} for row in rows],
+            [{"id": row["id"], "terms": index_terms(row["text"])} for row in rows],
         )
         if not missing:
             self._rows("MATCH (m:Meta) SET m.terms_version = $version", version=TERMS_VERSION)
@@ -313,15 +339,46 @@ class RelateStore(RelateConnection):
     SCHEMA = _SCHEMA
     FULLTEXT = ("Claim", "text_index")
 
+    def __init__(self, path: Path, *, read_only: bool = False) -> None:
+        """保存先を開く。
+
+        Args:
+            path: 保存先のフォルダ。無ければ作られる。
+            read_only: 真なら読み取り専用で開く。
+
+        Raises:
+            StoreLockedError: ほかのプロセスが書き込み用に開いているとき。
+            StoreNotAdoptedError: 前の版の印のままの保存先を、読み取り専用で開こうとしたとき。
+        """
+        super().__init__(path, read_only=read_only)
+        # 前の snapshot で読んだ主張。書き込みのたびに全件を読み直さないために持つ。書き込むのはこの接続だけなので
+        # （ADR 0003）、書き換えた主張だけを外せば（_create・_close）、残りは保存先と同じ。読み取り専用なら、横で
+        # ほかのプロセスが書き換えるので持たない
+        self._kept: dict[int, Claim] | None = None if read_only else {}
+
+    @contextmanager
+    def _transaction(self) -> Iterator[None]:
+        """書き込みを束ね、この中で書く呼び出しの記録（_write_call。1 つまで）の番号を最初に決める。
+
+        トランザクションの中で何かを書いたあとは、relate が番号の索引を使わずに記録を全部たどる（1.7.0 で実測。
+        約 37,000 件で 70 ms）。
+
+        Yields:
+            何も渡さない。
+        """
+        with super()._transaction():
+            self._call_id = self._next_id("Call")
+            yield
+
     def _resplit(self) -> None:
         """主張の語の並びを、本文と対象の名前から作り直す。"""
         rows = self._rows(
             "MATCH (c:Claim) OPTIONAL MATCH (c)-[:ABOUT]->(e:Entity) "
             "RETURN c.id AS id, c.text AS text, collect(e.name) AS names, collect(e.aliases) AS aliases"
         )
-        self._rows(
+        self._write(
             "UNWIND $rows AS row MATCH (c:Claim {id: row.id}) SET c.text_index = row.text",
-            rows=[
+            [
                 {
                     "id": row["id"],
                     "text": index_text(
@@ -635,6 +692,17 @@ class RelateStore(RelateConnection):
             limit=limit,
         )
         return [(str(row["at"]), int(row["id"])) for row in rows]
+
+    def rechecked_at(self) -> dict[int, str]:
+        """再確認（recheck）した主張と、最後に再確認した日時を返す。呼び出しの記録から読む。
+
+        Returns:
+            主張の id から日時（`to_stamp` の形）への対応。再確認していない主張は入らない。
+        """
+        rows = self._rows(
+            "MATCH (k:Call {tool: 'recheck'})-[:WROTE]->(c:Claim) RETURN c.id AS id, max(k.at) AS at"
+        )
+        return {int(row["id"]): str(row["at"]) for row in rows}
 
     def lineage(self, claim_id: int) -> list[int]:
         """ある主張の置き換えの経緯を返す。
@@ -1097,69 +1165,96 @@ class RelateStore(RelateConnection):
             for row in self._rows("MATCH (s:Source) RETURN s.id AS id, s.locator AS locator")
         ]
         return Snapshot(
-            claims=tuple(self._claims()),
+            claims=tuple(self._all_claims()),
             entities=tuple(self.entities()),
             sources=tuple(sorted(sources, key=lambda source: source.id)),
             calls=tuple(self._calls()) if with_calls else (),
             tombstones=tuple(self.tombstones()),
         )
 
+    def _all_claims(self) -> list[Claim]:
+        """主張を全部返す。前に読んでから書き換えていない主張は、読み直さない。
+
+        Returns:
+            id の小さい順の主張。
+        """
+        if not self._kept:
+            claims = self._claims()
+        else:
+            # どの主張があるかは毎回保存先に聞く。足した分・消した分・取り消した書き込みの分が、覚え違いにならない
+            ids = [int(row["id"]) for row in self._rows("MATCH (c:Claim) RETURN c.id AS id")]
+            changed = {c.id: c for c in self._claims([i for i in ids if i not in self._kept])}
+            claims = [changed.get(i) or self._kept[i] for i in sorted(ids)]
+        if self._kept is not None:
+            self._kept = {claim.id: claim for claim in claims}
+        return claims
+
+    def _forget(self, claim_id: object) -> None:
+        """書き換える主張を、次の snapshot で読み直すようにする。書き出しに載る欄か関係を書き換える所で必ず呼ぶ。
+
+        Args:
+            claim_id: 書き換える主張の id。
+        """
+        if self._kept:
+            self._kept.pop(cast("int", claim_id), None)
+
     def load(self, snapshot: Snapshot, text_index: Mapping[int, str]) -> None:
         """空の保存先に、中身をまとめて入れる。id は渡された値をそのまま使う。
 
-        呼び出しの記録のエージェントの名前と query は、上限で切って入れる。
+        呼び出しの記録のエージェントの名前と query は、上限で切って入れる。何回かに分けて確定するので、途中で
+        落ちると一部だけが残る。
 
         Args:
             snapshot: 入れる中身。
             text_index: 主張の id から、全文検索用のコピーへの対応。
         """
         claims = snapshot.claims
-        with self._transaction():
-            self._create(
-                "Claim",
-                [
-                    {
-                        **{name: getattr(claim, name) for name in _CLAIM_PROPERTIES},
-                        "text_index": text_index[claim.id],
-                        "terms": index_terms(text_index[claim.id]),
-                    }
-                    for claim in claims
-                ],
-            )
-            self._create("Entity", [asdict(entity) for entity in snapshot.entities])
-            self._create("Source", [asdict(source) for source in snapshot.sources])
-            self._create(
-                "ABOUT",
-                [
-                    {"a": c.id, "b": entity, "pos": i}
-                    for c in claims
-                    for i, entity in enumerate(c.about)
-                ],
-            )
-            self._create(
-                "CITES",
-                [
-                    {"a": c.id, "b": cite.source, "quote": cite.quote, "at": cite.at}
-                    for c in claims
-                    for cite in c.cites
-                ],
-            )
-            self._create(
-                "BASED_ON",
-                [{"a": c.id, "b": b.claim, "effect": b.effect} for c in claims for b in c.based_on],
-            )
-            self._create(
-                "SUPERSEDES",
-                [{"a": c.id, "b": c.supersedes} for c in claims if c.supersedes is not None],
-            )
-            for call in snapshot.calls:
-                # 手で書いた calls.jsonl の長い値も、ツールの呼び出しと同じく切って入れる
-                properties = asdict(clipped(call))
-                returned, wrote = properties.pop("returned"), properties.pop("wrote")
-                self._create("Call", [properties])
-                self._create("RETURNED", [{"a": call.id, "b": claim} for claim in returned])
-                self._create("WROTE", [{"a": call.id, "b": claim} for claim in wrote])
-            self._create("Tombstone", [asdict(t) for t in snapshot.tombstones])
+        self._create(
+            "Claim",
+            [
+                {
+                    **{name: getattr(claim, name) for name in _CLAIM_PROPERTIES},
+                    "text_index": text_index[claim.id],
+                    "terms": index_terms(text_index[claim.id]),
+                }
+                for claim in claims
+            ],
+        )
+        self._create("Entity", [asdict(entity) for entity in snapshot.entities])
+        self._create("Source", [asdict(source) for source in snapshot.sources])
+        self._create(
+            "ABOUT",
+            [
+                {"a": c.id, "b": entity, "pos": i}
+                for c in claims
+                for i, entity in enumerate(c.about)
+            ],
+        )
+        self._create(
+            "CITES",
+            [
+                {"a": c.id, "b": cite.source, "quote": cite.quote, "at": cite.at}
+                for c in claims
+                for cite in c.cites
+            ],
+        )
+        self._create(
+            "BASED_ON",
+            [{"a": c.id, "b": b.claim, "effect": b.effect} for c in claims for b in c.based_on],
+        )
+        self._create(
+            "SUPERSEDES",
+            [{"a": c.id, "b": c.supersedes} for c in claims if c.supersedes is not None],
+        )
+        # 手で書いた calls.jsonl の長い値も、ツールの呼び出しと同じく切って入れる
+        calls = [clipped(call) for call in snapshot.calls]
+        links = ("returned", "wrote")
+        self._create(
+            "Call", [{k: v for k, v in asdict(c).items() if k not in links} for c in calls]
+        )
+        self._create("RETURNED", [{"a": c.id, "b": claim} for c in calls for claim in c.returned])
+        self._create("WROTE", [{"a": c.id, "b": claim} for c in calls for claim in c.wrote])
+        self._create("Tombstone", [asdict(t) for t in snapshot.tombstones])
 
     def _create(self, what: str, rows: Sequence[Mapping[str, object]]) -> None:
         """ノードか関係を、行の数だけ作る。
@@ -1168,11 +1263,13 @@ class RelateStore(RelateConnection):
             what: ノードのラベルか、関係の種類。
             rows: 作るものの値。値が None の欄は書かない（relate では「無い」と同じ）。
         """
-        if rows:
-            self._rows(
-                _CREATE[what],
-                rows=[{k: v for k, v in row.items() if v is not None} for row in rows],
-            )
+        if what in _FROM_CLAIM:
+            for row in rows:
+                self._forget(row["a"])
+        self._write(
+            _CREATE[what],
+            [{k: v for k, v in row.items() if v is not None} for row in rows],
+        )
 
     def _close(self, claim_id: int, *, at: str, reason: str | None, valid_to: str | None) -> None:
         """主張を閉じる。トランザクションの中で呼ぶ。
@@ -1183,6 +1280,7 @@ class RelateStore(RelateConnection):
             reason: 閉じた理由。
             valid_to: 正しくなくなった日。
         """
+        self._forget(claim_id)
         self._rows(
             "MATCH (o:Claim {id: $id}) "
             "SET o.closed_at = $at, o.close_reason = $reason, o.valid_to = $valid_to",
@@ -1236,7 +1334,7 @@ class RelateStore(RelateConnection):
             returned: 返した主張の id。
             wrote: 書いた主張の id。
         """
-        call_id = self._next_id("Call")
+        call_id = self._call_id
         self._create("Call", [{"id": call_id, **asdict(clipped(call))}])
         self._create("RETURNED", [{"a": call_id, "b": claim} for claim in returned])
         self._create("WROTE", [{"a": call_id, "b": claim} for claim in wrote])

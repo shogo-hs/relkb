@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 import relate
 
-from relkb.adapters.home import Home
+from relkb.adapters.home import Home, KnowledgeBase, open_knowledge_base
 from relkb.adapters.inbound import local
 from relkb.adapters.inbound.cli import main
 from relkb.adapters.inbound.server import INSTRUCTIONS, Server
@@ -247,7 +247,9 @@ def test_tools_lists_the_guide_and_every_tool(capsys: pytest.CaptureFixture[str]
     assert re.findall(r"^## (\S+)$", out, re.MULTILINE) == TOOLS
     search = out.split("## search\n")[1].split("\n## ")[0]
     assert search.startswith("主張を探す。")
-    assert '"required": ["query"]}' in search
+    # 探す言葉は、見直しの一覧（needs_review）のときだけ省ける
+    assert '"required"' not in search
+    assert '"required": ["text", "kind", "sources"]}' in out
     # 引数の説明は \uXXXX に崩さず、日本語のまま出す（読む量が増えず、読める）
     assert '"description": "探す言葉。' in search
 
@@ -370,6 +372,37 @@ def test_nothing_is_sent_after_the_tool_replies(
     assert sent == ["tools/list", "tools/call"]
 
 
+def test_call_during_a_server_start_is_answered_once_it_is_ready(
+    home: Home, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # serve は止まるまで置き場を放さない。起動の途中に呼ばれたら、空くのではなく、受け付けが始まるのを待つ
+    monkeypatch.setattr("relkb.adapters.home.LOCK_WAIT_SECONDS", 15)
+    opening = threading.Event()
+
+    def slowly(*args: Any) -> KnowledgeBase:
+        opening.set()
+        time.sleep(1)
+        return open_knowledge_base(*args)
+
+    monkeypatch.setattr("relkb.adapters.inbound.server.open_knowledge_base", slowly)
+    server = Server(home, 0)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        assert opening.wait(30)
+        assert home.serving() is None
+        code = main(["call", "remember", REMEMBERED])
+        out, err = capsys.readouterr()
+        # 手元で開いたのではなく、動き続けている serve が答えた
+        assert (code, out, home.serving() is None) == (0, "c1 を覚えた\n", False)
+        assert "ほかの relkb がこの置き場を使っているので、空くのを 15 秒まで待つ\n" in err
+    finally:
+        server.stop()
+        thread.join(30)
+    # 待つあいだに何度も見に行っても、書き込みは 1 回だけ
+    assert logged(home) == [("relkb-cli", "remember", "ok")]
+
+
 def closed_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -399,14 +432,28 @@ def test_call_and_tools_go_through_a_running_server(
         assert "担当は佐藤さん" in out.split(INSTRUCTIONS)[0]
         assert re.findall(r"^## (\S+)$", out, re.MULTILINE) == TOOLS
         assert err == ""
+        # 断られたことも、標準エラーと終了コードで分かる
+        assert main(["call", "search", '{"query": 3}']) == 1
+        nothing, refused = capsys.readouterr()
+        assert nothing == ""
         # 止め始めたら、待ち受けを閉じる前にポートを消す（空いたポートを別のプロセスが取りうる）
         server.stop()
         assert port_after_closing(home, server.address[1]) is None
+    # serve が居ないときと、同じ文を返す
+    capsys.readouterr()
+    assert main(["call", "search", '{"query": 3}']) == 1
+    reply = capsys.readouterr().err
+    assert reply.startswith("rejected: bad_value\n")
+    assert refused.endswith(reply)
+    assert main(["tools"]) == 0
+    assert out.endswith(capsys.readouterr().out)
     assert main(["call", "search", '{"query": "佐藤"}']) == 0
     assert "担当は佐藤さん" in capsys.readouterr().out
     assert logged(home) == [
         ("relkb-cli", "remember", "ok"),
         ("relkb-cli", "search", "ok"),
+        ("relkb-cli", "search", "bad_value"),
+        ("relkb-cli", "search", "bad_value"),
         ("relkb-cli", "search", "ok"),
     ]
 

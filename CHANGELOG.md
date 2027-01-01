@@ -4,6 +4,42 @@ What changes for people who use relkb, by version. How versions are numbered is 
 
 Entries before 0.5.0 are in Japanese. Numbers such as #97 in them refer to the private repository where relkb was developed until 0.5.0.
 
+## 0.5.10 - 2027-01-01
+
+Unless the note about Japanese below applies to you, you do not need to change anything when you update from 0.5.9. The storage format is the same, and calls to the tools that worked before still work. This is the first version prepared for PyPI and the MCP Registry.
+
+**If you use relkb in Japanese without setting `RELKB_LANG`:** messages are now in English by default. Before you update, set `RELKB_LANG=ja` for both the server and your shell. If you started with `relkb setup`, you do not need to: relkb keeps the language you ran it with.<br>
+**言語の設定をせずに日本語で使っていた人へ:** 返事・画面・コマンドの文は、既定で英語になります。英語のままだと、エージェントが書く主張も英語になることがあります。日本語で使い続けるには、更新の前に、サーバーとシェルの両方に `RELKB_LANG=ja` を設定してください。`relkb setup` で始めた人は、そのときの言語のままなので、何もしなくてかまいません。
+
+- サーバー（Linux）: `~/.config/systemd/user/relkb.service` の `[Service]` の下に `Environment=RELKB_LANG=ja` を足し、`systemctl --user daemon-reload` を実行します。更新したあとの再起動で効きます。macOS は、[設定を変える](docs/operations.ja.md#設定を変える)のとおりです。
+- シェル: `~/.bashrc` などのシェルの設定ファイルに `export RELKB_LANG=ja` を足し、端末を開き直します。
+- `relkb skills` でスキルをコピーしているなら、そのあとでもう一度コピーします。
+
+### New
+
+- Your agent can list everything it saved in a period, newest first, with the number of claims on each topic. Ask for "an overview of what I saved recently" or "all recent decisions" and nothing is left out of the list; before, search returned only what happened to match. In `search`, this is `since` and `until`. A request without a period, such as "all decisions about relkb", still uses the ordinary search.
+- Your agent can list every decision that needs review in one call, with the fact that changed and the current one, followed by the decisions with no linked reason, where relkb cannot tell. In `search`, this is `needs_review`.
+- MCP clients that can run a local command can connect with `relkb mcp`. There is no service to register and no token to copy. It was tested with Claude Code and Codex on Linux; the settings for Cursor, VS Code, and Claude Desktop follow their documentation.
+- If only the store of operation records and procedures is damaged, searching and remembering keep working, and the procedures you adopted can be restored from an automatic copy.
+
+### Changed
+
+- Replies, pages, tool descriptions, skills, and command output are in English unless you set `RELKB_LANG=ja` (ADR 0041). You no longer need `RELKB_LANG=en`; leaving it set does no harm.
+- Every `relkb` command now uses the language you ran `relkb setup` with, unless `RELKB_LANG` is set. Before, only the server and `relkb setup` itself did.
+- The README on the first page is now in English. The Japanese one moved to [README.ja.md](README.ja.md).
+- With a running server, storing a claim takes less than half the CPU time (from 860 to 376 ms with about 6,700 claims), so other agents wait less. `relkb merge` is about three times faster on a large knowledge base (45 to 14 seconds for 40 claims, one run each), and it now makes one commit in `kb/` instead of one for each claim.
+- When your agent moves existing notes into relkb, smaller models now link more decisions to the facts they were made for, so those decisions are marked for review when a fact changes.
+
+### Fixed
+
+- Moving relkb to another machine by following the documentation no longer wipes what that machine had already stored. The copy stops if a data folder is there, and [the steps](docs/operations.md) show how to keep both.
+- `relkb import` can rebuild large knowledge bases, and can be run again if it stops partway.
+- Agents can store a new claim even when more than 20 existing claims are worded like it.
+- Code samples on web pages that relkb fetches keep their indentation. Pages you already fetched change only when you fetch them again with `refresh`.
+- `relkb call` and `relkb tools` no longer time out when you run them while the server is starting.
+- `relkb setup` and `relkb setup --undo` no longer stop because of an empty settings folder, and `--undo` keeps telling you what is left until everything is removed.
+- `relkb merge` names the claim that stopped it, even if many similar claims were already known to be distinct.
+
 ## 0.5.9 - 2026-12-31
 
 You do not need to change anything when you update from 0.5.8. The storage format and the tools' names and arguments are the same. If you already set relkb up by hand, keep that setup: `relkb setup` is only for first-time use.

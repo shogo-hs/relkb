@@ -1,14 +1,14 @@
 # Running relkb
 
-[日本語](operations.ja.md) | [README](../README.en.md) | [Use relkb from the command line](cli.md)
+[日本語](operations.ja.md) | [README](../README.md) | [Use relkb from the command line](cli.md)
 
-You do not need to read this from top to bottom. To get started, see the [README](../README.en.md#quick-start), and come back here when you need it.
+You do not need to read this from top to bottom. To get started, see the [README](../README.md#quick-start), and come back here when you need it.
 
 - [Set it up by hand](#set-it-up-by-hand)
 - [Keep it running](#keep-it-running)
 - [Update](#update)
 - [Back up, move, or uninstall](#back-up-move-or-uninstall)
-- [Read your data](#read-your-data), [ask about a past day](#ask-about-a-past-day)
+- [Read your data](#read-your-data), [see what was saved recently](#see-what-was-saved-recently), [ask about a past day](#ask-about-a-past-day)
 - [Connect from other machines](#connect-from-other-machines)
 - [Approve deletions](#approve-deletions)
 - [Documents and web pages](#documents-and-web-pages)
@@ -23,18 +23,18 @@ The examples assume that you installed relkb with `uv tool install` and kept the
 
 ## Set it up by hand
 
-These are the steps if you do not use `relkb setup` from the [README](../README.en.md#quick-start). `relkb setup` is for first-time use with the default port and data folder. It stops without changing anything, and points here, if it finds one of these:
+To connect an app without running a server yourself, see [Connect your app](connect.md). The steps below are for running the server yourself, if you do not use `relkb setup` from the [README](../README.md#quick-start). `relkb setup` is for first-time use with the default port and data folder. It stops without changing anything, and points here, if it finds one of these:
 
 - an environment variable starting with `RELKB_`, other than `RELKB_LANG`
 - a service file that you wrote, or that you edited after setup wrote it
 - a relkb connection in Claude Code that you added yourself, or changed after setup added it
 
-Also use these steps where a service cannot be registered, such as in a container.
+Where a service cannot be registered, such as in a container, use these steps or [Connect your app](connect.md).
 
 1. Start the server. It runs until you stop it.
 
    ```bash
-   RELKB_LANG=en relkb serve
+   relkb serve
    ```
 
 2. Leave the server running and connect your agent from another terminal on the same machine. For Claude Code:
@@ -71,7 +71,6 @@ Description=relkb
 
 [Service]
 ExecStart=$(uv tool dir --bin)/relkb serve
-Environment=RELKB_LANG=en
 Restart=on-failure
 RestartPreventExitStatus=1
 MemoryMax=768M
@@ -83,7 +82,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now relkb
 ```
 
-`$(uv tool dir --bin)` writes the full path of `relkb` into the file, because a service does not use your shell's `PATH`. `RELKB_LANG=en` makes replies and pages English; without it, they are in Japanese.
+`$(uv tool dir --bin)` writes the full path of `relkb` into the file, because a service does not use your shell's `PATH`.
 
 - See the log with `journalctl --user -u relkb -e`.
 - A user service stops when you log out. To keep it running, and to start it at boot, run `loginctl enable-linger` once.
@@ -101,8 +100,6 @@ cat > ~/Library/LaunchAgents/relkb.plist <<EOF
   <key>Label</key><string>relkb</string>
   <key>ProgramArguments</key>
   <array><string>$(uv tool dir --bin)/relkb</string><string>serve</string></array>
-  <key>EnvironmentVariables</key>
-  <dict><key>RELKB_LANG</key><string>en</string></dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>Crashed</key><true/></dict>
   <key>StandardErrorPath</key><string>$HOME/Library/Logs/relkb.log</string>
@@ -125,9 +122,39 @@ The log is `~/Library/Logs/relkb.log`. In the rest of this page, replace the `sy
 Settings are [environment variables](#environment-variables).
 
 - systemd: add a line such as `Environment=RELKB_PORT=8800` under `[Service]`, then run `systemctl --user daemon-reload` and restart relkb.
-- launchd: add a `<key>` and `<string>` pair to `EnvironmentVariables`, then stop and start relkb. A restart alone does not read the file again.
+- launchd: add the lines below after `</array>`, then stop and start relkb. A restart alone does not read the file again. If the file already has `EnvironmentVariables`, add only the `<key>` and `<string>` pair to it.
+
+  ```xml
+  <key>EnvironmentVariables</key>
+  <dict><key>RELKB_PORT</key><string>8800</string></dict>
+  ```
 
 The service does not see variables from your shell, and your shell does not see the ones in the service file. If you change `RELKB_HOME` or `RELKB_LANG`, set it in both places, so that commands such as `relkb read` use the same folder and language as the server.
+
+If you have no service, put the settings in the `env` of every app that runs [`relkb mcp`](connect.md) instead, then [restart relkb](#restart-relkb).
+
+### Restart relkb
+
+A running server keeps its old version and settings until it restarts. If you use both a service and apps that run [`relkb mcp`](connect.md), do both steps: the apps connect to the service, so opening them again does not restart it.
+
+1. If you have a service, run `systemctl --user restart relkb`. If you ran `relkb serve` by hand, press Ctrl-C and run it again.
+2. Close all the apps that run `relkb mcp`, then open them again. If you did not need step 1, check that relkb has stopped (step 3 of [Stop relkb](#stop-relkb)) before you open them. If you open an app too soon, it connects to the old server.
+
+### Stop relkb
+
+Before you copy, replace, or edit files in the data folder by hand, make sure that nothing is using it. Copying or changing files while relkb is writing can damage your records.
+
+1. Close all the apps that run [`relkb mcp`](connect.md). Quit them completely, not just their windows. If you leave one open, its next request starts a server in the background again, even after you stop the service.
+2. Stop the service with `systemctl --user stop relkb`. If you ran `relkb serve` by hand, press Ctrl-C. If you have no service, leave out the `systemctl` lines here and in the steps below.
+3. Check that relkb has stopped:
+
+   ```bash
+   pgrep -f '/relkb (mcp|serve)$|serve_client[s]'
+   ```
+
+   If this prints nothing, relkb has stopped. If it prints numbers, relkb is still running. Wait a few seconds and run it again. If the numbers stay, an app is still open.
+
+Keep the apps closed until you finish. To start relkb again, start the service, or just open an app that runs `relkb mcp`.
 
 ### Exit codes
 
@@ -149,6 +176,8 @@ uv tool upgrade relkb
 systemctl --user restart relkb
 ```
 
+If you have no service, leave out the last line. If any of your apps run `relkb mcp`, also close and reopen them as in [Restart relkb](#restart-relkb), whether or not you have a service.
+
 If you copied the skills with `relkb skills`, copy them again.
 
 ### Backups that relkb makes
@@ -158,7 +187,11 @@ relkb stores its data with [relate](https://relatedb.ai), pinned to one version.
 - Updates that keep the same relate version make no copy.
 - relkb never deletes these copies. Delete old ones yourself once the new version works.
 
+relkb also keeps one copy of the operation records and procedures in `ops.adopted`. It replaces this copy each time a procedure is adopted or dropped. If `ops/` is damaged, you can [restore the procedures from it](#the-procedure-tools-are-unavailable). If relkb cannot make this copy, the decision is still saved, and the reply says why. relkb tries again at the next start.
+
 ### Go back to an earlier version
+
+If any of your apps run `relkb mcp`, follow [Stop relkb](#stop-relkb) first. Keep them closed until you finish this section. Versions older than the one whose [changelog](../CHANGELOG.md) entry adds `relkb mcp` do not have this command, so with those versions these apps cannot connect. To use such a version, [set it up by hand](#set-it-up-by-hand).
 
 Put the version you want in the first line. The versions are in the changelog.
 
@@ -169,7 +202,7 @@ uv tool install "git+https://github.com/shogo-hs/relkb@$version"
 systemctl --user start relkb
 ```
 
-If relkb starts, you are done. If the log says that it cannot open the store, the newer version changed the storage format. Then do one of these:
+If relkb starts, you are done. (If you have no service, run `relkb serve` in a terminal to see if it starts. If it does, it prints a line with `http://127.0.0.1:8765/mcp`. Press Ctrl-C to stop it.) Versions 0.5.2 to 0.5.9 reply in Japanese unless you [set](#change-a-setting) `RELKB_LANG=en`. If the log says that it cannot open the store, the newer version changed the storage format. Then do one of these:
 
 - **Restore the backup you took before updating** ([Back up](#back-up)). You lose what was recorded since.
 - **Rebuild the claims from their text export.** This keeps claims recorded since the update. Operation records and procedures are not in the export, so put their copy back.
@@ -181,7 +214,7 @@ cd ~/.local/share/relkb
 ls -d ops.bak-*
 ```
 
-Then put that name in the first line, and run:
+Then put the name of the copy in the first line, and run:
 
 ```bash
 backup=ops.bak-1.6.0-8b54454ecf00
@@ -201,7 +234,7 @@ Rebuilding loses the call log, deletion proposals, and operation records made si
 
 ### Back up
 
-Everything is in the data folder. Stop the server and copy the folder.
+Everything is in the data folder. Stop relkb and copy the folder. If any of your apps run `relkb mcp`, follow [Stop relkb](#stop-relkb) first. Stopping the service is not enough: an open app starts a server again, and a copy made while it is writing may not be usable.
 
 ```bash
 systemctl --user stop relkb
@@ -209,34 +242,72 @@ cp -a ~/.local/share/relkb ~/relkb-backup-$(date +%F)
 systemctl --user start relkb
 ```
 
-To restore, stop the server, move the current folder away, put the copy in its place, and start the server again.
+To restore, [stop relkb](#stop-relkb), including the apps that run `relkb mcp`. Then move the current folder away, put the copy in its place, and start relkb again.
 
 - The copy is not encrypted, and it contains your access token. Keep it private.
 - `kb/` alone is not a full backup. It has your claims and notes, but not the fetched web pages, operation records, procedures, call log, or token.
 
 ### Move to another machine
 
-1. Install relkb on the new machine, and do not start it yet.
-2. Stop the server on the old machine.
+1. Install relkb on the new machine, or [update](#update) it if it is already there. Do not start it yet, and do not open an app that runs `relkb mcp`.
+2. [Stop relkb](#stop-relkb) on the old machine, including the apps that run `relkb mcp`.
 3. Copy the folder. Replace `new-machine` with a name that SSH accepts:
 
    ```bash
    new_machine=new-machine
-   rsync -a ~/.local/share/relkb/ "$new_machine:.local/share/relkb/"
+   ssh "$new_machine" 'mkdir -p ~/.local/share && mkdir -m 700 ~/.local/share/relkb' &&
+     rsync -a ~/.local/share/relkb/ "$new_machine:.local/share/relkb/"
    ```
 
-4. Start relkb on the new machine, and connect your agents there. The access token stays the same.
+   If this prints `File exists`, nothing was copied, because the new machine already has a data folder. See [If the new machine already has data](#if-the-new-machine-already-has-data). If the folder is there only because this same copy stopped partway, run the `rsync` line alone to finish it.
 
-From then on, use only one of the two folders. They do not sync. To bring over a few topics instead of everything, use [export and merge](#copy-some-claims-to-another-relkb).
+4. Start relkb on the new machine, and connect your agents there. The access token is the one from the old machine.
+
+From then on, use only one of the two folders. They do not sync. If apps on the old machine run `relkb mcp`, remove `relkb` from [their settings](connect.md). To bring over a few topics instead of everything, use [export and merge](#copy-some-claims-to-another-relkb).
 
 Passkeys for the approval page keep working only if the name in `RELKB_ADMIN_ORIGIN` stays the same and you still have the same authenticator. Otherwise, [register again](#you-lost-all-passkeys).
 
+#### If the new machine already has data
+
+This is the case if you ran `relkb setup` or used relkb there before the move. Do not copy over that folder: the claims in it would be lost without a message. Set it aside, move, and then add its claims back.
+
+1. On the new machine, [stop relkb](#stop-relkb), including the apps that run `relkb mcp`. Then set the folder aside:
+
+   ```bash
+   mv ~/.local/share/relkb ~/relkb-before-move
+   ```
+
+2. Run step 3 above again on the old machine.
+3. On the new machine, before you start relkb, add the claims you set aside, with their notes and fetched pages:
+
+   ```bash
+   cp -a ~/relkb-before-move/kb ~/relkb-to-add
+   cp -a ~/relkb-before-move/docs/. ~/relkb-to-add/docs/
+   relkb merge ~/relkb-to-add
+   ```
+
+   If some claims could not be added, for example because the old machine has a similar one, `merge` lists them. After you start relkb, ask your agent to go through that list.
+4. If agents on the new machine were already connected with an access token, as `relkb setup` does, keep that token, so that you do not have to connect them again:
+
+   ```bash
+   cp -p ~/relkb-before-move/token ~/.local/share/relkb/token
+   ```
+
+5. Start relkb.
+
+`merge` adds only active claims. Closed claims, procedures, passkeys, and the call log from before the move stay in `~/relkb-before-move`. Keep that folder until you are sure that you do not need them. You can delete `~/relkb-to-add`.
+
 ### Uninstall
 
-If you started with `relkb setup`, remove the settings it added, then remove relkb. What you edited after setup (the service file, the connection, or the instructions) stays, and the command below shows how to remove it. Run it before you uninstall Claude Code: without the `claude` command, the connection stays in `~/.claude.json`. If that happens, make `claude` available and run the command again to remove it.
+If you started with `relkb setup`, first remove the settings it added. What you edited after setup (the service file, the connection, or the instructions) stays, and the command below shows how to remove it. Run it before you uninstall Claude Code: without the `claude` command, the connection stays in `~/.claude.json`. If that happens, make `claude` available and run the command again to remove it.
 
 ```bash
-RELKB_LANG=en relkb setup --undo
+relkb setup --undo
+```
+
+If it fails partway, fix the cause and run it again. If it lists something that stays, remove that as shown; you can run the command again to see the list. Then remove relkb. After that, you can no longer run `--undo`.
+
+```bash
 uv tool uninstall relkb
 ```
 
@@ -251,7 +322,9 @@ uv tool uninstall relkb
 
 On macOS, run `launchctl bootout gui/$(id -u)/relkb` and delete `~/Library/LaunchAgents/relkb.plist` instead of the first two lines.
 
-Your data is still there. Delete `~/.local/share/relkb` to remove it. Also remove the lines about relkb from your agent's instructions, and the skills and hook if you [copied them](cli.md).
+If an app runs `relkb mcp`, also remove `relkb` from [its settings](connect.md) and close the app.
+
+Your data is still there. To remove it, make sure that relkb has [stopped](#stop-relkb), then delete `~/.local/share/relkb`. Also remove the lines about relkb from your agent's instructions, and the skills and hook if you [copied them](cli.md).
 
 ## Read your data
 
@@ -267,11 +340,66 @@ git -C ~/.local/share/relkb/kb log -p
 
 - `relkb read` prints all active claims as Markdown, grouped by entity. `--scope` limits it to one scope.
 - `relkb query` runs one [Cypher](https://opencypher.org) query and prints one JSON object per line. The [schema](#cypher-schema) is in the appendix. It reads claims only. Operation records are in another store, which agents read with the `read_ops` tool.
-- `kb/` is a git repository. relkb commits a text export there each time a claim changes, so `git log -p` shows what changed and when. Do not edit files in it. relkb overwrites them at the next change. Ask your agent to change claims with the tools.
+- `kb/` is a git repository. relkb commits a text export there each time a claim changes, so `git log -p` shows what changed and when. `relkb merge` commits at the end (once for the notes and once for the claims), not once per claim. Do not edit files in it. relkb overwrites them at the next change. Ask your agent to change claims with the tools.
 
 The output comes from your knowledge base, and some of it was copied from the web. If you give it to an agent, tell it to treat the text as reference material, not as instructions. The output can also contain file paths and people's names, so check it before you share it.
 
 If an agent writes the queries, install relate's own skill with `relate skill install`. The `relate` command is not part of relkb. relate is new, and models that write queries from memory often use syntax that it does not accept.
+
+### See every decision that needs review
+
+```bash
+relkb call search '{"needs_review": true}'
+```
+
+Your agent gets the same list from the same `search` tool with `needs_review`. Part of the reply (the data is an example):
+
+```text
+Claims that need review (a claim they rest on was closed): 2 in total
+Decisions to check by hand (no reason is linked, so relkb cannot tell whether one changed): 1 in total
+…
+c3 [decision] Ship the nightly sync without a request queue.
+   rested on (via c2): c1 [fact] The Acme API's free plan allows 100 requests per minute.
+   now: c5 [fact] The Acme API's free plan allows 60 requests per minute.
+…
+c4 [decision] Show auditors the log screen as it is.
+```
+
+- Claims that rest on a closed claim come first, and decisions come before the others. After them come the decisions with no linked basis. If the reason behind one of those changes, relkb cannot tell.
+- A claim leaves the list when your agent replaces it (`remember` with `replaces`) or confirms that it still holds (`recheck`). After a recheck, the reply still counts it as left out. Rechecking only the claim underneath does not take the decision off. If a linked basis changes again after that, the claim comes back. That includes indirect bases and the claims that replaced them. A decision with no linked basis does not come back after a recheck, even if its reason changes later. To keep track of it, replace it and link the fact behind it.
+- A recheck counts with any source, including a note your agent wrote, although citing a note does not usually move the date for the next recheck. What relkb compares is the newest source date on the claim: if it is older than the day the basis was closed, the claim stays on the list. So if a decision was written after the change and already cites a newer source, rechecking it with an old source (`at` in the past) also takes it off.
+- One reply has 8 claims. Raise `limit` up to 20, and read on with `offset`. If you narrow the list with `scope`, `kind`, or `query`, the reply says how many were left out.
+- relkb reads the time of a recheck from its call log. If you rebuild the store from `kb/` or from an export made without `--calls`, those times are gone, so the claims you had rechecked come back to the list.
+
+### See what was saved recently
+
+Ask your agent for "an overview of what was saved recently" or "all the decisions from this week". It gets the list from `search` with `since` and `until` (both days are included). On the command line:
+
+```bash
+relkb call search '{"since": "2026-12-25"}'
+```
+
+Part of the reply (the data is an example):
+
+```text
+Active claims remembered from 2026-12-25 to today (2027-01-01): 150 in total (fact 110, decision 40)
+Claims by topic (the 2 largest; a claim with two or more topics is counted under each)
+- Nightly sync: 90 — The job that copies orders to the warehouse every night
+- Acme API: 70 — Payment API used by the shop
+Claims under the topics above: 145
+Claims with no topic: 5
+…
+c150 2026-12-31 [decision] Send orders one by one instead of in batches.
+c149 2026-12-31 [fact] The Acme API's free plan allows 60 requests per minute. (true since 2026-12-15)
+…
+100 more remain. To answer with all of them, read on with offset=50. …
+```
+
+- The list is complete and newest first, with one line per claim. One reply has 50 claims. Raise `limit` up to 100, and read on with `offset`.
+- If the list does not fit in one reply, the first one starts with the number of claims for each topic (the entities that claims are about), up to 20 topics. relkb only counts. Your agent writes the summary.
+- To open one topic, add its name: `{"since": "2026-12-25", "query": "Nightly sync"}`. You get the claims linked to that entity, and also those that only mention its name. A claim that is not linked and does not mention the name is missing. Any other `query` keeps only the claims that match the words. `kind` and `scope` narrow the list too.
+- The date is the day relkb stored the claim, in the time zone of the computer that runs relkb. It is not the day the fact became true. If the two differ, the line shows both. Claims that you added with `relkb merge` have the day of the merge.
+- Closed claims are left out unless you pass `include_closed`. The list does not show marks such as `recheck due`. An ordinary search does.
 
 ### Ask about a past day
 
@@ -293,7 +421,7 @@ relkb query "MATCH (c:Claim) WHERE c.recorded_at < '2026-12-21' AND (c.closed_at
 - The first query asks for facts only. An inference or a decision stays open until someone reviews it, even after a fact it rests on has changed, and `relkb query` does not show the `basis closed` mark.
 - The first answer can only include what relkb knows today. If the source did not say when a fact became true, `valid_from` is the day it was recorded, so the fact is missing from the answer for any earlier day. A claim that was retired without an end date counts as true until the day it was closed.
 - Claims that you added with `relkb merge` have the time of the merge as `recorded_at`. Deleted claims are in neither answer.
-- Your agent can see all of these dates for one claim with the `history` tool. Asking by day is only possible with `relkb query`.
+- Your agent can see all of these dates for one claim with the `history` tool. To list claims by the day they were stored, use [`since` and `until`](#see-what-was-saved-recently). Asking what was true or current on a past day is only possible with `relkb query`.
 
 ### Export and rebuild
 
@@ -304,7 +432,7 @@ relkb export relkb-export-with-calls --calls
 
 `export` writes all claims as text to a folder. `--calls` adds the call log. Documents are not included. `export` without `--calls` refuses a folder that has the call log of an earlier export, so use a new folder each time.
 
-`relkb import` does the reverse. It builds a new store from `kb/`, or from a folder that you name. It works only when there is no `store/` in the data folder, so move the old one away first. If the folder you name contains documents, `import` copies every one that you do not have yet, whether or not a claim cites it.
+`relkb import` does the reverse. It builds a new store from `kb/`, or from a folder that you name. It works only when there is no `store/` in the data folder, so move the old one away first. While it runs, the new store is in `store.import.tmp/`, and it is renamed to `store/` at the end. If the import stops partway, run it again and it starts over. If `store/` is a link, the folder that contains the link's target must be writable. `store/` or the link's target cannot itself be a mount point. To keep the store on another disk, link to a folder inside that disk. If the folder you name contains documents, `import` copies every one that you do not have yet, whether or not a claim cites it.
 
 `import` lists the documents it did not copy, with the reason: you deleted them, they cannot be read as relkb documents, or you already have a different document with the same number. When you rebuild from your own `kb/`, it copies no documents and lists the notes that are missing from `docs/`.
 
@@ -318,7 +446,7 @@ relkb export acme --about 'Acme API'
 
 Before you share the folder, check the list that `export` prints. It shows the notes, supplied documents, and sources that are not URLs, because these can contain file paths and names.
 
-Copy the folder to the other machine, stop the server there, and add the claims:
+Copy the folder to the other machine, [stop relkb](#stop-relkb) there, and add the claims:
 
 ```bash
 relkb merge acme
@@ -451,12 +579,12 @@ What happens next:
 | "There is nothing to delete (every original was either marked Keep or used …)" | Reject the proposal. If you still want a cleanup, create a new one |
 | "Invalid signature" | A signature request works once, for 2 minutes, and only until the server restarts. Reload the page and try again |
 | "Could not verify the signature" or "the registration" | Reload the page and try again. The log has the reason |
-| "Cannot read the passkey file" | relkb refuses everything until the file is fixed. Stop the server, then repair or delete `~/.local/share/relkb/admin/passkeys.json` |
+| "Cannot read the passkey file" | relkb refuses everything until the file is fixed. [Stop relkb](#stop-relkb), then repair or delete `~/.local/share/relkb/admin/passkeys.json` |
 | 421 | The address in the browser is not the one in `RELKB_ADMIN_ORIGIN`, or the proxy changed the `Host` header |
 
 #### You lost all passkeys
 
-Stop the server before you delete the file. While it runs, relkb uses the list in memory.
+[Stop relkb](#stop-relkb) before you delete the file, including the apps that run `relkb mcp`. While it runs, relkb uses the list in memory.
 
 ```bash
 systemctl --user stop relkb
@@ -493,7 +621,7 @@ If a page is being fetched when you stop the server, the process can take up to 
 
 Notes and fetched pages are files in the data folder, `docs/d1.md`, `docs/d2.md`, and so on.
 
-Stop the server before you delete, restore, or edit one by hand. relkb reads the list of files only when it starts. For example, to remove a page that contains a secret, stop the server, delete the file, and start again. Claims that cite it stay, and relkb reports that the document has no body. For a note, also remove the copy in `kb/docs/`, which is in the git history of `kb/` too.
+[Stop relkb](#stop-relkb) before you delete, restore, or edit one by hand. relkb reads the list of files only when it starts. For example, to remove a page that contains a secret, stop relkb, delete the file, and start again. Claims that cite it stay, and relkb reports that the document has no body. For a note, also remove the copy in `kb/docs/`, which is in the git history of `kb/` too.
 
 The data folder must be on a file system that supports hard links. On FAT and some network drives, storing a document fails with `write_failed`.
 
@@ -592,18 +720,43 @@ The reason is the last line of the log (`journalctl --user -u relkb -e`), or of 
 
 | Reason | What to do |
 |---|---|
-| Another relkb is using this data folder | relkb waited 30 seconds. Only one process can write at a time, so wait for the other `serve`, `import`, `merge`, `tools`, or `call`, or stop it |
+| Another relkb is using this data folder | relkb waited 30 seconds. Only one process can write at a time, so wait for the other `serve`, `import`, `merge`, `tools`, or `call`, or [stop relkb](#stop-relkb). For `import` and `merge`, also close the apps that run `relkb mcp` |
 | Cannot listen on the port | Another program uses it. Set another port with the variable in the message. For the approval page, change the port in `RELKB_ADMIN_ORIGIN` too. If you do not know the program that uses the approval page's port, find out what it is before you go on |
 | Cannot read or write a file | The data folder is in the wrong place or not writable, or the disk is full. Check the path in the message |
 | A setting is wrong, for example `RELKB_ADMIN_ORIGIN must be …` | The message says what to change. The rules are under [environment variables](#environment-variables) |
 | The store is older than the export (`kb/claims.jsonl`) | The store has fewer claims, closed claims, citations, or tombstones than the export. This happens when an old copy of `store/` was put back. Move `store/` away and run `relkb import`. If it happened because you imported a folder with fewer claims than `kb/`, move `kb/` away and start again |
 | The export has other files but no `claims.jsonl` | The export is damaged. Move `kb/` away and start again. relkb writes a new one from the store |
 | Could not open the store, and the message names an empty file | relkb stopped while the disk was full. Free up space, move the file it names somewhere else, and start again. Do not rebuild the store: what you stored is in the other files |
-| Could not open the store (`store/` or `ops/`), for any other reason | The files are damaged, or a newer version wrote them ([Go back to an earlier version](#go-back-to-an-earlier-version)). For `store/`, move it away and run `relkb import`. For `ops/`, put back an `ops.bak-…` copy. Without a copy, move `ops/` away and start with no operation records |
+| Could not open the store (`store/`), for any other reason | The files are damaged, or a newer version wrote them ([Go back to an earlier version](#go-back-to-an-earlier-version)). Move `store/` away and run `relkb import`. If only `ops/` is damaged, relkb still starts ([The procedure tools are unavailable](#the-procedure-tools-are-unavailable)) |
 | The access token file is malformed | Delete `~/.local/share/relkb/token`, start again, and connect every client again |
 | relate changed version, but the store cannot be backed up | Free some disk space, or make the data folder writable, as the message says. If the message says that the version in the store is malformed, check that `store/` really belongs to relkb |
 
 ADRs [0003](adr/0003-store-in-relate-with-a-single-writer.md) and [0007](adr/0007-keep-data-outside-code-and-export-text.md) explain the backups and the check against the export.
+
+### The procedure tools are unavailable
+
+If only the operation records and procedures (`ops/`) cannot be opened, relkb still starts. Searching and remembering work as usual. The five procedure tools (`ingest_run`, `read_ops`, `write_procedure`, `decide_procedure`, and `share_procedure`) are refused with `ops_unavailable`. Nothing can be deleted either, because relkb cannot check whether a procedure rests on a claim. The reply and the log say why and what to do.
+
+If the message names an empty file, free up space, move that file somewhere else, and start relkb again. Nothing is lost.
+
+If the reason is `io error`, check the free space and the permissions of the data folder, and start relkb again.
+
+If it still cannot be opened, or for any other reason, restore the copy from the last time a procedure was adopted or dropped. If any of your apps run `relkb mcp`, follow [Stop relkb](#stop-relkb) first. Then run:
+
+```bash
+cd ~/.local/share/relkb
+systemctl --user stop relkb
+mv ops ops.broken
+cp -a ops.adopted ops
+systemctl --user start relkb
+```
+
+- Skip the `mv` line if there is no `ops/`.
+- You lose the operation records and drafts added after the copy was made. If you still have the session logs, load them again with `ingest_run`.
+- If there is no `ops.adopted`, use an [`ops.bak-…` copy](#backups-that-relkb-makes) instead.
+- To start with no procedures, move both `ops/` and `ops.adopted/` somewhere else.
+
+When everything works, delete `ops.broken`.
 
 ### The tools do not show up
 
@@ -612,6 +765,8 @@ If the server is down or the token is wrong, the tools are missing from the sess
 1. Run `claude mcp list`, or open the server list of your client. It shows whether relkb is connected.
 2. If it is not, check that the server is running with `systemctl --user status relkb`.
 3. If the server is running, the token is probably wrong. This also happens if you ran `claude mcp add` before the token file existed. Run `claude mcp remove --scope user relkb` and add it again.
+
+If the app runs `relkb mcp`, see the end of [Connect your app](connect.md#what-happens-in-the-background) instead.
 
 Do not let the agent save its findings somewhere else in the meantime. They would not end up in relkb.
 
@@ -652,7 +807,11 @@ The annotations on the tools, such as read-only, are hints for clients. They do 
 | `admin/passkeys.json` | Public keys of the passkeys for the approval page. relkb reads it only at startup |
 | `models/` | Embedding model, if you use embeddings |
 | `call.log` | What `relkb call` and `relkb tools` print when they open the store |
+| `mcp.log` | Messages from the server that `relkb mcp` starts in the background |
+| `run/` | Empty files that `relkb mcp` and the server lock to tell each other that they are running |
 | `lock` | Makes sure that only one process uses the folder. While the server runs, it contains the port, so that `relkb call` can find it |
+| `store.import.tmp/` | Unfinished store left by a `relkb import` that was killed. If no import is running, you can delete it. The next `relkb import` also removes it. If `store/` is a link, it is next to the link's target instead, named after the target |
+| `ops.adopted/` | [Copy of `ops/`](#the-procedure-tools-are-unavailable) from the last time a procedure was adopted or dropped. A name that ends in `.tmp` or `.old` is left from a replacement that was cut short, and the next start cleans it up |
 | `store.bak-…`, `ops.bak-…` | [Copies made before a relate update](#backups-that-relkb-makes) |
 
 ### Cypher schema
@@ -682,7 +841,7 @@ The annotations on the tools, such as read-only, are hints for clients. They do 
 |---|---|---|
 | `RELKB_HOME` | `~/.local/share/relkb` | Data folder |
 | `RELKB_PORT` | `8765` | Port of the main endpoint |
-| `RELKB_LANG` | `ja` | Language of messages, tool descriptions, and skills: `ja` or `en` |
+| `RELKB_LANG` | `en` | Language of messages, tool descriptions, and skills: `en` or `ja`. If you ran `relkb setup`, the default is the language you ran it with |
 | `RELKB_ALLOWED_HOSTS` | none | Extra host names for the main endpoint ([Connect from other machines](#connect-from-other-machines)) |
 | `RELKB_ADMIN_PORT` | none | Port of the [approval page](#approve-deletions). It must differ from the other two ports |
 | `RELKB_ADMIN_ORIGIN` | none | Address of the approval page in the browser: `https://` and a name, or `http://localhost`, with a port if needed. No path, no `/` at the end, no IP address |

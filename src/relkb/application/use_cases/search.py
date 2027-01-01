@@ -1,10 +1,12 @@
 """探す。主張を、問いに合う順に決まった件数だけ返す。"""
 
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from datetime import date
 from functools import partial
 
 from relkb.application.services.embeddings import embed_one
 from relkb.application.services.quotes import Texts
+from relkb.application.services.recent_list import MAX_PAGE, PAGE, RecentList, render_recent
 from relkb.application.services.replies import (
     Caller,
     Clock,
@@ -18,12 +20,13 @@ from relkb.application.services.replies import (
     wrap,
     zone_of,
 )
+from relkb.application.services.review_list import ReviewList, render_review
 from relkb.domain.entities.records import KINDS, Claim, Entity, NewCall
-from relkb.domain.services.freshness import StaleBases, stale_bases
+from relkb.domain.services.freshness import StaleBases, review, stale_bases
 from relkb.domain.services.ranking import fuse, split_by_match
 from relkb.domain.services.rules import MAX_QUERY, Problem, Rejected, length_problems
 from relkb.domain.services.tokenize import camel_names, search_terms
-from relkb.domain.value_objects.dates import to_stamp
+from relkb.domain.value_objects.dates import stamp_day, to_stamp
 from relkb.domain.value_objects.names import mentions, normalize_locator, normalize_name
 from relkb.i18n import tr
 from relkb.ports.outbound.doc_store import DocReader
@@ -72,49 +75,63 @@ class SearchClaims:
     def __call__(
         self,
         caller: Caller,
-        query: str,
+        query: str | None,
         *,
         scope: str | None = None,
         kind: str | None = None,
-        limit: int = DEFAULT_LIMIT,
+        limit: int | None = None,
         offset: int = 0,
         include_closed: bool = False,
+        needs_review: bool = False,
+        since: str | None = None,
+        until: str | None = None,
     ) -> Reply:
         """主張を探して返す。呼び出しと、返した主張を記録する。
 
         Args:
             caller: 呼んだ相手。
-            query: 探す言葉。文でも単語でも URL でもよい。
+            query: 探す言葉。文でも単語でも URL でもよい。None にできるのは needs_review・since・until のときだけ。
             scope: 範囲で絞る。None なら全部。
             kind: 種類で絞る。None なら全部。
-            limit: 返す件数。20 を超える値は 20 として扱う。
+            limit: 返す件数。None なら 8（since・until の一覧は 50）。20（一覧は 100）を超える値は、その数として扱う。
             offset: 上から何件を飛ばすか。続きを読むときに使う。
-            include_closed: 真なら閉じた主張も返す。
+            include_closed: 真なら閉じた主張も返す。needs_review とは一緒に渡せない。
+            needs_review: 真なら、見直しの一覧（ADR 0045）を返す。query を省くと全部、渡すと当たりだけ。
+            since: この日から後に覚えた主張を、新しい順に全部並べる（ADR 0048）。needs_review とは一緒に渡せない。
+            until: この日までに覚えた主張を並べる。since と一緒に渡すと、両端を含む期間になる。
 
         Returns:
             当たった主張。問いに文字も数字も無いとき、kind が決まった値でないとき、
-            問いか範囲が長すぎるときは拒否。
+            問いか範囲が長すぎるとき、日付の形か前後が違うとき、一緒に渡せない引数を渡したときは拒否。
         """
+        missing, query = query is None, query or ""
         # 長すぎる問いは、語に区切る前に断る（とても長い問いは、区切るだけで時間がかかる）
         long_query = len(query) > MAX_QUERY
         all_terms = [] if long_query else search_terms(query)
         terms = all_terms[:_MAX_TERMS]
         # 空の範囲は、絞らないのと同じに扱う
         scope = (scope.strip() or None) if scope is not None else None
+        listing = bool(needs_review or since or until)
         problems = []
-        if not terms and not long_query:
-            problems.append(Problem("empty_query", tr("query に、探す言葉（文字か数字）を入れる")))
-        if kind is not None and kind not in KINDS:
-            problems.append(
-                Problem("bad_value", tr(t"kind は {tr('・').join(KINDS)} のどれかにする"))
-            )
+        if not terms and not long_query and not (listing and not query.strip()):
+            problems.append(_no_query(missing))
+        problems += _bad_list(since, until, needs_review, include_closed)
+        problems += _bad_kind(kind)
         problems += length_problems(queries=[query], scopes=[scope or ""])
         if problems:
             rejected = Rejected(problems)
             self._log(caller, query, ",".join(rejected.reasons), [])
             return rejection(rejected)
 
-        limit, offset = max(1, min(limit, MAX_LIMIT)), max(0, offset)
+        offset = max(0, offset)
+        if since or until:
+            size = max(1, min(PAGE if limit is None else limit, MAX_PAGE))
+            return self._recent(
+                caller, query, scope, kind, (since, until), size, offset, include_closed
+            )
+        limit = max(1, min(DEFAULT_LIMIT if limit is None else limit, MAX_LIMIT))
+        if needs_review:
+            return self._review(caller, query, scope, kind, limit, offset)
 
         def narrow(within: str | None, sort: str | None) -> _Keep:
             return partial(
@@ -148,6 +165,122 @@ class SearchClaims:
             lines.append(
                 tr(t"問いが長いので、先頭の {_MAX_TERMS} 語だけで探した。問いを短くして探し直す")
             )
+        return Reply(ok=True, text="\n".join(lines))
+
+    def _review(
+        self,
+        caller: Caller,
+        query: str,
+        scope: str | None,
+        kind: str | None,
+        limit: int,
+        offset: int,
+    ) -> Reply:
+        """見直しの一覧を返す。呼び出しと、返した主張を記録する。
+
+        Args:
+            caller: 呼んだ相手。
+            query: 探す言葉。空なら絞らない。
+            scope: 範囲。None なら絞らない。
+            kind: 種類。None なら絞らない。
+            limit: 返す件数の上限。
+            offset: 飛ばす件数。
+
+        Returns:
+            見直しが要る主張（決定が先）と、その続きに、理由の事実がつながっていない決定。
+        """
+        claims = {c.id: c for c in self._store.snapshot(with_calls=False).claims}
+        found = review(list(claims.values()), self._store.rechecked_at())
+        listed = [*found.changed, *found.unlinked]
+
+        def keep(ids: Sequence[int]) -> list[int]:
+            return self._store.narrow(ids, scope=scope, kind=kind, include_closed=False)
+
+        kept = set(keep(listed))
+        if query.strip():
+            # ふだんの検索と同じ分け方で、当たりだけを残す
+            rated, strong, _ = self._by_words(query, keep, keep, 0, _ALL_HITS)
+            kept &= {claim_id for claim_id, _ in rated[:strong]}
+        # 直すのは決定なので、根拠が閉じた事実や推論が多くても、決定を先に読めるようにする
+        changed = sorted(kept & set(found.changed), key=lambda i: (claims[i].kind != "decision", i))
+        unlinked = [i for i in found.unlinked if i in kept]
+        rows = ReviewList(
+            [(claims[i], found.changed[i]) for i in changed],
+            [claims[i] for i in unlinked],
+            settled=len(found.settled),
+            settled_unlinked=len(found.settled_unlinked),
+            left_out=len(listed) - len(changed) - len(unlinked),
+        )
+        page = [*changed, *unlinked][offset : offset + limit]
+        self._log(caller, query, "ok", page)
+        lines = render_review(rows, claims, found.latest, offset, limit)
+        return Reply(ok=True, text="\n".join(lines))
+
+    def _recent(
+        self,
+        caller: Caller,
+        query: str,
+        scope: str | None,
+        kind: str | None,
+        period: tuple[str | None, str | None],
+        limit: int,
+        offset: int,
+        include_closed: bool,
+    ) -> Reply:
+        """覚えた日が期間に入る主張を、新しい順に全部並べる。呼び出しと、返した主張を記録する。
+
+        Args:
+            caller: 呼んだ相手。
+            query: 探す言葉。空なら絞らない。
+            scope: 範囲。None なら絞らない。
+            kind: 種類。None なら絞らない。
+            period: 最初の日と最後の日（両端を含む）。
+            limit: 返す件数の上限。
+            offset: 飛ばす件数。
+            include_closed: 真なら閉じた主張も並べる。
+
+        Returns:
+            件数と、主張を 1 行ずつ。
+        """
+        zone = zone_of(self._clock)
+        first, last = period[0] or "", period[1] or "9999-12-31"
+        everything = self._store.snapshot(with_calls=False)
+        claims = {claim.id: claim for claim in everything.claims}
+        days = {i: stamp_day(claim.recorded_at, zone) or "" for i, claim in claims.items()}
+        inside = [i for i, day in days.items() if first <= day <= last]
+        within = set(inside)
+
+        def keep(ids: Sequence[int]) -> list[int]:
+            return self._store.narrow(
+                [i for i in ids if i in within],
+                scope=scope,
+                kind=kind,
+                include_closed=include_closed,
+            )
+
+        found = keep(inside)
+        kept, untagged = set(found), None
+        topic = _topic(query, everything.entities)
+        if topic is not None:
+            tagged, named = _about(topic, [claims[i] for i in found])
+            kept, untagged = tagged | named, len(named)
+        elif query.strip():
+            # ふだんの検索と同じ分け方で、当たりだけを残す
+            rated, strong, _ = self._by_words(query, keep, keep, 0, _ALL_HITS)
+            kept = {claim_id for claim_id, _ in rated[:strong]}
+        order = sorted(kept, key=lambda i: (claims[i].recorded_at, i), reverse=True)
+        self._log(caller, query, "ok", order[offset : offset + limit])
+        listed = RecentList(
+            [(days[i], claims[i]) for i in order],
+            since=period[0],
+            until=period[1],
+            with_closed=include_closed,
+            unmatched=len(found) - len(order),
+            # 言葉で絞った一覧には、話題ごとの件数を付けない
+            topics=None if query.strip() else {e.id: e for e in everything.entities},
+            untagged=untagged,
+        )
+        lines = render_recent(listed, self._clock().date(), offset, limit)
         return Reply(ok=True, text="\n".join(lines))
 
     def _hits(
@@ -373,6 +506,121 @@ class SearchClaims:
             outcome=outcome,
         )
         self._store.log_call(call, returned)
+
+
+def _no_query(missing: bool) -> Problem:
+    """探す言葉が無い問いを断る不備を作る。
+
+    Args:
+        missing: 引数を省いたか（渡したが、文字も数字も無かったのなら偽）。
+
+    Returns:
+        理由の名前と直し方。
+    """
+    fix = (
+        tr(t"{'query'} を渡す（省けない）")
+        if missing
+        else tr("query に、探す言葉（文字か数字）を入れる")
+    )
+    return Problem("empty_query", fix)
+
+
+def _bad_kind(kind: str | None) -> list[Problem]:
+    """種類の名前の不備を返す。
+
+    Args:
+        kind: 絞る種類。None なら絞らない。
+
+    Returns:
+        理由の名前と直し方。決まった値か None なら空。
+    """
+    if kind is None or kind in KINDS:
+        return []
+    return [Problem("bad_value", tr(t"kind は {tr('・').join(KINDS)} のどれかにする"))]
+
+
+def _bad_list(
+    since: str | None, until: str | None, needs_review: bool, include_closed: bool
+) -> list[Problem]:
+    """一覧（見直し・覚えた日）の頼み方の不備を返す。黙って無視すると、頼んだとおりの一覧だと読ませる。
+
+    Args:
+        since: 最初の日。None か空なら絞らない。
+        until: 最後の日。None か空なら絞らない。
+        needs_review: 見直しの一覧を頼んだか。
+        include_closed: 閉じた主張も頼んだか。
+
+    Returns:
+        理由の名前と直し方。無ければ空。
+    """
+    problems = []
+    if needs_review and include_closed:
+        fix = tr(
+            "needs_review の一覧に、閉じた主張は出ない。",
+            "include_closed は、query で探すときだけ渡す",
+        )
+        problems.append(Problem("bad_value", fix))
+    if needs_review and (since or until):
+        fix = tr("needs_review と since・until は、一緒に渡せない。どちらかにする")
+        problems.append(Problem("bad_value", fix))
+    if not all(_is_day(day) for day in (since, until) if day):
+        problems.append(Problem("bad_date", tr("since と until は 2026-11-25 の形の日付にする")))
+    elif since and until and since > until:
+        problems.append(Problem("bad_date", tr("since は、until と同じ日か、それより前にする")))
+    return problems
+
+
+def _is_day(value: str) -> bool:
+    """文字列が `2026-11-25` の形の日付かを返す。
+
+    Args:
+        value: 確かめる文字列。
+
+    Returns:
+        形どおりなら真。`20261125` のような別の書き方は偽（文字列の比較が外れるため）。
+    """
+    try:
+        return date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
+
+
+def _about(topic: Entity, claims: Sequence[Claim]) -> tuple[set[int], set[int]]:
+    """主張のうち、ある話題についてのものを選ぶ。
+
+    Args:
+        topic: 話題（対象）。
+        claims: 選ぶ元の主張。
+
+    Returns:
+        その対象が付いた主張の id と、付いていないが本文に名前か別名が出る主張の id（付け漏れを拾う）。
+    """
+    names = [normalize_name(name) for name in (topic.name, *topic.aliases)]
+    tagged = {claim.id for claim in claims if topic.id in claim.about}
+    named = {
+        claim.id
+        for claim in claims
+        if claim.id not in tagged
+        and any(mentions(normalize_name(claim.text), name) for name in names)
+    }
+    return tagged, named
+
+
+def _topic(query: str, entities: Sequence[Entity]) -> Entity | None:
+    """問いが、ある対象の名前か別名とちょうど同じなら、その対象を返す。
+
+    Args:
+        query: 探す言葉。
+        entities: 対象の全部。
+
+    Returns:
+        その対象。無ければ None。
+    """
+    asked = normalize_name(query)
+    for entity in entities:
+        if asked and asked in {normalize_name(n) for n in (entity.name, *entity.aliases)}:
+            return entity
+    return None
 
 
 def _cached(

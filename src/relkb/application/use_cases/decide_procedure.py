@@ -1,7 +1,7 @@
 """手順の採否を決める。採る・捨てる・直して採る（新しい手順を作って置き換える）。"""
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 
 from relkb.application.services.checks import open_claim
 from relkb.application.services.op_inputs import OpReader
@@ -37,19 +37,41 @@ class DecideRequest:
 class DecideProcedure:
     """「採否を決める」のユースケース。"""
 
-    def __init__(self, store: OpsStore, claims: Store, clock: Clock = local_now) -> None:
+    def __init__(
+        self,
+        store: OpsStore,
+        claims: Store,
+        clock: Clock = local_now,
+        keep: Callable[[], str] = lambda: "",
+    ) -> None:
         """使う保存先を受け取る。
 
         Args:
             store: 操作の記録の保存先。
             claims: 主張の保存先。根拠にした主張が有効かを確かめる。
             clock: 今の日時を返す関数。
+            keep: 採否を決めたあとに、保存先の控えを取る関数。取れなければ知らせる文を、取れれば空を返す。
         """
         self._store = store
         self._claims = claims
         self._clock = clock
+        self._keep = keep
 
     def __call__(self, request: DecideRequest) -> Reply:
+        """手順の採否を決めて、控えを取る。控えを取れなくても、決めたことは変えずに、返事で知らせる。
+
+        Args:
+            request: 入力。
+
+        Returns:
+            採否を決めた返事。控えを取れなければ、それを知らせる 1 行を足す。
+        """
+        reply = self._decide(request)
+        if reply.ok and (warning := self._keep()):
+            return replace(reply, text=f"{reply.text}\n⚠ {warning}")
+        return reply
+
+    def _decide(self, request: DecideRequest) -> Reply:
         """手順の採否を決める。steps を渡したら、新しい手順を採用済みで作って置き換える。
 
         置き換えた古い手順は、状態を変えずに置き換え先を持って残る（どの一覧にも出ず、どの集計にも数えない）。

@@ -1,10 +1,11 @@
 """初めて使う人のために、サーバーの常駐とエージェントへの接続を 1 回で済ませる（`relkb setup`。ADR 0043）。
 
 扱うのは、既定のポートと置き場で使う場合だけにする。自分で設定した物が 1 つでも見つかれば、何も変えずに、手で設定する
-手順を案内して止まる。変える中身は先に全部見せる。足した物は `_record_file` に控え、`--undo` はそれだけを外す。
+手順を案内して止まる。変える中身は先に全部見せる。足した物は `setup_record` に控え、`--undo` はそれだけを外す。
 """
 
 import contextlib
+import difflib
 import hashlib
 import json
 import os
@@ -21,8 +22,8 @@ from typing import Any, NamedTuple
 
 import httpx2
 
-from relkb.adapters.home import Home, setting
-from relkb.i18n import language, set_language, tr
+from relkb.adapters.home import Home, setting, setup_record
+from relkb.i18n import language, tr
 
 # 起動したサーバーが受け付けを始めるまで待つ秒数
 WAIT_SECONDS = 60
@@ -58,9 +59,6 @@ def setup(*, undo: bool) -> int:
     """
     code, planned = 0, False
     try:
-        # RELKB_LANG を付け忘れても、前に選んだ言語で聞き、同じ言語の指示とサービスを書く
-        if not setting("RELKB_LANG"):
-            set_language(_json(_record_file()).get("lang") or language())
         steps = _undo_steps() if undo else _setup_steps()
         if steps and not _agreed(steps):
             print(tr("何も変えていない"))
@@ -69,14 +67,20 @@ def setup(*, undo: bool) -> int:
         for step in steps:
             step.act()
             print(f"✓ {step.title}", flush=True)
-        if undo:
-            _forget()
+        left = undo and _forget()
         if not steps:
             print(tr("変えるものは無い"))
         elif undo:
             print(tr("元に戻した。relkb に覚えさせた記録は残っている"))
         else:
             print(tr("済んだ。元に戻すには relkb setup --undo"))
+        if left:
+            print(
+                tr(
+                    "残した物の外し方は、relkb setup --undo をもう一度実行すると、また見られる",
+                    "（relkb を消したあとは見られない）",
+                )
+            )
     except (SetupError, OSError) as error:
         print(error, file=sys.stderr)
         code = 1
@@ -99,7 +103,7 @@ def _agreed(steps: list[_Step]) -> bool:
     for number, step in enumerate(steps, 1):
         print(f"\n{number}. {step.title}")
         print("".join(f"     {line}\n" for line in step.detail.splitlines()), end="")
-    print("\n" + tr(t"足した物は {_record_file()} に控え、元に戻し終えたら消す"))
+    print("\n" + tr(t"足した物は {setup_record()} に控え、元に戻し終えたら消す"))
     try:
         return input("\n" + tr("この内容で変える? [y/N] ")).strip().lower() in ("y", "yes")
     except EOFError, KeyboardInterrupt:
@@ -197,10 +201,11 @@ def _check_untouched() -> dict[str, Any] | None:
     ours = {n for n in os.environ if n.startswith("RELKB_") and setting(n)} - {"RELKB_LANG"}
     if ours:
         raise _by_hand(tr(t"環境変数 {', '.join(sorted(ours))} が設定してある"))
-    record, file = _json(_record_file()), _service_file()
+    record, file = _json(setup_record()), _service_file()
     changed = file.exists() and file.read_bytes() != record.get("service", "").encode()
-    if changed or _drop_ins().exists():
-        raise _by_hand(tr(t"自分で書いたか書き直したサービスの設定（{file}）がある"))
+    if changed or _extended():
+        found = file if changed else _drop_ins()
+        raise _by_hand(tr(t"自分で書いたか書き直したサービスの設定（{found}）がある"))
     entry = _registered() if _claude() else None
     others = [entry] if entry and record.get("mcp") != _digest(entry) else []
     if _claude():
@@ -219,17 +224,27 @@ def _undo_steps() -> list[_Step]:
         する順に並べた変更。どれも今の状態から決めるので、途中で止まっても、もう一度実行すれば残りだけになる。
     """
     steps = []
-    record, guide = _json(_record_file()), _guide_file()
-    if "service" in record and _service_file().exists():
+    record, guide = _json(setup_record()), _guide_file()
+    if "service" in record:
         steps += _undo_service(record["service"])
     if record.get("linger") and _lingers():
         command = ("loginctl", "disable-linger")
         title = tr("ログアウトすると、この利用者のサービスが止まる設定に戻す")
-        steps.append(_Step(title, _shell(command), lambda: _do(*command)))
-    if "guide" in record and guide.exists():
-        steps += _undo_guide(record["guide"])
+        detail = _shell(command)
+        if _service_file().exists() and not steps:
+            detail += "\n" + tr("（残す relkb のサービスも、ログアウトすると止まる）")
+        steps.append(_Step(title, detail, lambda: _do(*command)))
+    if lines := _left_guide(record):
+        # エディタが変えうる改行と空白の違いは、書き直したとみなさない
+        if lines.split() == f"{_START}\n{record['guide']}{_END}".split():
+            title = tr(t"{guide} から relkb の指示を外す")
+            steps.append(_Step(title, lines, _remove_guide))
+        else:
+            print(_kept(str(guide), lines))
     entry = _registered()
-    if entry and "mcp" in record and shutil.which("claude") is None:
+    if entry and "mcp" in record and record["mcp"] != _digest(entry):
+        print(_kept(tr("Claude Code に登録した relkb"), _shell(_MCP_REMOVE)))
+    elif entry and "mcp" in record and shutil.which("claude") is None:
         print(
             tr(
                 "claude コマンドが無いので、Claude Code に登録した relkb は残す。",
@@ -237,38 +252,31 @@ def _undo_steps() -> list[_Step]:
                 t"Claude Code をもう使わないなら、{_claude_config()} の mcpServers から relkb を消す",
             )
         )
-    elif entry and record.get("mcp") == _digest(entry):
+    elif entry and "mcp" in record:
         title = tr("Claude Code の接続を外す")
         steps.append(_Step(title, _shell(_MCP_REMOVE), lambda: _do(*_MCP_REMOVE)))
-    elif entry and "mcp" in record:
-        print(_kept(tr("Claude Code に登録した relkb"), _shell(_MCP_REMOVE)))
     return steps
 
 
-def _undo_guide(added: str) -> list[_Step]:
-    """指示を外す変更を作る。使う人が書き直してあれば、消す行を見せて残す。
+def _left_guide(record: dict[str, Any]) -> str:
+    """指示のファイルに残っている、前の setup が足した行を返す。使う人が直した行も含む。
 
     Args:
-        added: 前の setup が足した指示。
+        record: 控え。
 
     Returns:
-        変更 1 つ。残すか、もう無いなら空。
+        目印の行で囲んだ所。目印だけが消してあれば、足した行と、それを少し直した行。残っていなければ空。
     """
     file = _guide_file()
+    if "guide" not in record or not file.exists():
+        return ""
     text = file.read_bytes()
     if block := _BLOCK.search(text):
-        lines = block[0].decode(errors="replace").strip()
-        # エディタが変えうる改行と空白の違いは、書き直したとみなさない
-        if lines.split() == f"{_START}\n{added}{_END}".split():
-            return [_Step(tr(t"{file} から relkb の指示を外す"), lines, _remove_guide)]
-    else:
-        # 目印の行だけが消してあると、どこまでが足した所か決められないので、残っている行を見せる
-        ours = added.splitlines()
-        found = text.decode(errors="replace").splitlines()
-        lines = "\n".join(line for line in found if line in ours or "relkb" in line)
-    if lines:
-        print(_kept(str(file), lines))
-    return []
+        return block[0].decode(errors="replace").strip()
+    # どこまでが足した所か決められないので、似ている行を拾う。使う人が自分で書いた、relkb に触れる文は拾わない
+    ours = record["guide"].splitlines()
+    found = text.decode(errors="replace").splitlines()
+    return "\n".join(line for line in found if difflib.get_close_matches(line, ours, n=1))
 
 
 def _undo_service(text: str) -> list[_Step]:
@@ -278,28 +286,35 @@ def _undo_service(text: str) -> list[_Step]:
         text: 前の setup が書いた、サービスのファイルの中身。
 
     Returns:
-        変更 1 つ。残すなら空。
+        変更 1 つ。残すか、もう無いなら空。
     """
     file = _service_file()
-    extra = _drop_ins()
     stop = [_systemctl("disable", "--now", "relkb")]
     if _mac():
         # 止めてあると、登録を外すコマンドは失敗する
         stop = [("launchctl", "bootout", _job())] if _output(*_print_job()) else []
+    elif not file.exists():
+        # ファイルを先に消しても、動いているサーバーは止まらない。起動の元が無いので、止めるだけで済む
+        stop = [_systemctl("stop", "relkb")] if _active() else []
     after = [] if _mac() else [_systemctl("daemon-reload")]
-    delete = f"$ rm -r {file} {extra}" if extra.exists() else f"$ rm {file}"
-    shown = "\n".join([*map(_shell, stop), delete, *map(_shell, after)])
+    found = [str(file)] if file.exists() else []
+    if _extended():
+        found.append(str(_drop_ins()))
+    if not found and not stop:
+        return []
+    delete = [f"$ rm {'-r ' if _extended() else ''}{' '.join(found)}"] if found else []
+    shown = "\n".join([*map(_shell, stop), *delete, *map(_shell, after)])
 
     def remove() -> None:
         for command in stop:
             _do(*command)
-        file.unlink()
+        file.unlink(missing_ok=True)
         for command in after:
             _do(*command)
 
-    if file.read_bytes() == text.encode() and not extra.exists():
+    if not _extended() and not (file.exists() and file.read_bytes() != text.encode()):
         return [_Step(tr("サーバーを止め、自動の起動をやめる"), shown, remove)]
-    print(_kept(str(file), shown))
+    print(_kept(found[0], shown))
     return []
 
 
@@ -347,6 +362,11 @@ def _service_file() -> Path:
 def _drop_ins() -> Path:
     """`systemctl --user edit relkb` が、使う人の足した設定を置くフォルダを返す。"""
     return _service_file().with_name(f"{_service_file().name}.d")
+
+
+def _extended() -> bool:
+    """使う人の足した設定があれば真。空のフォルダは、systemd が何も読まないので数えない。"""
+    return any(_drop_ins().glob("*.conf"))
 
 
 def _systemctl(*args: str) -> tuple[str, ...]:
@@ -411,7 +431,11 @@ def _start(*, active: bool) -> _Step:
                 t"手で起動する手順: {_manual()}",
             )
         )
-    for port in (Home.PORT, Home.from_env().serving()):
+    home = Home.from_env()
+    serving = home.serving()
+    # `relkb mcp` が裏で起動したサーバーは、サービスが起動すれば譲って止まる（ADR 0044）
+    yielding = serving is not None and home.in_background()
+    for port in (Home.PORT, None if yielding else serving):
         if port and not active and _listening(port):
             raise SetupError(
                 tr(
@@ -623,31 +647,38 @@ def _remove_guide() -> None:
         kept.truncate()
 
 
-def _record_file() -> Path:
-    """Setup が足した物の控えのファイルを返す。データの置き場を移しても外せるように、置き場の外に置く。"""
-    return Path.home() / ".config/relkb-setup.json"
-
-
 def _note(**added: bool | str) -> None:
     """足した物を控える。
 
     Args:
         **added: 足した物。service と guide は書いた文、lang はその言語、mcp は登録のハッシュ、linger は真。
     """
-    file = _record_file()
+    file = setup_record()
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text(json.dumps(_json(file) | added) + "\n")
 
 
-def _forget() -> None:
-    """元に戻し終えた控えを消す。claude が無くて接続を残したときは、続きから外せるように、接続の分だけを残す。"""
-    file = _record_file()
+def _forget() -> bool:
+    """外し終えた物を控えから消す。残した物の控えは、もう一度実行して外し方を見たり、続きから外したりするために残す。
+
+    Returns:
+        残した物があれば真。無ければ偽で、控えのファイルも消す。
+    """
+    file = setup_record()
     record = _json(file)
-    if "mcp" in record and _registered() and shutil.which("claude") is None:
-        kept = {name: record[name] for name in ("lang", "mcp") if name in record}
-        file.write_text(json.dumps(kept) + "\n")
-    else:
+    left = {
+        "service": _service_file().exists() or _extended(),
+        "guide": bool(_left_guide(record)),
+        "mcp": _registered() is not None,
+    }
+    kept = {name: record[name] for name, stays in left.items() if stays and name in record}
+    if not kept:
         file.unlink(missing_ok=True)
+        return False
+    # 続きも、前に選んだ言語で見せる
+    kept |= {name: record[name] for name in ("lang",) if name in record}
+    file.write_text(json.dumps(kept) + "\n")
+    return True
 
 
 def _json(file: Path) -> dict[str, Any]:

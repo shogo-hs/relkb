@@ -1,6 +1,6 @@
 """テキストの書き出し先への出入り口。"""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Protocol
 
 from relkb.domain.entities.records import Snapshot
@@ -21,12 +21,11 @@ class Publisher(Protocol):
         """
         ...
 
-    def publish_doc(self, number: int, text: str, message: str) -> str | None:
+    def publish_docs(self, texts: Mapping[int, str], message: str) -> str | None:
         """まとめの文書のファイルを写し、変わっていれば履歴に残す。失敗しても例外は送出しない。
 
         Args:
-            number: 文書の番号。
-            text: 文書のファイルの中身（1 行目の欄も含めてそのまま）。
+            texts: 文書の番号から、ファイルの中身（1 行目の欄も含めてそのまま）への対応。
             message: 履歴に残す 1 行（例 `write_doc d12`）。
 
         Returns:

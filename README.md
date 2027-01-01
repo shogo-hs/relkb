@@ -1,227 +1,233 @@
-<p align="center"><img src="docs/assets/banner.png" alt="relkb: AI エージェントのためのナレッジベース"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/shogo-hs/relkb/main/docs/assets/banner.png" alt="relkb: a knowledge base for AI agents"></p>
 
 # relkb
 
-**AI エージェントのためのナレッジベースです。エージェントが調べて分かったことを、どこで知ったか・いつ正しかったかと一緒に残し、次のセッションでも使えるようにします。API の上限のような事実が変わり、エージェントが記録を直すと、その事実を前提にした決定を挙げて、見直すように知らせます。**
+**A knowledge base for AI agents. It keeps what your agent finds out, with the source and the dates it was true, so the next session can use it. When a fact such as an API limit changes and your agent updates it, relkb lists the decisions that relied on it, so they can be reviewed.**
 
-[MCP](https://modelcontextprotocol.io) でも[コマンド](docs/cli.ja.md)でも使えます。データは、手元のマシンの 1 つのフォルダに入ります。
+Use it over [MCP](https://modelcontextprotocol.io) or [from the command line](https://github.com/shogo-hs/relkb/blob/main/docs/cli.md). relkb keeps its data in one folder on your machine.
 
-[始め方](#始め方) | [詳しい使い方](docs/operations.ja.md) | [変更の一覧](CHANGELOG.md) | [English](README.en.md)
+[Quick start](#quick-start) | [Connect your app](https://github.com/shogo-hs/relkb/blob/main/docs/connect.md) | [Docs](https://github.com/shogo-hs/relkb/blob/main/docs/operations.md) | [Changelog](https://github.com/shogo-hs/relkb/blob/main/CHANGELOG.md) | [日本語](https://github.com/shogo-hs/relkb/blob/main/README.ja.md)
 
-> **In English:** read [README.en.md](README.en.md), and set `RELKB_LANG=en` when you install and whenever you run relkb. The commands are in its [Quick start](README.en.md#quick-start), or in [docs/cli.md](docs/cli.md) to use relkb without MCP. The commands on this page set relkb up in Japanese, and your agent may then write what it records in Japanese too.
+![An API limit changes, the old fact is replaced, and the inference and the decision that relied on it get a ⚠ asking for review](https://raw.githubusercontent.com/shogo-hs/relkb/main/docs/assets/stale.gif)
 
-![API の上限が変わり、古い事実を新しい事実に置き換えると、それを前提にした推論と決定に、見直しを促す ⚠ が付く](docs/assets/stale.ja.gif)
+> **日本語で使う方へ:** [README.ja.md](https://github.com/shogo-hs/relkb/blob/main/README.ja.md) を読み、そこにあるとおり `RELKB_LANG=ja` を付けて始めてください。このページのコマンドは relkb を英語で設定するので、エージェントが書く記録も英語になることがあります。
 
-## メモでは失われる、出所・正しかった期間・根拠のつながりを残す
+## It keeps what notes lose: the source, the dates it was true, and what rests on it
 
-エージェントが調べたことの多くは、次のセッションには残りません。`CLAUDE.md` やメモのファイル、エージェントのメモリ機能に書いておけば文は残りますが、出所まで残ることはあまりありません。書いておいた上限や価格があとで変わると、いつまで正しかったのか、どこで知ったのか、どの決定の前提にしたのかが、誰にも分からなくなります。
+Your agent looks something up, and most of it is gone by the next session. `CLAUDE.md`, notes files, and built-in memory carry the text over, but rarely where it came from. When a limit or a price in them changes, nobody can say how long it was true, what the source was, or which decisions relied on it.
 
-エージェントは、分かったことを長くても 1 段落の短い文にして、relkb に書き込みます。この 1 件を**主張**と呼びます。事実・推論・決定は分けて覚え、どれがどれの根拠かをつないだナレッジグラフにします。主張ごとに、次の 3 つが残ります。
+With relkb, your agent writes down what it learns as **claims**: short statements, a paragraph at most. Facts, inferences, and decisions are kept apart, and links between them show which rests on which. Together they form a knowledge graph. Every claim keeps three things:
 
-- **どこで知ったか。** 出所と、原文のままの引用です。出所が Web のページか、relkb に保存した文書なら、その引用が本当に載っているかを relkb が照合します。
-- **いつ正しかったか。** 事実が正しかった期間と、エージェントがそう信じていた期間を、別々に持ちます。古い主張は上書きせず、終わりの日付と理由を付けて残します（これを「閉じる」と呼びます）。過去のある日に、実際には何が正しく、エージェントは何を信じていたかを、あとから調べられます。
-- **何の根拠になっているか。** 推論には、根拠にした主張を必ず付けます（決定では任意です）。根拠の事実が置き換わると、それを直接・間接に根拠にした主張すべてに、見直しが必要だと伝える印（⚠）が付き、検索の結果に出ます。
+- **Where it came from.** A source and a word-for-word quote. For web pages and stored documents, relkb checks that the quote is really there.
+- **When it was true.** The dates when the fact was true and, separately, when your agent believed it. An old claim is never overwritten. It stays, with an end date and a reason (relkb calls this closing a claim). For any past day, you can look up what was true and what your agent believed.
+- **What rests on it.** An inference must name the claims it rests on. For a decision, this is optional. When a fact is replaced, every claim that rests on it, directly or not, is marked in search results with a ⚠ that asks for a review.
 
-relkb がページを見張るわけではありません。事実ごとに確かめ直す期限があり、過ぎると検索の結果に「要再確認」の印が付くので、エージェントが出所を読み直すきっかけになります。
+relkb does not watch web pages for you. Instead, each fact has a date to check it again. After that date, search marks it `recheck due`, and your agent knows to read the source again.
 
-紹介の動画（約 2 分 40 秒、音声と字幕つき。声は音声合成）:
+A 2-minute video introduction (with sound and captions; the voice is synthetic):
 
-https://github.com/user-attachments/assets/df185d79-bee6-40c7-b60d-dd96e044257a
+https://github.com/user-attachments/assets/72064221-7f89-4c29-ba13-fd0993418d2f
 
-## 例: API の上限が変わったら、どの決定を見直すか
+## Example: an API limit changes, and a decision needs another look
 
-11 月、エージェントが API の文書を読み、3 つの主張を覚えました。
+In November, your agent reads a docs page and remembers three claims:
 
-| | 主張 | 出所・根拠 |
+| | Claim | Source, and what it rests on |
 |---|---|---|
-| c1 事実 | Acme API の無料プランは、1 分あたり 100 リクエストまで。 | 出所: API の文書 |
-| c2 推論 | 夜間の同期が送るのは 1 分あたり 80 リクエストなので、無料プランに収まる。 | 根拠: c1 |
-| c3 決定 | 夜間の同期は、リクエストをためる待ち行列を作らずにリリースする。 | 根拠: c2、出所: Dana の発言 |
+| c1 fact | The Acme API's free plan allows 100 requests per minute. | source: the API docs |
+| c2 inference | The nightly sync sends 80 requests per minute, so it fits in Acme's free plan. | rests on c1 |
+| c3 decision | Ship the nightly sync without a request queue. | rests on c2; source: Dana |
 
-12 月 15 日、Acme が上限を 60 に下げました。エージェントはまだ知りません。ただ、c1 は 12 月 20 日が確かめ直す期限だったので、12 月 22 日に検索で出てきたときには「要再確認」の印が付いていました。エージェントはページを取得し直して新しい上限を知り、c1 を新しい主張 c4 に置き換えました。そのあと同期について検索すると、こう返ります（実際の出力の抜粋。データは架空）。
+On December 15, Acme lowers the limit to 60. Nobody tells your agent. But c1 was due for a recheck on December 20, so when a search returns it on December 22, it is marked `recheck due`. The agent fetches the page again, sees the new limit, and replaces c1 with a new claim, c4. From then on, a search about the sync returns this (real output, shortened; the data is an example):
 
 ```text
-c3 [決定] 夜間の同期は、リクエストをためる待ち行列を作らずにリリースする。
-   一致 100% / 2026-11-20〜 / 対象: Acme API / 出所: person:Dana
-   ⚠ 根拠が閉じている: c1（c2 経由）（history で経緯を見て見直す）
-c2 [推論] 夜間の同期が送るのは 1 分あたり 80 リクエストなので、無料プランに収まる。
-   一致 57% / 2026-11-20〜 / 対象: Acme API / 出所: https://docs.acme.example/rate-limits
-   ⚠ 根拠が閉じている: c1（history で経緯を見て見直す）
+c3 [decision] Ship the nightly sync without a request queue.
+   100% match / from 2026-11-20 / entities: Acme API / sources: person:Dana
+   ⚠ basis closed: c1 (via c2) (use history to see what happened, then review this claim)
+c2 [inference] The nightly sync sends 80 requests per minute, so it fits in Acme's free plan.
+   66% match / from 2026-11-20 / entities: Acme API / sources: https://docs.acme.example/rate-limits
+   ⚠ basis closed: c1 (use history to see what happened, then review this claim)
 ```
 
-⚠ は、根拠をたどると、もう閉じた主張 c1 に行き着くので見直しが要る、という印です。「この決定は API の上限に頼っていた」と、誰かが覚えておく必要はありません。
+The ⚠ mark means that c1, which these claims rest on, has been closed, so they need another look. Nobody had to remember that the decision depended on a rate limit.
 
-### 過去のある日に、何が正しかったかも分かる
+### You can also ask what was true on a past day
 
-古い主張は、正しかった期間と、閉じた理由を付けて残ります。上限が変わったのは 12 月 15 日で、エージェントが知ったのは 12 月 22 日です。relkb は、変わった日と知った日の両方を持つので、その間の日について聞くと、答えが 2 つ出ます。
+The old claim stays, with the dates it was true and the reason it was closed. The limit changed on December 15, but your agent found out on December 22. relkb keeps both dates, so a question about the days in between has two answers:
 
-| 12 月 20 日の時点 | 無料プランの上限 | |
+| On December 20 | Free plan limit | |
 |---|---|---|
-| 実際に正しかったこと | 1 分あたり 60 | c4 |
-| エージェントが信じていたこと | 1 分あたり 100 | c1 |
+| What was true | 60 per minute | c4 |
+| What your agent believed | 100 per minute | c1 |
 
-たとえばこの日に、エージェントが同期を 1 分あたり 90 リクエストに増やしていたとします。実際の上限の 60 を超えていますが、増やしたのは、エージェントがまだ上限を 100 だと信じていたからだと、あとから分かります。ある日の時点の主張をまとめて見るには、[`relkb query` を 1 回実行します](docs/operations.ja.md#過去のある日について聞く)。
+Say your agent had raised the sync to 90 requests per minute that day. That would have broken the real limit, but you could see why: the agent still believed it was 100. To list everything for a past day, run [one `relkb query` command](https://github.com/shogo-hs/relkb/blob/main/docs/operations.md#ask-about-a-past-day).
 
 <details>
-<summary>c4 の経緯を <code>history</code> で見たときの出力</summary>
+<summary>What <code>history</code> shows for c4</summary>
 
-実際の出力の抜粋です。
+Real output, shortened:
 
 ```text
-c4 [事実] Acme API の無料プランは、1 分あたり 60 リクエストまで。
-   正しい期間 2026-12-15〜 / 知った日時 2026-12-22T09:00:00Z / 確かめた日 2026-12-22、次の期限 2027-01-21
-   出所: https://docs.acme.example/rate-limits 「2026-12-15 から、無料プランは 1 分あたり 60 リクエストまで。」
-   置き換えの経緯（新しい順）:
-     c4 2026-12-15〜 Acme API の無料プランは、1 分あたり 60 リクエストまで。
-     c1 2026-11-20〜2026-12-15 Acme API の無料プランは、1 分あたり 100 リクエストまで。（閉じた 2026-12-22T09:00:00Z。理由: Acme が上限を下げた）
+c4 [fact] The Acme API's free plan allows 60 requests per minute.
+   valid from 2026-12-15 / recorded at 2026-12-22T09:00:00Z / checked on 2026-12-22, next due 2027-01-21
+   source: https://docs.acme.example/rate-limits "From 2026-12-15, the free plan allows 60 requests per minute."
+   replacement history (newest first):
+     c4 from 2026-12-15 The Acme API's free plan allows 60 requests per minute.
+     c1 2026-11-20 to 2026-12-15 The Acme API's free plan allows 100 requests per minute. (closed at 2026-12-22T09:00:00Z; reason: Acme lowered the limit)
 ```
 
 </details>
 
-## 始め方
+## Quick start
 
-[uv](https://docs.astral.sh/uv/) と git が要ります。Linux と macOS で動きます（Windows は WSL の中で使います）。Python 3.14 は uv が入れます。
+**Using Codex, Cursor, VS Code, or Claude Desktop?** Go to [Connect your app](https://github.com/shogo-hs/relkb/blob/main/docs/connect.md). One setting makes the app run `relkb mcp`, with no service to register and no token to copy. It works in Claude Code too.
+
+For Claude Code, you can set up everything with one command. You need [uv](https://docs.astral.sh/uv/) and git, on Linux or macOS (on Windows, use WSL). uv installs Python 3.14 for you.
 
 ```bash
 uv tool install git+https://github.com/shogo-hs/relkb && "$(uv tool dir --bin)/relkb" setup
 ```
 
-`relkb setup` は、変える中身を全部見せてから、進めてよいかを聞きます。`y` と答えると、次のことをします。
+`relkb setup` shows you every change and asks before it makes any. If you answer `y`, it does this:
 
-- サーバーを常駐させる。`127.0.0.1` だけで待ち受けます。落ちても、マシンを再起動しても、また起動します（macOS では、ログインしたとき）。
-- Claude Code があれば、つないで、いつ relkb を使うかの指示を `~/.claude/CLAUDE.md` に 3 項目足す。relkb が自分から動くことはなく、探すのも書き込むのもエージェントだからです。
+- Runs the server in the background. It listens on `127.0.0.1` only, and starts again after a crash or a reboot (on macOS, when you log in).
+- If you have Claude Code, connects it to the server and adds three items to `~/.claude/CLAUDE.md` that say when to use relkb. relkb does nothing on its own: your agent does the searching and the writing.
 
-Claude Code が無ければ、サーバーを常駐させたあとに、お使いの MCP クライアントに設定する URL と、合言葉のあるファイルを表示します。指示の 3 項目は、[手で設定する](docs/operations.ja.md#手で設定する)からコピーして足してください。
+Running it again does not add anything twice. Setup keeps a list of what it added in `~/.config/relkb-setup.json`. To undo it, run `relkb setup --undo`. That removes only the settings that setup added, and keeps what relkb has stored. The list is deleted once everything is undone.
 
-もう一度実行しても、二重にはなりません。setup は、足した物を `~/.config/relkb-setup.json` に控えます。元に戻すには `relkb setup --undo` を実行します。外すのは setup が足した設定だけで、relkb に覚えさせた記録は残ります。控えのファイルも、元に戻し終えると消えます。
+relkb's messages are in English. For Japanese, follow the [Japanese README](https://github.com/shogo-hs/relkb/blob/main/README.ja.md#始め方), which runs setup with `RELKB_LANG=ja`. relkb then keeps using the language you ran setup with. If you ran setup with version 0.5.9 or earlier and see Japanese messages, run `relkb setup --undo`, then `RELKB_LANG=en relkb setup`. This keeps your claims, but does not translate them.
 
-あとは、エージェントに何か調べさせ、新しいセッションで同じことを聞いてみてください。
+Now ask your agent to look something up. In a new session, ask about it again.
 
-既にメモがあるなら、どれを移すかをエージェントに伝えてください。どこを主張にし、何を出所にするかは、サーバーが配る手引きに書いてあります。
+Already have notes? Tell your agent which ones to move. A guide from the server tells it which parts become claims, and what to cite as their source.
 
-`relkb setup` は、初めて使う人のためのコマンドです。ポートやデータの置き場を変えるとき、relkb をもう自分で設定してあるとき、常駐させたくないときは、[手で設定します](docs/operations.ja.md#手で設定する)。サーバーも MCP も使わずに、[`relkb call`](docs/cli.ja.md) でツールをコマンドとして使うこともできます。
+`relkb setup` is for first-time use. To change the port or the data folder, if you have already set relkb up yourself, or to run the server only when you want it, [set it up by hand](https://github.com/shogo-hs/relkb/blob/main/docs/operations.md#set-it-up-by-hand). You can also skip the server and MCP: with [`relkb call`](https://github.com/shogo-hs/relkb/blob/main/docs/cli.md), your agent runs the same tools as commands.
 
-## 仕組み: 書き込みを毎回検査して、グラフに残す
+## How it works: every write is checked, then stored in a graph
 
 ```mermaid
 flowchart LR
-  A["エージェントのセッション<br/>（何本でも）"] -- "MCP か<br/>コマンド" --> S["relkb<br/>書き込みを毎回検査"]
-  S -- "主張と、そのつながり" --> DB[("グラフ DB")]
-  S -- "Web の原文とまとめ" --> D[("文書")]
-  S -- "変わるたびにテキストへ書き出してコミット" --> G[("git の履歴")]
-  S -- "ページを取得" --> W["Web"]
+  A["Agent sessions<br/>(any number)"] -- "MCP or<br/>command line" --> S["relkb<br/>checks every write"]
+  S -- "claims and how they connect" --> DB[("graph database")]
+  S -- "web pages and notes" --> D[("documents")]
+  S -- "text export, committed on every change" --> G[("git history")]
+  S -- "fetches pages" --> W["Web"]
 ```
 
-### 引用を出所と照合し、古くなった事実に印を付ける
+### Quotes are checked, and old facts are marked
 
-- **出所は relkb が自分で読む。** Web のページを取得して本文を残し、引用と照合します。引用がページに無ければ、その主張は登録できません。
-- **事実には期限がある。** 事実ごとに、最後に確かめた日と、確かめ直す間隔があります。間隔を過ぎると、出所を読み直すまで「要再確認」の印が付きます。
-- **間接の根拠までたどって、印を付ける。** 主張を置き換えるか閉じると、それを根拠にした主張にも、さらにその主張を根拠にした主張にも、「根拠が閉じている」の印が付きます。
-- **「変わった」と「間違えていた」を分ける。** 変わった主張には、正しかった期間が残ります。最初から誤りだった主張は、正しかった期間が無いものとして閉じます。
-- **あなたが決めたことを見分けられる。** 人の発言を出所に持たない決定には、「人の確認なし」の印が付きます。
-- **消せるのはあなただけ。** 間違って入れた主張について、エージェントにできるのは消す提案までです。あなたがパスキーで承認すると消えます。
+- **relkb reads the source itself.** It fetches the page, keeps the text, and checks the quote against it. If the quote is not on the page, the claim is not stored.
+- **Facts expire.** Each fact has the day it was last checked and a recheck interval. After that, search marks it `recheck due` until someone reads the source again.
+- **Marks follow every link.** When a claim is replaced or closed, the claims that rest on it are marked `basis closed`, and so are the claims that rest on those.
+- **Decisions that need review are in one list.** Ask your agent which decisions rest on something that changed, and relkb gives it [one list](https://github.com/shogo-hs/relkb/blob/main/docs/operations.md#see-every-decision-that-needs-review), with the old fact and the current one. Decisions with no linked reason, where relkb cannot tell, are listed separately.
+- **"It changed" is not "we were wrong".** A claim that changed keeps the dates it was true. A claim that was wrong from the start is closed as never true.
+- **Your decisions stand apart.** A decision that cites no person is marked `not confirmed by a person`.
+- **Only you can delete.** For a claim recorded by mistake, an agent can only propose deleting it. You approve that with a passkey.
 
 <details>
-<summary>引用が無いときとページが変わったときの扱い、そのほかの印</summary>
+<summary>When a quote is missing or a page changes, and other marks</summary>
 
-- 引用がページに無いと、理由と直し方を付けて断ります。
+- A claim whose quote is not on the page is refused with the reason and the fix:
 
   ```text
   rejected: quote_not_found
-  quote_not_found: https://docs.acme.example/rate-limits の原文（doc:d1）のどの 1 行にも、その引用が無い（本文が無いときも）。read_doc で読み直し、1 行の中から原文のままの引用で呼び直す
+  quote_not_found: No single line of the original(s) (doc:d1) contains the quote from https://docs.acme.example/rate-limits (or there is no body). Read the document again with read_doc, then call again with a word-for-word quote from a single line
   ```
 
-- エージェントがページを取得し直して、中身が変わっていたら、新旧の本文を両方残し、引用した行が無くなった主張を知らせます。
-- 出所に出てこない数値には印を付けます。
-- 期限を過ぎた事実を根拠にした主張にも、「根拠が要再確認」の印が付きます。
+- When your agent fetches a page again and it has changed, relkb keeps both versions and says which claims quoted a line that is gone.
+- Numbers in a claim that do not appear in the source are marked.
+- Everything that rests on an overdue fact is marked too, as `basis recheck due`.
 
 </details>
 
-### どのエージェントも、同じ記憶と同じ決まりを使う
+### All your agents share one memory and one set of rules
 
-- **MCP でもコマンドでも使える。** どのツールも両方から呼べて、入力の検査も返ってくる結果も同じです。[`relkb call`](docs/cli.ja.md) はサーバーを起動しなくても動くので、スクリプトからも、MCP のサーバーを足せないマシンでも使えます。
-- **1 つのサーバーを、どのエージェントからも使える。** いくつものセッションや MCP クライアントから同時に使えます。[ほかのマシンからも](docs/operations.ja.md#ほかの機械からつなぐ)つなげます。あるセッションが覚えたことは、ほかのセッションからすぐに見つかります。
-- **短い答えを先に返す。** `search` が返すのは、長くても 1 段落の主張です。足りなければ `read_doc` で、主張のもとになったページやまとめを、引用した行のところから読めます。
-- **書き方の決まりは、サーバーが守らせる。** 出所の無い主張や、根拠の無い推論は受け付けず、理由と直し方を返します。何を覚えるか、出所をどう選ぶかの手引きも、サーバーが MCP のスキルとして配ります。
-- **同じものを、別の名前でばらばらに覚えない。** 主張には、何についての話かを示す「対象」が付きます（上の例では Acme API）。対象ごとに定義と別名を持つので、どの名前で探しても見つかります。今ある主張とほとんど同じ文の主張は断り、既にあるものを見せます。
+- **MCP or the command line.** Every tool works both ways, with the same checks and the same results. [`relkb call`](https://github.com/shogo-hs/relkb/blob/main/docs/cli.md) needs no running server, so it also works in scripts and on a computer where you cannot add MCP servers.
+- **One server for all your agents.** Any number of sessions and MCP clients can use it at the same time, including [from your other machines](https://github.com/shogo-hs/relkb/blob/main/docs/operations.md#connect-from-other-machines). As soon as one session stores a claim, the others can find it.
+- **Short answers first.** Search returns claims of one paragraph. When a claim is not enough, `read_doc` opens the page or note behind it at the quoted line.
+- **The server enforces the rules.** A claim with no source, or an inference with no basis, is refused with the reason and the fix. The guides on what to record and how to choose sources also come from the server, as skills over MCP.
+- **One entry per thing, whatever it is called.** Each claim is linked to what it is about (Acme API in the example above). That entry has a definition and a list of other names, and a search under any of them finds the claim. relkb refuses a claim worded almost the same as an active one, and shows the agent what is already there.
 
 <details>
-<summary>範囲の絞り込み、サーバーとコマンドの同時使用、手引きの更新</summary>
+<summary>Scopes, using the server and commands together, and updating the guides</summary>
 
-- 主張にはプロジェクトの名前などの範囲を付けられ、1 つのプロジェクトの中だけを探すこともできます。
-- 当たる主張が無ければ、無いと返します。
-- サーバーが動いているときは、コマンドもそのサーバーを通るので、両方を同時に使えます。
-- relkb を更新すると、サーバーが配る手引きも新しくなり、つないでいるどのエージェントにも新しい版が届きます。
+- A claim can have a scope, such as a project name, so that a search can stay within one project.
+- When nothing matches, search says so.
+- While a server is running, the commands go through it, so you can use both at once.
+- Updating relkb also updates the guides for every agent that gets them from the server.
 
 </details>
 
-### 全部を自分で読めて、別のマシンにも移せる
+### You can read all of it, and move it to another machine
 
-- **全部を自分の目で読める。** `relkb read` は有効な主張の全部を Markdown で出し、`relkb query` は閉じた主張も含めて Cypher で問い合わせます。どのクライアントが何を探し、何を受け取り、何を書いたかも記録に残ります。
-- **主張は、テキストでも残る。** 主張が変わるたびに、テキストに書き出して手元の git にコミットします。データベースが壊れても、[そのテキストから主張を作り直せます](docs/operations.ja.md#書き出す作り直す)。
-- **一部だけを持ち出せる。** [1 つの話題についての今の主張](docs/operations.ja.md#一部の主張を別の-relkb-に足す)を、出所や文書と一緒に、別のマシンの relkb に足せます。[claude.ai から読む](docs/operations.ja.md#claudeai-から読む公開口)こともできます。
+- **Nothing is hidden.** `relkb read` prints every active claim as Markdown, and `relkb query` runs Cypher over all of them, closed ones included. relkb also records which client searched for what, what it got back, and what it wrote.
+- **Claims are also kept as text.** Whenever a claim changes, relkb exports it as text and commits it to a local git repository. If the database ever breaks, relkb can [rebuild your claims from that text](https://github.com/shogo-hs/relkb/blob/main/docs/operations.md#export-and-rebuild).
+- **You can take part of it with you.** [Copy the current claims about one topic](https://github.com/shogo-hs/relkb/blob/main/docs/operations.md#copy-some-claims-to-another-relkb) to a relkb on another machine, with their sources and documents, or [read yours from claude.ai](https://github.com/shogo-hs/relkb/blob/main/docs/operations.md#read-from-claudeai-public-endpoint).
 
-## 仕事の手順も、うまくいかなかったやり方と一緒に残せる
+## It can also keep how a task was done, including what failed
 
-仕事をどう進めたか、どこで失敗したかが、手順として書き残されることはあまりありません。relkb は、それを次に使える手順として残せます。
+The steps that got a task done, and the ones that failed, are rarely written down. relkb can keep them as a procedure for next time.
 
-仕事が片付いたら、エージェントが Claude Code のセッションの記録を relkb に読み込ませます。どのコマンドを実行し、それぞれ成功したか失敗したかが分かる記録です。エージェントは、それを短い手順にまとめます。ステップは仕事の区切りごとに 1 つで、失敗したステップと理由も残します。新しい手順を採用するかどうかは、あなたが決めます。次に同じ仕事をするときは、エージェントが採用済みの手順を読むので、試行錯誤からやり直さずに済みます。
+After a task, your agent loads the log of its Claude Code session into relkb: every command, and whether it worked. From the log, it writes a short procedure with one step per stage, and keeps the steps that failed and why. You decide whether to adopt a new procedure. The next time that task comes up, the agent looks up the adopted one instead of starting from trial and error.
 
-手順も、事実と同じように古くなります。手順ごとに最後に成功した日が出て、確かめ直す期限を過ぎたときや、根拠にした主張が閉じたときに印が付きます。手順はファイルにして人に渡せます。パスワードや鍵は、relkb が見分けられたものを伏せて書き出します。
+Procedures age like facts. Each one shows when it last worked, and is marked when it is overdue for a check or when a claim it rests on is closed. You can also share a procedure as a file. relkb masks the passwords and keys it recognizes.
 
-## 向く人・向かない人
+## Is it for you?
 
-Claude Code などの AI エージェントに、調べ物や長く続く仕事を任せていて、答えの出所をたどれるようにしたい人に向きます。入れるのは、変わりうることと、あとで「あのときはどうだったか」と聞かれそうなことです。バージョン、上限、価格、調べた結論、決定とその理由などです。
+It fits if you have an AI agent, such as Claude Code, do research or work on long-running projects, and you want answers you can trace. Store what can change and what someone may ask about later: versions, limits, prices, findings, and decisions with their reasons.
 
-次のものが欲しい場合は向きません。
+It does not fit if you want one of these:
 
-- **`CLAUDE.md` やエージェントのメモリ機能の代わり。** 守らせたい決まり、好み、作業の途中経過は、そちらに置いてください。relkb が覚えるのは、エージェントが出所を付けて書いたものだけで、主張は探したときにしか出てきません。
-- **文書の検索エンジン。** 文書を一覧したり検索したりする機能はありません。文書は、それを出所にした主張から開きます。
+- **A replacement for `CLAUDE.md` or built-in memory.** Keep rules, preferences, and work in progress there. relkb stores only what your agent decides to write, with a source, and a claim is seen only when someone searches for it.
+- **A document search engine.** You cannot list or search documents. You open one from a claim that cites it.
 
-## 使うツール: どれも MCP とコマンドの両方で呼べる
+## Tools: all of them work over MCP and on the command line
 
-コマンドでは `relkb call <ツール> '<JSON の引数>'` で呼びます。よく使うのは、探す `search`、覚える `remember`、Web のページを取得する `fetch_doc` です。
+On the command line, call a tool with `relkb call <tool> '<arguments as JSON>'`. The ones used most are `search` to find claims, `remember` to store one, and `fetch_doc` to get a web page.
 
 <details>
-<summary>ツールの一覧と、サーバーが配る手引き</summary>
+<summary>All tools, and the guides that the server hands out</summary>
 
-| | ツール | すること |
+| | Tool | What it does |
 |---|---|---|
-| 主張 | `search` | 主張を探す。調べる前に呼ぶ |
-| | `remember` | 主張を覚える。古い主張を置き換える |
-| | `recheck` | 新しい引用を付けて、今も正しいと確かめる |
-| | `retire` | 置き換え先の無い主張を閉じる |
-| | `history` | 主張 1 件の出所・根拠・置き換えの経緯を読む。対象を渡すと、その対象についての主張の一覧を読む |
-| | `propose_disposal` | 間違って入れた主張を消すことを提案する |
-| 文書 | `fetch_doc` | Web のページを取得し、本文を残す |
-| | `write_doc`・`read_doc`・`edit_doc` | まとめを書く・読む・直す |
-| 手順 | `ingest_run`・`read_ops` | 終わったセッションの記録を取り込む・読む |
-| | `write_procedure`・`decide_procedure`・`share_procedure` | 手順の下書きを作る・採用する・配る |
+| Claims | `search` | Find claims. Call it before researching. With a date, list everything saved since then, with counts by topic |
+| | `remember` | Store a claim, or replace an old one |
+| | `recheck` | Confirm a claim with a fresh quote |
+| | `retire` | Close a claim that has no replacement |
+| | `history` | Show one claim's sources, bases, and past versions, or all claims about one thing |
+| | `propose_disposal` | Propose deleting claims that were recorded by mistake |
+| Documents | `fetch_doc` | Fetch a web page and keep its text |
+| | `write_doc` / `read_doc` / `edit_doc` | Write, read, and edit notes |
+| Procedures | `ingest_run` / `read_ops` | Load a finished session's log, and read it |
+| | `write_procedure` / `decide_procedure` / `share_procedure` | Draft, adopt, and share a procedure |
 
-サーバーが配る手引き（スキル）は、次の 4 本です: [writing-claims](src/relkb/adapters/inbound/skills/ja/writing-claims/SKILL.md)・[keeping-documents](src/relkb/adapters/inbound/skills/ja/keeping-documents/SKILL.md)・[migrating-documents](src/relkb/adapters/inbound/skills/ja/migrating-documents/SKILL.md)・[recording-operations](src/relkb/adapters/inbound/skills/ja/recording-operations/SKILL.md)。
+The guides that the server hands out are four skills: [writing-claims](https://github.com/shogo-hs/relkb/blob/main/src/relkb/adapters/inbound/skills/en/writing-claims/SKILL.md), [keeping-documents](https://github.com/shogo-hs/relkb/blob/main/src/relkb/adapters/inbound/skills/en/keeping-documents/SKILL.md), [migrating-documents](https://github.com/shogo-hs/relkb/blob/main/src/relkb/adapters/inbound/skills/en/migrating-documents/SKILL.md), and [recording-operations](https://github.com/shogo-hs/relkb/blob/main/src/relkb/adapters/inbound/skills/en/recording-operations/SKILL.md).
 
 </details>
 
-## データは 1 つのフォルダに入る
+## Your data is one folder
 
-- 場所は `~/.local/share/relkb` です（`RELKB_HOME` で変えられます）。バックアップは、サーバーを止めてからフォルダをコピーします（[手順](docs/operations.ja.md#控えを取る)）。フォルダを消せば、データは全部消えます。
-- 利用状況の送信はありません。relkb 自身は言語モデルを呼ばないので、API キーは要りません。検索は言葉の一致で動き、言い回しの違いも拾いたければ[埋め込みモデル](docs/operations.ja.md#埋め込みを使う任意)を足せます。外につなぐのは、エージェントが頼んだページを取得するときと、埋め込みモデルをダウンロードするときだけです。
-- フォルダの中の `token` は、接続に要る合言葉です。リポジトリに入れないでください。
-- ツールの出力や画面の文言は、既定では日本語です。`RELKB_LANG=en` で英語になります。主張を書く言語も、これに引きずられることがあります。書いたあとの主張は訳しません。
+- It is `~/.local/share/relkb` (change it with `RELKB_HOME`). To back it up, close the apps that use relkb, stop the server, and copy the folder ([how](https://github.com/shogo-hs/relkb/blob/main/docs/operations.md#back-up)). Delete the folder to remove everything.
+- relkb sends no telemetry. It never calls a language model, so it needs no API key. Search matches words. To also match different wording, you can add an [embedding model](https://github.com/shogo-hs/relkb/blob/main/docs/operations.md#use-embeddings-optional). The server goes online only to fetch a page your agent asked for, and to download that model.
+- The token in that folder is what lets a client connect. Do not commit it.
+- Messages are in English. For Japanese, set `RELKB_LANG=ja` for the server and in your shell (`relkb setup` remembers the language, so you do not need this after it). Your agent may write claims in the language of the messages, and relkb does not translate them afterwards.
 
-やめるときは、`relkb setup --undo` を実行してから `uv tool uninstall relkb` を実行します。手で設定したなら、[その設定も外します](docs/operations.ja.md#やめる)。
+To uninstall, run `relkb setup --undo`, then `uv tool uninstall relkb`. If you set relkb up by hand, [remove those settings too](https://github.com/shogo-hs/relkb/blob/main/docs/operations.md#uninstall).
 
-## 開発の状況: 1.0 より前で、保存の形が変わることがある
+## Status: before 1.0, and the storage format can still change
 
-1 人が毎日使いながら保守しています。マイナーバージョンが上がるときに保存の形が変わることがあり、そのときは [変更の一覧](CHANGELOG.md) に書きます。保存には組み込み型のグラフ DB [relate](https://relatedb.ai) を使い、バージョンを 1 つに固定しています。
+relkb is maintained by one person, who uses it every day. The storage format can change between minor versions, and the [changelog](https://github.com/shogo-hs/relkb/blob/main/CHANGELOG.md) says so when it does. Storage uses [relate](https://relatedb.ai), an embedded graph database, pinned to one version.
 
-## もっと詳しく
+## Learn more
 
-- [docs/operations.ja.md](docs/operations.ja.md): 常駐・ほかのマシンからの接続・消す提案の承認・中身の読み方・困ったとき
-- [docs/cli.ja.md](docs/cli.ja.md): コマンドから使う
-- [docs/adr/](docs/adr/README.md): 設計判断とその理由
-- [CONTRIBUTING.md](CONTRIBUTING.md)・[SECURITY.md](SECURITY.md)（英語）
+- [docs/connect.md](https://github.com/shogo-hs/relkb/blob/main/docs/connect.md): settings to paste for Claude Code, Codex, Cursor, VS Code, and Claude Desktop
+- [docs/operations.md](https://github.com/shogo-hs/relkb/blob/main/docs/operations.md): run it as a service, connect from other machines, approve deletions, read your data, fix problems
+- [docs/cli.md](https://github.com/shogo-hs/relkb/blob/main/docs/cli.md): use it from the command line
+- [docs/adr/](https://github.com/shogo-hs/relkb/blob/main/docs/adr/README.md): design decisions and their reasons (in Japanese)
+- [CONTRIBUTING.md](https://github.com/shogo-hs/relkb/blob/main/CONTRIBUTING.md) and [SECURITY.md](https://github.com/shogo-hs/relkb/blob/main/SECURITY.md)
 
-## ライセンス
+## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/shogo-hs/relkb/blob/main/LICENSE)
+
+<!-- mcp-name: io.github.shogo-hs/relkb -->

@@ -1,3 +1,4 @@
+import contextlib
 import os
 import re
 import subprocess
@@ -9,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import relate
 
 from relkb.adapters.home import Home, KnowledgeBase, open_knowledge_base
 from relkb.application.services.replies import Caller, Reply
@@ -118,6 +120,10 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Home:
 def kb(home: Home, clock: FakeClock) -> Iterator[KnowledgeBase]:
     opened = open_knowledge_base(home, clock)
     yield opened
+    # snapshot は前に読んだ主張を使い回す。どのテストの書き込みのあとでも、全部を読み直した中身と同じか
+    # （テストが先に閉じていれば比べない）
+    with contextlib.suppress(relate.ProgrammingError):
+        assert opened.store.snapshot(with_calls=False).claims == tuple(opened.store._claims())
     opened.close()
 
 

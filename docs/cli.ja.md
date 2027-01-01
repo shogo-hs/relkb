@@ -1,8 +1,6 @@
 # コマンドから使う
 
-[English](cli.md) | [README](../README.md) | [relkb を動かす](operations.ja.md)
-
-> **In English:** use the commands in [cli.md](cli.md), which set `RELKB_LANG=en`.
+[English](cli.md) | [README](../README.ja.md) | [relkb を動かす](operations.ja.md)
 
 エージェントが MCP で呼べるツールは、どれもコマンドから使えます。サーバーを起動する必要が無いので、スクリプトからも、会社が管理する機械など MCP のサーバーを足せない環境でも使えます。入力の検査、断りの文、返事、呼び出しの記録は、MCP でつないだときと同じです（[ADR 0027](adr/0027-call-tools-from-the-command-line.md)）。
 
@@ -12,8 +10,11 @@
 
    ```bash
    uv tool install git+https://github.com/shogo-hs/relkb
+   export RELKB_LANG=ja
    relkb skills ~/.claude/skills
    ```
+
+   relkb のメッセージとスキルは、何も設定しないと英語です。エージェントが実行するコマンドも日本語になるように、`export RELKB_LANG=ja` を `~/.bashrc` などのシェルの設定ファイルにも足します。足さないと、エージェントが書く主張も英語になることがあります。
 
 2. コマンドで使うことをエージェントに伝えます。Claude Code なら、[手で設定する](operations.ja.md#手で設定する)の 3 項目と一緒に、次の行を `~/.claude/CLAUDE.md` に足します。
 
@@ -56,7 +57,7 @@ relkb call write_doc - < args.json
 
 **サーバーが動いていないとき**は、呼ぶたびに自分で保存先を開くので、1 回に 1 秒以上かかります。主張が約 3,000 件の置き場では、遅めのコンピューターの `search` で約 3.5 秒でした。ほかの `relkb call`・`import`・`merge` が置き場を使っていれば、空くのを 30 秒まで待ちます。
 
-**同じ置き場でサーバーが動いているとき**（[承認画面](operations.ja.md#消す提案を承認する承認画面)を開いているときなど）は、呼び出しをそのサーバーに渡します。設定は要りません（[ADR 0040](adr/0040-hand-cli-calls-to-the-running-server.md)）。自分で保存先を開くよりずっと速く、同じくらい遅めのコンピューターの空の置き場では、`search` がたいてい 0.4〜0.7 秒でした（サーバーが無いと 2.3 秒以上）。エージェントが何度も呼ぶなら、サーバーを動かしておいてください。
+**同じ置き場でサーバーが動いているとき**（[承認画面](operations.ja.md#消す提案を承認する承認画面)を開いているときなど）は、呼び出しをそのサーバーに渡します。設定は要りません（[ADR 0040](adr/0040-hand-cli-calls-to-the-running-server.md)）。自分で保存先を開くよりずっと速く、同じくらい遅めのコンピューターの空の置き場では、`search` がたいてい 0.4〜0.7 秒でした（サーバーが無いと 2.3 秒以上）。サーバーが起動の途中なら 30 秒まで待ち、受け付けが始まりしだい渡します。エージェントが何度も呼ぶなら、サーバーを動かしておいてください。
 
 渡したあとで接続が切れると、コマンドは呼び直さずに、終了コード 1 で終わります。サーバーがもう処理を終えているかもしれないためです。書き込むツールを呼んでいたなら、`search` か `history` で通ったかを確かめてから、呼び直してください。
 

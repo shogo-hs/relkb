@@ -4,6 +4,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -93,6 +94,44 @@ def test_kb_files_match_a_fresh_export_after_every_tool_call(
 
     assert read_all(home.kb) == read_all(tmp_path / "fresh")
     assert not (home.kb / "calls.jsonl").exists()
+
+
+def test_kb_files_follow_changed_removed_and_undone_claims(
+    kb: KnowledgeBase, home: Home, tmp_path: Path
+) -> None:
+    fill(kb)
+    before = kb.store.snapshot(with_calls=False).claims
+    # 途中で失敗して取り消した書き込みは、次の書き出しに残らない
+    with pytest.raises(relate.Error), kb.store._transaction():
+        kb.store._close(3, at="2026-11-26T00:00:00Z", reason="取り消す", valid_to="2026-11-26")
+        kb.store._rows("この文は断られる")
+    # 番号の途中の主張が消えて、後ろの行がずれる
+    kb.store.purge([4], [], at="2026-11-26T00:00:00Z", proposal=None, reason="誤登録")
+    # 手で直した書き出しは、変わっていない行も含めて元に戻す
+    (home.kb / "claims.jsonl").write_text("手で直した\n", encoding="utf-8")
+    assert kb.remember(CALLER, fact("会場は横浜の本社", based_on=[])).ok
+
+    kb.close()
+    fresh = RelateStore(home.store, read_only=True)
+    write_snapshot(tmp_path / "fresh", fresh.snapshot(with_calls=False), with_calls=False)
+    ids = [claim.id for claim in fresh.snapshot(with_calls=False).claims]
+    fresh.close()
+
+    assert [claim.id for claim in before] == [1, 2, 3, 4]
+    assert ids == [1, 2, 3, 5]
+    assert read_all(home.kb) == read_all(tmp_path / "fresh")
+
+
+def test_snapshot_reads_again_only_what_was_written(kb: KnowledgeBase) -> None:
+    fill(kb)
+    first = kb.store.snapshot(with_calls=False).claims
+    assert kb.recheck(CALLER, "c3", {"locator": "person:山田", "quote": "今もフォルダ"}).ok
+
+    second = kb.store.snapshot(with_calls=False).claims
+
+    # 確かめ直した c3 だけが読み直され、ほかは前に読んだものを使う
+    assert [new is old for new, old in zip(second, first, strict=True)] == [True, True, False, True]
+    assert [len(claim.cites) for claim in second] == [1, 1, 2, 1]
 
 
 def test_export_import_export_gives_the_same_bytes(
@@ -464,6 +503,90 @@ def test_import_that_fails_while_loading_leaves_no_store(
 
     assert not home.store.exists()
     assert main(["import", str(folder)]) == 0
+
+
+def run_import(home: Home, folder: Path, before: str = "") -> subprocess.CompletedProcess[str]:
+    """別のプロセスで `relkb import` を流す。before は、その前に同じプロセスで流す Python の文。"""
+    code = f"import sys\n{before}\nfrom relkb.adapters.inbound.cli import main\nsys.exit(main())"
+    return subprocess.run(  # noqa: S603
+        [sys.executable, "-c", code, "import", str(folder)],
+        env={**os.environ, "RELKB_HOME": str(home.root)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_import_takes_more_than_relate_commits_at_once(
+    home: Home, clock: FakeClock, tmp_path: Path
+) -> None:
+    folder, rows = exported(tmp_path, home, clock)
+    # relate が 1 回の確定で受け付けるのは 256 MB まで。4 バイトの字の引用で、それを超える量を作る
+    many = 1800
+    open_row = {**rows[0], "closed_at": None, "close_reason": None, "valid_to": None}
+    with (folder / "claims.jsonl").open("a", encoding="utf-8") as file:
+        for number in range(5, 5 + many):
+            cites = [
+                {"source": 1, "quote": f"{number}-{i}" + "𠮷" * 1950, "at": "2026-11-25"}
+                for i in range(20)
+            ]
+            row = {**open_row, "id": number, "text": f"倉庫 {number} の棚", "cites": cites}
+            file.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+    result = run_import(home, folder)
+    # 約 270 MB あるので、pytest が残すフォルダに置いていかない
+    (folder / "claims.jsonl").unlink()
+
+    assert (result.returncode, result.stderr) == (0, f"{folder} から {home.store} を作った\n")
+    store = RelateStore(home.store, read_only=True)
+    counts, last = store.counts(), store.claims([4 + many])[0]
+    store.close()
+    assert counts == (4 + many, 2, 4 + 20 * many, 0)
+    assert (last.text, len(last.cites)) == (f"倉庫 {4 + many} の棚", 20)
+
+
+def test_import_killed_halfway_starts_over(home: Home, clock: FakeClock, tmp_path: Path) -> None:
+    folder, _rows = exported(tmp_path, home, clock)
+    # 主張を入れ終わり、引用を入れる前に、強制終了する
+    killed = run_import(
+        home,
+        folder,
+        "import os\n"
+        "from relkb.adapters.outbound.relate_store import RelateStore\n"
+        "create = RelateStore._create\n"
+        "def stop(self, what, rows):\n"
+        "    if what == 'CITES':\n"
+        "        os.kill(os.getpid(), 9)\n"
+        "    create(self, what, rows)\n"
+        "RelateStore._create = stop",
+    )
+    assert killed.returncode == -9
+    assert not home.store.exists()
+
+    again = run_import(home, folder)
+
+    assert (again.returncode, again.stderr) == (0, f"{folder} から {home.store} を作った\n")
+    assert sorted(path.name for path in home.root.glob("store*")) == ["store", "store.old"]
+    store = RelateStore(home.store, read_only=True)
+    write_snapshot(tmp_path / "again", store.snapshot(with_calls=False), with_calls=False)
+    store.close()
+    assert read_all(tmp_path / "again") == read_all(folder)
+
+
+def test_import_builds_behind_a_link_to_another_folder(
+    home: Home, clock: FakeClock, tmp_path: Path
+) -> None:
+    folder, _rows = exported(tmp_path, home, clock)
+    (tmp_path / "disk" / "store").mkdir(parents=True)
+    home.store.symlink_to(tmp_path / "disk" / "store")
+
+    assert main(["import", str(folder)]) == 0
+
+    assert home.store.is_symlink()
+    assert [path.name for path in (tmp_path / "disk").iterdir()] == ["store"]
+    store = RelateStore(home.store, read_only=True)
+    assert len(store.snapshot(with_calls=False).claims) == 4
+    store.close()
 
 
 def test_git_ignores_the_git_environment_of_the_caller(
@@ -1131,14 +1254,11 @@ def test_read_ops_counts_days_from_the_injected_time(home: Home, clock: FakeCloc
     assert "最後に通った 2020-01-06 / 最後にダメ なし / 通ってから 4 日" in reply.text
 
 
-@pytest.mark.parametrize(
-    ("name", "advice"), [("store", "relkb import"), ("ops", "操作の記録と手順は無くなる")]
-)
 def test_a_store_that_cannot_be_read_is_told_in_one_line(
-    home: Home, clock: FakeClock, capsys: pytest.CaptureFixture[str], name: str, advice: str
+    home: Home, clock: FakeClock, capsys: pytest.CaptureFixture[str]
 ) -> None:
     open_knowledge_base(home, clock).close()
-    for path in (home.root / name).rglob("*"):
+    for path in home.store.rglob("*"):
         if path.is_file():
             path.write_bytes(b"\x00broken" * 64)
     capsys.readouterr()
@@ -1146,8 +1266,8 @@ def test_a_store_that_cannot_be_read_is_told_in_one_line(
     assert main(["call", "search", '{"query": "x"}']) == 1
 
     (line,) = capsys.readouterr().err.splitlines()
-    assert line.startswith(f"保存先（RELKB_HOME/{name}）を開けない（")
-    assert advice in line
+    assert line.startswith("保存先（RELKB_HOME/store）を開けない（")
+    assert "relkb import" in line
 
 
 def test_a_store_error_of_several_lines_stops_the_start_with_its_first_line(
@@ -1168,25 +1288,24 @@ def test_a_store_error_of_several_lines_stops_the_start_with_its_first_line(
 
 
 @pytest.mark.parametrize("left", [b"", b"abc"])
-@pytest.mark.parametrize("name", ["store", "ops"])
 def test_a_log_left_empty_by_a_full_disk_is_named_and_can_be_moved_away(
-    home: Home, clock: FakeClock, capsys: pytest.CaptureFixture[str], name: str, left: bytes
+    home: Home, clock: FakeClock, left: bytes
 ) -> None:
     # ディスクの空きが無いまま止まると、relate は中身の無い記録のファイルを残し、次に開くのを断る
     kb = open_knowledge_base(home, clock)
     kb.remember(CALLER, fact("空きが無くなる前に覚えた"))
     kb.close()
-    log = home.root / name / "wal" / "00000099.log"
+    log = home.store / "wal" / "00000099.log"
     log.write_bytes(left)
 
     with pytest.raises(StoreBehindError) as refused:
         open_knowledge_base(home, clock)
 
     text = str(refused.value)
-    assert text.startswith(f"保存先（{home.root / name}）を開けない（")
+    assert text.startswith(f"保存先（{home.store}）を開けない（")
     assert f"空きを作り、{log} を別の場所へ移して起動し直す" in text
-    # 中身は失われていないので、作り直しや、控えからの戻しは勧めない
-    assert "relkb import" not in text and "ops.bak" not in text
+    # 中身は失われていないので、作り直しは勧めない
+    assert "relkb import" not in text
     # 案内のとおりにすれば開き、中身もある
     log.rename(home.root / "moved.log")
     kb = open_knowledge_base(home, clock)
@@ -1318,7 +1437,8 @@ def test_a_document_cut_short_while_importing_is_not_left_behind(
     assert [name.startswith(".relkb-tmp-") for name in written] == [True]
     # 切れた文書が残ると、やり直しても「既にある」とみなして写し直さない
     assert list(new.docs.iterdir()) == []
-    new.store.rename(tmp_path / "aside")
+    # 保存先はまだ無いので、もう一度流すだけで文書まで入る
+    assert [path.name for path in new.root.glob("store*")] == []
     assert main(["import", str(tmp_path / "some")]) == 0
     assert (new.docs / "d1.md").read_bytes() == (home.docs / "d1.md").read_bytes()
 
@@ -1360,7 +1480,7 @@ def test_import_keeps_the_documents_at_hand_and_does_not_bring_back_purged_ones(
         "d1.md": mine,
         "d3.md": (home.docs / "d3.md").read_text(encoding="utf-8"),
     }
-    assert capsys.readouterr().err.splitlines()[1:] == [
+    assert capsys.readouterr().err.splitlines()[:-1] == [
         f"文書 1 本を {new.docs} に写した",
         "写さなかった文書 d1: 置き場に、中身の違う同じ番号の文書がある（置き場のほうを残した）",
         "写さなかった文書 d2: 消した文書なので、戻さない",
@@ -1394,7 +1514,7 @@ def test_import_also_copies_the_documents_no_claim_cites(
 
     assert main(["import", str(folder)]) == 0
 
-    assert capsys.readouterr().err.splitlines()[1:] == [f"文書 2 本を {new.docs} に写した"]
+    assert capsys.readouterr().err.splitlines()[:-1] == [f"文書 2 本を {new.docs} に写した"]
     assert {path.name: path.read_bytes() for path in new.docs.iterdir()} == {
         name: (home.docs / name).read_bytes() for name in ("d1.md", "d2.md")
     }
@@ -1433,7 +1553,7 @@ def test_import_copies_only_what_reads_as_a_document(
     assert main(["import", str(folder)]) == 0
 
     assert sorted(path.name for path in new.docs.iterdir()) == ["d5.md", "d6.md"]
-    assert capsys.readouterr().err.splitlines()[1:] == [
+    assert capsys.readouterr().err.splitlines()[:-1] == [
         f"文書 1 本を {new.docs} に写した",
         "写さなかった文書 d1・d2・d3・d4: relkb の文書として読めない",
     ]
@@ -1454,7 +1574,7 @@ def test_import_from_the_own_export_tells_which_notes_are_missing(
     assert main(["import"]) == 0
 
     assert sorted(path.name for path in home.docs.iterdir()) == ["d1.md", "d3.md"]
-    assert capsys.readouterr().err.splitlines()[1:] == [
+    assert capsys.readouterr().err.splitlines()[:-1] == [
         "写さなかった文書 d2: 置き場に無い。人が消したものかもしれないので、自分の書き出しからは戻さない"
         f"（戻すなら {home.kb / 'docs'} から {home.docs} に写す）"
     ]

@@ -7,6 +7,7 @@
 import asyncio
 import contextlib
 import errno
+import fcntl
 import hashlib
 import hmac
 import importlib.metadata
@@ -36,7 +37,7 @@ from pydantic import ConfigDict, Field, with_config
 from pydantic import ValidationError as PydanticValidationError
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from relkb.adapters.home import Home, KnowledgeBase, open_knowledge_base
+from relkb.adapters.home import Home, KnowledgeBase, open_knowledge_base, taken
 from relkb.adapters.inbound.events import add_events
 from relkb.adapters.inbound.handover import INSTRUCTIONS, MAX_BODY
 from relkb.adapters.outbound.fastembed_embedder import FastEmbedder
@@ -59,6 +60,10 @@ if TYPE_CHECKING:
 HOST = "127.0.0.1"
 # 承認画面だけは、IPv6 のループバックでも同じポートで待ち受ける（Server.run）
 HOST_V6 = "::1"
+# MCP でつないだ相手にだけ、案内文のあとに足す。コマンドで使う相手には、handover.py の USAGE が読み方を示す
+OPEN_SKILLS = """\
+- skill:// で始まる場所は、このサーバーが MCP のリソースとして配る手引き。MCP のリソースを読むツール（Claude Code なら ReadMcpResourceTool）に、\
+サーバーの名前と場所を渡して読む。スキルを呼ぶツールで「無い」と返っても、こちらで読める。"""
 # サーバーが配る手順書（スキル）のフォルダ。中は言語ごと（en・ja）に分かれる。開発に使う .agents/skills とは別で、パッケージに入って配られる
 SKILLS = Path(__file__).parent / "skills"
 # 合言葉が違う要求を断る前に読み捨てる本体の上限と、待つ秒数。ふつうの大きさの要求には 401 がそのまま届き、
@@ -70,6 +75,8 @@ DRAIN_SECONDS = 1
 TOO_LONG_DRAIN_BYTES = 64 * 1024
 # 止めるときに、終わっていない接続を待つ秒数。過ぎたら切って保存先を閉じる（送りかけの接続で止まらなくならない）
 SHUTDOWN_SECONDS = 3
+# `relkb mcp` が裏で起動したサーバーが、使うクライアントが居るかを見る間隔（秒）
+WATCH_SECONDS = 1
 # 公開口（ADR 0031）の MCP のサーバーの名前と、そこからの呼び出しの記録で、相手の名前の頭に付ける印
 PUBLIC_NAME = "relkb-public"
 PUBLIC_PREFIX = "public:"
@@ -461,12 +468,21 @@ class _RejectBadInput(Middleware):
             cause = error.__cause__
             if not isinstance(cause, PydanticValidationError):
                 raise
-            rejected = Rejected(input_problems(cause.errors()))
+            errors: list[Mapping[str, Any]] = list(cause.errors())
+        name, arguments = context.message.name, context.message.arguments or {}
+        if (
+            name == "search"
+            and arguments.get("query") is None
+            and not any(arguments.get(k) for k in ("needs_review", "since", "until"))
+        ):
+            # query は一覧（needs_review・since・until）のときだけ省けるので、型の検査では足りないと分からない。ほかの不備と一度に伝える
+            errors.insert(0, {"type": "missing_argument", "loc": ("query",)})
+        rejected = Rejected(input_problems(errors))
         reply = record_bad_input(
             self._kb.store,
             Caller(client_name(context.fastmcp_context)),
-            context.message.name,
-            context.message.arguments or {},
+            name,
+            arguments,
             rejected,
             self._clock(),
         )
@@ -648,7 +664,8 @@ def build_mcp(kb: KnowledgeBase, clock: Clock, fetches: Fetches) -> FastMCP:
     Returns:
         MCP のサーバー（まだ外には出していない）。
     """
-    mcp = new_mcp("relkb", tr(INSTRUCTIONS), kb, clock, _tools(kb, fetches))
+    guide = f"{tr(INSTRUCTIONS)}\n{tr(OPEN_SKILLS)}"
+    mcp = new_mcp("relkb", guide, kb, clock, _tools(kb, fetches))
     # 主張の書き方の手順書を、MCP の Skills の拡張（io.modelcontextprotocol/skills）で配る（ADR 0016）
     mcp.add_provider(SkillsDirectoryProvider(skills_folder()))
     return mcp
@@ -785,22 +802,42 @@ def _tools(kb: KnowledgeBase, fetches: Fetches) -> list[tuple[_Tool, dict[str, A
 
     def search(
         ctx: Context,
-        query: Annotated[str, Field(description="探す言葉。文でも単語でも URL でもよい")],
+        query: Annotated[
+            str | None,
+            Field(
+                description="探す言葉。文でも単語でも URL でもよい。省けるのは needs_review・since・until のときだけ"
+            ),
+        ] = None,
         scope: Annotated[str | None, Field(description="範囲で絞る。省くと全部")] = None,
         kind: Annotated[
             str | None,
             Field(description="種類で絞る。fact・inference・decision・procedure・lesson のどれか"),
         ] = None,
         limit: Annotated[
-            int,
+            int | None,
             Field(
-                description="返す件数の上限（整数。既定 8、最大 20）。当たりの続きに出す当たりでない主張は 3 件まで"
+                description="返す件数の上限（整数。既定 8、最大 20。since・until の一覧は既定 50、最大 100）。当たりの続きに出す当たりでない主張は 3 件まで"
             ),
-        ] = 8,
+        ] = None,
         offset: Annotated[
             int, Field(description="上から何件を飛ばすか（整数）。続きを読むときに使う")
         ] = 0,
         include_closed: Annotated[bool, Field(description="真なら閉じた主張も返す")] = False,
+        needs_review: Annotated[
+            bool,
+            Field(
+                description="真なら、探す代わりに、前提の事実が変わって見直しが要る主張を、変わった中身と一緒に全部挙げる。"
+                "理由の事実がつながっておらず、変わったか調べられない決定も続けて挙げる。query は省く（渡すと絞り込む）"
+            ),
+        ] = False,
+        since: Annotated[
+            str | None,
+            Field(
+                description="この日（2026-11-25 の形）から後に覚えた主張を、件数と、新しい順の 1 行ずつで全部挙げる。"
+                "「最近の」「今週の」と頼まれたときと、覚えた物の概要を頼まれたときに使う（多いときは、話題ごとの件数が先に付く）。時期を問わず全部なら 2000-01-01 を渡す。kind・scope・query（話題の名前でもよい）で絞れる"
+            ),
+        ] = None,
+        until: Annotated[str | None, Field(description="この日までに覚えた主張に絞る")] = None,
     ) -> ToolResult:
         """主張を探す。調べる前に呼ぶ。返す主張には、要再確認などの印と次に呼ぶツールが付く。"""
         return _result(
@@ -812,6 +849,9 @@ def _tools(kb: KnowledgeBase, fetches: Fetches) -> list[tuple[_Tool, dict[str, A
                 limit=limit,
                 offset=offset,
                 include_closed=include_closed,
+                needs_review=needs_review,
+                since=since,
+                until=until,
             )
         )
 
@@ -1483,6 +1523,7 @@ class Server:
         events: bool = False,
         admin: AdminPort | None = None,
         ticks: Callable[[], float] = time.monotonic,
+        for_clients: bool = False,
     ) -> None:
         """データの置き場と待ち受けるポートを受け取る。
 
@@ -1497,6 +1538,8 @@ class Server:
             events: 真なら、今の口に MCP Events（試し、ADR 0037）を載せる。
             admin: 承認画面（ADR 0038）の設定。None なら承認画面を開かない。
             ticks: 秒を返す時計（増えるだけのもの）。承認画面の期限を測る。
+            for_clients: 真なら、`relkb mcp` が裏で起動したサーバーとして動く。置き場が空くのを待たず、使う
+                クライアントが居なくなるか、人かサービスが serve を起動したら止まる（ADR 0044）。
         """
         self._home = home
         self._port = port
@@ -1508,6 +1551,7 @@ class Server:
         self._events = events
         self._admin = admin
         self._ticks = ticks
+        self._for_clients = for_clients
         self._uvicorn: uvicorn.Server | None = None
         self._stopping = False
         self.address: tuple[str, int] | None = None
@@ -1536,7 +1580,11 @@ class Server:
             EmbedderError: 埋め込みモデルの名前があるのに、ライブラリが無いか、モデルを読み込めないか、
                 起動時にそろえる途中で計算に失敗したとき。
         """
-        with _signals_stop(self.stop), self._home.lock():
+        # 裏で起動したサーバーが置き場を持っていれば、`serve` の印を見て譲る
+        present = (
+            self._while_used() if self._for_clients else self._home.held("serve", fcntl.LOCK_SH)
+        )
+        with _signals_stop(self.stop), present, self._home.lock(wait=not self._for_clients):
             self._first_run = not self._home.token_file.exists()
             token = _announced(
                 self._home.token_file,
@@ -1576,6 +1624,39 @@ class Server:
                             )
                         )
                 self._serve(listeners, token, public_token)
+
+    @contextmanager
+    def _while_used(self) -> Iterator[None]:
+        """使うクライアントが居なくなるか、人かサービスが serve を起動したら、サーバーを止める。
+
+        居なくなって止めるときは、`clients` のロックを、保存先を閉じて置き場のロックを放すまで持ち続ける。
+        そのあいだに開いたクライアントは、止まりかけのサーバーに要求を送らず、止まり切るのを待つ。
+
+        Yields:
+            見張っているあいだ。
+        """
+        over = threading.Event()
+        with (
+            self._home.held("background", fcntl.LOCK_SH),
+            self._home.flag("clients") as clients,
+            self._home.flag("serve") as serve,
+        ):
+
+            def watch() -> None:
+                while not over.wait(WATCH_SECONDS):
+                    # 起動の途中でクライアントが待ち切れずに終わっても、起動は続ける（開き直した相手が、途中から使える）
+                    if (self.started and taken(clients)) or not taken(serve):
+                        self.stop()
+                        return
+                    fcntl.flock(serve, fcntl.LOCK_UN)
+
+            thread = threading.Thread(target=watch, daemon=True)
+            thread.start()
+            try:
+                yield
+            finally:
+                over.set()
+                thread.join()
 
     def _serve(
         self, listeners: Sequence[socket.socket], token: str, public_token: str | None
@@ -1619,7 +1700,8 @@ class Server:
             self._uvicorn.should_exit = self._stopping
             for line in self._announcements(listeners):
                 print(line, file=sys.stderr)
-            if self._first_run:
+            # 裏で起動したサーバーのポートは起動のたびに変わるので、登録するコマンドを見せない
+            if self._first_run and not self._for_clients:
                 print(self._how_to_connect(listeners[0].getsockname()[1]), file=sys.stderr)
             # 保存先を開き終えてから書く（起動の途中の serve に、CLI の要求を待たせない）。消すのは
             # uvicorn の停止の頭（_Uvicorn.shutdown）で、止め方（シグナル・stop）によらず、待ち受けを閉じる前（ADR 0040）

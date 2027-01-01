@@ -1,6 +1,6 @@
 # Use relkb from the command line
 
-[日本語](cli.ja.md) | [README](../README.en.md) | [Running relkb](operations.md)
+[日本語](cli.ja.md) | [README](../README.md) | [Running relkb](operations.md)
 
 Every tool that your agent can call over MCP is also a command. You do not need to run a server, so this also works in scripts, and on a computer where you cannot add MCP servers, such as one that your company manages. The checks, error messages, replies, and call log are the same as over MCP ([ADR 0027](adr/0027-call-tools-from-the-command-line.md)).
 
@@ -10,11 +10,10 @@ Every tool that your agent can call over MCP is also a command. You do not need 
 
    ```bash
    uv tool install git+https://github.com/shogo-hs/relkb
-   export RELKB_LANG=en
    relkb skills ~/.claude/skills
    ```
 
-   relkb's messages and skills are in Japanese by default. Add `export RELKB_LANG=en` to your shell's startup file too, such as `~/.bashrc`, so that the commands your agent runs are in English. Without it, your agent may write its claims in Japanese too.
+   relkb's messages and skills are in English. To use Japanese, follow [the Japanese page](cli.ja.md).
 
 2. Tell your agent to use the commands. For Claude Code, add this to `~/.claude/CLAUDE.md`, together with the three items from [Set it up by hand](operations.md#set-it-up-by-hand):
 
@@ -57,7 +56,7 @@ The data folder is the same as for the server, `~/.local/share/relkb`. Set `RELK
 
 **No server is running.** Each call opens the store itself, which takes a second or more. With about 3,000 claims, a `search` took about 3.5 seconds on a slow computer. If another `relkb call`, `import`, or `merge` is using the data folder, the call waits up to 30 seconds.
 
-**A server is running on the same data folder**, for example to open the [approval page](operations.md#approve-deletions). The command passes the call to that server. You do not need to set anything up ([ADR 0040](adr/0040-hand-cli-calls-to-the-running-server.md)). This is much faster than opening the store: with an empty data folder on the same kind of slow computer, a `search` usually took 0.4 to 0.7 seconds, against 2.3 seconds or more without a server. If your agent makes many calls, keep a server running.
+**A server is running on the same data folder**, for example to open the [approval page](operations.md#approve-deletions). The command passes the call to that server. You do not need to set anything up ([ADR 0040](adr/0040-hand-cli-calls-to-the-running-server.md)). This is much faster than opening the store: with an empty data folder on the same kind of slow computer, a `search` usually took 0.4 to 0.7 seconds, against 2.3 seconds or more without a server. If the server is still starting, the call waits up to 30 seconds and goes through as soon as the server is ready. If your agent makes many calls, keep a server running.
 
 If the connection breaks after the call was sent, the command exits with code 1 and does not try again, because the server may already have done the work. After a tool that writes, check with `search` or `history` before you call it again.
 

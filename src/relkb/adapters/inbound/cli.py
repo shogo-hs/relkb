@@ -25,6 +25,7 @@ from relkb.adapters.home import (
     BadTokenFileError,
     Home,
     StoreBehindError,
+    chosen_language,
     open_knowledge_base,
     setting,
 )
@@ -128,7 +129,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         断った文と知らせは標準エラーに出す（`relkb read > kb.md` に断った文が混ざらないように）。
     """
     try:
-        set_language(setting("RELKB_LANG") or "ja")
+        set_language(chosen_language())
     except ValueError as error:
         print(error, file=sys.stderr)
         return 1
@@ -161,6 +162,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     merge.add_argument("folder", type=Path, help=tr("export --about で書き出したフォルダ"))
     commands.add_parser(
         "serve", help=tr("エージェントがつなぐサーバーを起動する（RELKB_PORT。既定 8765）")
+    )
+    commands.add_parser(
+        "mcp",
+        help=tr(
+            "MCP クライアントが起動して、標準入出力でつなぐ（サーバーが動いていなければ裏で起動する）"
+        ),
     )
     setup = commands.add_parser(
         "setup", help=tr("初めて使う人のために、常駐とエージェントへの接続を、確かめてから済ませる")
@@ -228,6 +235,10 @@ def _run(args: argparse.Namespace, home: Home) -> int:
     """
     if args.command == "serve":
         return _serve(home, setting("RELKB_PORT") or str(home.PORT))
+    if args.command == "mcp":
+        from relkb.adapters.inbound.stdio import bridge
+
+        return bridge(home, sys.stdin.buffer, sys.stdout.buffer)
     if args.command == "setup":
         from relkb.adapters.inbound.setup import setup
 
@@ -367,12 +378,26 @@ def admin_port() -> AdminPort | None:
     return AdminPort(port, parse_origin(origin))
 
 
-def _serve(home: Home, port: str) -> int:
+def serve_clients() -> int:
+    """`relkb mcp` が裏で起動するサーバーを、使うクライアントが居なくなるまで動かす（ADR 0044）。
+
+    ポートは空いているものを使う（RELKB_PORT は見ない）。ほかの設定は `relkb serve` と同じ。
+
+    Returns:
+        終了コード（`_serve` を参照）。
+    """
+    # 起動した relkb mcp が、同じ環境変数の値を確かめている
+    set_language(chosen_language())
+    return _serve(Home.from_env(), "0", for_clients=True)
+
+
+def _serve(home: Home, port: str, *, for_clients: bool = False) -> int:
     """サーバーを、止められるまで動かす。
 
     Args:
         home: データの置き場。
         port: 待ち受けるポート（環境変数 RELKB_PORT の文字列）。0 なら空いているポート。
+        for_clients: 真なら、`relkb mcp` が裏で起動したサーバーとして動かす（Server を参照）。
 
     Returns:
         終了コード。0 が止められて終わったとき、LOCK_BUSY がほかの relkb にロックを持たれていたとき、1 が
@@ -409,6 +434,8 @@ def _serve(home: Home, port: str) -> int:
         # MCP Events は試しの機能で、RELKB_EVENTS=1 のときだけ今の口に載せる（ADR 0037）
         if events == "1":
             options["events"] = True
+        if for_clients:
+            options["for_clients"] = True
         Server(
             home, number, embed_model=_embed_model(), allowed_hosts=allowed_hosts(), **options
         ).run()
@@ -807,6 +834,8 @@ def _merge(home: Home, folder: Path) -> int:
         if texts:
             print(f"\n{label}:", file=sys.stderr)
             print(_plain("\n".join(texts)), file=sys.stderr)
+    for warning in result.warnings:
+        print(f"\n{warning}", file=sys.stderr)
     return 1 if result.refused else 0
 
 
@@ -949,19 +978,27 @@ def _import_locked(home: Home, folder: Path) -> int:
             ),
             file=sys.stderr,
         )
+    # 何回かに分けて確定するので、一時の名前で作り、入れ終わってから本来の名前にする（途中で落ちても、
+    # 半端な保存先が本来の名前で残らない）。保存先が別の場所へのリンクなら、その先の隣に作る
+    target = home.store.resolve()
+    building = target.with_name(f"{target.name}.import.tmp")
     try:
-        store = import_snapshot(snapshot, lambda: RelateStore(home.store), local_now().date())
+        if building.exists():
+            # 前回、入れる途中で落ちた残り
+            shutil.rmtree(building)
+        import_snapshot(snapshot, lambda: RelateStore(building), local_now().date()).close()
+        # 保存先ができていると取り込みは断るので、文書を先に写す（途中で落ちても、もう一度流せば残りも写る）
+        _import_docs(home, folder, snapshot)
+        building.rename(target)
     except ImportRefusedError as error:
         print(tr("取り込みをやめた。決まりに外れている:"), file=sys.stderr)
         print("\n".join(f"  {problem}" for problem in error.problems), file=sys.stderr)
         return 1
     except BaseException:
         # 入れている途中で失敗したら、中途半端な保存先を残さない
-        shutil.rmtree(home.store, ignore_errors=True)
+        shutil.rmtree(building, ignore_errors=True)
         raise
-    store.close()
     print(tr(t"{folder} から {home.store} を作った"), file=sys.stderr)
-    _import_docs(home, folder, snapshot)
     return 0
 
 

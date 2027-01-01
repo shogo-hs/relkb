@@ -203,6 +203,14 @@ class Store(Protocol):
         """
         ...
 
+    def rechecked_at(self) -> dict[int, str]:
+        """再確認（recheck）した主張と、最後に再確認した日時を返す。呼び出しの記録から読む。
+
+        Returns:
+            主張の id から日時（`to_stamp` の形）への対応。再確認していない主張は入らない。
+        """
+        ...
+
     def lineage(self, claim_id: int) -> list[int]:
         """ある主張の置き換えの経緯を返す。
 
@@ -410,7 +418,8 @@ class Store(Protocol):
     def load(self, snapshot: Snapshot, text_index: Mapping[int, str]) -> None:
         """空の保存先に、中身をまとめて入れる。id は渡された値をそのまま使う。
 
-        呼び出しの記録のエージェントの名前と query は、上限で切って入れる。
+        呼び出しの記録のエージェントの名前と query は、上限で切って入れる。何回かに分けて確定するので、途中で
+        落ちると一部だけが残る。呼び出し側は、入れ終わるまで本来の場所に置かない。
 
         Args:
             snapshot: 入れる中身。
