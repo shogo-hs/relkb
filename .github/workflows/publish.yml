@@ -1,0 +1,96 @@
+name: Publish
+
+# GitHub のリリースを公開すると動く。確かめ → 人の承認 → PyPI → MCP の公式の一覧（ADR 0047）。
+# 途中で失敗したら「Re-run failed jobs」で流し直す。もう載った分は飛ばす
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  # 載せた版は出し直せないので、止めるべき版は承認を頼む前にここで止める
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # 環境の設定を読む
+      actions: read
+    steps:
+      # 公開の権限につながる workflow なので、Action はタグではなくコミットで固定する
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Stop unless a person has to approve
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/environments/pypi" | python3 tools/check_release.py approval
+
+      - name: Stop if the versions differ
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: python3 tools/check_release.py versions "$TAG"
+
+      # 登録のツールは版を固定し、中身が変わっていないことを確かめる。版を上げるときは SHA256 も一緒に替える
+      - name: Check server.json with the registry's own tool
+        env:
+          VERSION: v1.8.65
+          SHA256: 6c243e09dbc35d5d217dd93fd11e39f3ec9aacbcbe2f32a1a436017720e4e12f
+        run: |
+          curl -fsSL --retry 3 -o mcp-publisher.tar.gz "https://github.com/modelcontextprotocol/registry/releases/download/$VERSION/mcp-publisher_linux_amd64.tar.gz"
+          echo "$SHA256  mcp-publisher.tar.gz" | sha256sum --check
+          tar -xzf mcp-publisher.tar.gz -C "$RUNNER_TEMP" mcp-publisher
+          "$RUNNER_TEMP/mcp-publisher" validate --offline server.json
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Build
+        run: uv build
+
+      - name: Stop if the package does not start
+        run: python3 tools/check_release.py start uvx --isolated --from dist/*.whl relkb mcp
+
+      # 確かめた物をそのまま載せる。承認のあとで作り直さない
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release
+          path: |
+            dist/
+            server.json
+            mcp-publisher.tar.gz
+          if-no-files-found: error
+          overwrite: true
+
+  # 環境 pypi の承認する人が押すまで、ここで待つ。パスワードは置かず、この実行だけの証明（OIDC）で PyPI に載せる
+  pypi:
+    needs: check
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - run: uv publish --trusted-publishing always --check-url https://pypi.org/simple/ dist/*
+
+  registry:
+    needs: pypi
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release
+      - run: |
+          tar -xzf mcp-publisher.tar.gz mcp-publisher
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish --skip-existing server.json
