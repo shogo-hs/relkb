@@ -190,7 +190,7 @@ On the command line, call a tool with `relkb call <tool> '<arguments as JSON>'`.
 
 | | Tool | What it does |
 |---|---|---|
-| Claims | `search` | Find claims. Call it before researching |
+| Claims | `search` | Find claims. Call it before researching. With a date, list everything saved since then, with counts by topic |
 | | `remember` | Store a claim, or replace an old one |
 | | `recheck` | Confirm a claim with a fresh quote |
 | | `retire` | Close a claim that has no replacement |

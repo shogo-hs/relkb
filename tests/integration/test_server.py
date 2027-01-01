@@ -748,7 +748,6 @@ def test_input_problems_merge_the_same_problem() -> None:
         ("search", {}, "empty_query"),
         ("search", {"query": None}, "empty_query"),
         ("history", {}, "bad_value"),
-        ("search", {"query": "relate", "limit": None}, "bad_value"),
         ("search", {"query": "relate", "include_closed": None}, "bad_value"),
         ("remember", {"scope": None}, "bad_value"),
         ("retire", {"id": "c1", "reason": "r", "was_wrong": None}, "bad_value"),
