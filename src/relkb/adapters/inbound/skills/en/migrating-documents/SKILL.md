@@ -35,7 +35,7 @@ Sources are what most easily goes wrong when you copy from a document. Claims ar
 | Where the value in the document came from | What to use as the source | Date read (`at`) |
 |---|---|---|
 | You can read the primary source the document was based on again (a web page, command output, something a person said) | That primary source. Read it again and quote it verbatim | Today |
-| The document itself is the primary record (a design doc, a measurement note, meeting minutes) | The number of the document stored on the server (`doc:d<number>`). If you do not store it, the document's location | The date the document says the value was checked (if there is none, the date the document was created). If you put today, a value from years ago counts as checked today and never gets the recheck due mark. If you put a past date, the claim usually gets the recheck due mark as soon as it is added |
+| The document itself is the primary record (a design doc, a measurement note, meeting minutes) | The number of the document stored on the server (`doc:d<number>`). If you do not store it, the document's location | The date the document says the value was checked. For a decision or an event that has its own date, that date. If there is neither, the date the document was created. If you put today, a value from years ago counts as checked today and never gets the recheck due mark. If you put a past date, the claim usually gets the recheck due mark as soon as it is added |
 | You cannot tell where the value in the document came from, and there is no primary source to read again | Do not add it | |
 
 - When a claim whose primary record is a document gets the recheck due mark, do not reread the document. Check the real thing as it is now (measure again, read the code, ask a person), and use `recheck` or `replaces` with the result as the new source. Rereading the document does not change what it says.
@@ -58,6 +58,7 @@ Sources are what most easily goes wrong when you copy from a document. Claims ar
 
 ## 5. Add many claims at once
 
+- Add the facts first, then the decisions and inferences. The reason for a decision may be a fact from another document, so finish the facts of all the documents first instead of going document by document. When you add a decision, pass the ids of the facts it was made for in `based_on`.
 - For each kind, add the first claim and check that it is not rejected before you add the rest. The required fields differ by kind (for example, only facts require a recheck interval). If it is rejected, apply the fix for that reason to all the remaining claims before you continue. This keeps every claim from being rejected once for the same reason.
 
 ## 6. Check after you add them
