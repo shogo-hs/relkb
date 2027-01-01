@@ -468,12 +468,21 @@ class _RejectBadInput(Middleware):
             cause = error.__cause__
             if not isinstance(cause, PydanticValidationError):
                 raise
-            rejected = Rejected(input_problems(cause.errors()))
+            errors: list[Mapping[str, Any]] = list(cause.errors())
+        name, arguments = context.message.name, context.message.arguments or {}
+        if (
+            name == "search"
+            and arguments.get("query") is None
+            and not arguments.get("needs_review")
+        ):
+            # query は needs_review のときだけ省けるので、型の検査では足りないと分からない。ほかの不備と一度に伝える
+            errors.insert(0, {"type": "missing_argument", "loc": ("query",)})
+        rejected = Rejected(input_problems(errors))
         reply = record_bad_input(
             self._kb.store,
             Caller(client_name(context.fastmcp_context)),
-            context.message.name,
-            context.message.arguments or {},
+            name,
+            arguments,
             rejected,
             self._clock(),
         )

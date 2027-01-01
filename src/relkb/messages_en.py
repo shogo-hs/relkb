@@ -684,6 +684,7 @@ MESSAGES: dict[str, str] = {
     "探す文字列。当たる所を 5 か所まで、前後 20 行までと一緒に返す。from_line・from_char も渡すと、そこから先だけを探す": "Text to find. Returns up to 5 matching places, each with up to 20 lines before and after it. With from_line and from_char, searches only from there on",
     "探す言葉。文でも単語でも URL でもよい。省けるのは needs_review のときだけ": "What to search for: a sentence, a word, or a URL. Can be omitted only with needs_review",
     "真なら、探す代わりに、前提の事実が変わって見直しが要る主張を、変わった中身と一緒に全部挙げる。理由の事実がつながっておらず、変わったか調べられない決定も続けて挙げる。query は省く（渡すと絞り込む）": "If true, instead of searching, lists every claim that needs review because a fact it rests on changed, with what changed. Then lists the decisions with no linked reason, for which relkb cannot tell. Omit query (passing one narrows the list)",
+    "needs_review の一覧に、閉じた主張は出ない。include_closed は、query で探すときだけ渡す": "The needs_review list never contains closed claims. Pass include_closed only when you search with query",
     "見直しが要る主張（前提にした主張が閉じた）: 全部で {0} 件": "Claims that need review (a claim they rest on was closed): {0} in total",
     "要確認の決定（理由の事実がつながっておらず、前提が変わったかを調べられない）: 全部で {0} 件": "Decisions to check by hand (no reason is linked, so relkb cannot tell whether one changed): {0} in total",
     "ここに出すのは、合わせて {0} 件のうち {1}〜{2} 件目": "Of these {0} in all, this page shows {1} to {2}",
