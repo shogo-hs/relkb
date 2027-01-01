@@ -3,8 +3,8 @@
 確かめた日も期限も保存しない。出所を足せば確かめた日が進み、期限も一緒に動く。
 """
 
-from collections import defaultdict
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence, Set
+from collections import deque
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
 from datetime import date, timedelta, timezone
 
@@ -12,8 +12,8 @@ from relkb.domain.entities.records import Claim
 from relkb.domain.value_objects.dates import stamp_day
 
 _PERSON = "person:"
-# 日付がいちばん先に進む場所と、いちばん遅れる場所のタイムゾーン
-_FIRST_ZONE, _LAST_ZONE = timezone(timedelta(hours=14)), timezone(timedelta(hours=-12))
+# 日付がいちばん遅れる場所のタイムゾーン。出所の日付は、書いた人のタイムゾーンで数えてある
+_LAST_ZONE = timezone(timedelta(hours=-12))
 
 # 見つけた主張（閉じた根拠・要再確認の根拠・根拠にしている主張）の id と、そこへたどり着くのに通った、
 # 起点から見た 1 段目の主張の id（1 段目そのものなら None）
@@ -141,12 +141,14 @@ def all_dependents(claim_id: int, dependents: Callable[[int], Sequence[int]]) ->
 class Review:
     """見直しの一覧（ADR 0045）。"""
 
-    # 根拠が閉じた有効な主張の id と、その閉じた根拠
+    # 見直しが要る有効な主張の id と、まだ確かめていない、閉じた根拠
     changed: dict[int, list[Reached]]
     # 理由の事実がつながっておらず、前提が変わったかを調べられない決定の id
     unlinked: list[int]
-    # つながっていないが、書いたあとに再確認した決定の id
+    # 根拠は閉じているが、そのあとに再確認したので外した主張の id
     settled: list[int]
+    # つながっていないが、書いたあとに再確認したので外した決定の id
+    settled_unlinked: list[int]
     # 閉じた主張の id から、置き換えをたどった最後の版の id（置き換えていなければ自分）への対応
     latest: dict[int, int]
 
@@ -154,97 +156,97 @@ class Review:
 def review(claims: Sequence[Claim], rechecked: Mapping[int, str]) -> Review:
     """見直しが要る主張と、見直しが要るかを調べられない決定を、全部の主張から選ぶ。
 
-    根拠が閉じたあとに再確認した主張は、今のままでよいと確かめたものとして外す。閉じた主張を置き換えた主張も、
-    変わったことを知って書いたものなので外す（古い決定を根拠にした事実から、新しい決定を書いたとき）。外した主張の
-    上に立つ主張も、そこを通っては挙げない。
-
-    再確認しても、つながりは書いたときの版を指したまま動かない。そのあとの変化を落とさないように、根拠にした主張を
-    置き換えた版も、全部根拠として扱う。続けて変わったときは、確かめていない変化のうち、いちばん古い版だけを挙げる。
+    外すのは、その主張そのものを再確認した記録があり、そのあとに根拠が 1 つも閉じていないときだけ。
+    迷う場合は挙げる。外した主張も返し、件数を知らせられるようにする（黙って落とさない）。
 
     Args:
         claims: 全部の主張。
         rechecked: 主張の id から、最後に再確認した日時への対応。
 
     Returns:
-        見直しの一覧。閉じた根拠は id の小さい順で、2 段目より先は、閉じた根拠を直接の根拠にした主張の id を添える。
+        見直しの一覧。根拠が閉じている有効な主張は、changed か settled のどちらかに必ず入る。
     """
     by_id = {claim.id: claim for claim in claims}
     replaced_by = {claim.supersedes: claim.id for claim in claims if claim.supersedes is not None}
-    versions = {c.id: _newer(c.id, replaced_by) for c in claims if c.closed_at is not None}
-    resting = _resting(claims, versions)
-    changed: defaultdict[int, list[Reached]] = defaultdict(list)
-    for closed in claims:
-        if (at := closed.closed_at) is None:
-            continue
-        newer = versions[closed.id]
-
-        def waiting(base: int, at: str = at, newer: Collection[int] = newer) -> list[int]:
-            return [
-                i
-                for i in resting[base]
-                if i not in newer and not _rechecked_after(by_id[i], at, rechecked)
-            ]
-
-        for dependent, via in all_dependents(closed.id, waiting):
-            changed[dependent].append((closed.id, via))
-    for dependent, reached in changed.items():
-        # 別の道から届いた版は、その道の根拠として残す
-        later = {(newer, via) for closed_id, via in reached for newer in versions[closed_id]}
-        changed[dependent] = [found for found in reached if found not in later]
-    unlinked: list[int] = []
-    settled: list[int] = []
+    found = Review({}, [], [], [], {})
     for claim in claims:
-        if claim.kind == "decision" and claim.closed_at is None and not claim.based_on:
+        if claim.closed_at is not None:
+            found.latest[claim.id] = _newest(claim.id, replaced_by)
+        elif claim.based_on:
+            waiting, confirmed = _unconfirmed(claim, by_id, replaced_by, rechecked)
+            if waiting:
+                found.changed[claim.id] = waiting
+            elif confirmed:
+                found.settled.append(claim.id)
+        elif claim.kind == "decision":
             done = _rechecked_after(claim, claim.recorded_at, rechecked)
-            (settled if done else unlinked).append(claim.id)
-    latest = {claim_id: newer[-1] if newer else claim_id for claim_id, newer in versions.items()}
-    return Review(dict(changed), unlinked, settled, latest)
+            (found.settled_unlinked if done else found.unlinked).append(claim.id)
+    return found
 
 
-def _resting(
-    claims: Sequence[Claim], versions: Mapping[int, Sequence[int]]
-) -> defaultdict[int, list[int]]:
-    """主張ごとに、それを根拠にしている有効な主張を集める。根拠を置き換えた版も、根拠として数える。
+def _unconfirmed(
+    claim: Claim,
+    by_id: Mapping[int, Claim],
+    replaced_by: Mapping[int, int],
+    rechecked: Mapping[int, str],
+) -> tuple[list[Reached], bool]:
+    """根拠を何段でもたどり、閉じたあとに主張を再確認していない根拠を集める。
+
+    再確認しても、つながりは書いたときの版を指したまま動かない。そのあとの変化を落とさないように、確かめ済みの
+    閉じた根拠は、その先の根拠も、それを置き換えた版も、続けてたどる。確かめていない閉じた根拠の先はたどらない
+    （見直しはそこから始まる。stale_bases と同じ）。
 
     Args:
-        claims: 全部の主張。
-        versions: 閉じた主張の id から、それを置き換えた主張の id への対応。
+        claim: 起点の、有効な主張。
+        by_id: 主張の id から主張への対応。
+        replaced_by: 置き換えられた主張の id から、置き換えた主張の id への対応。
+        rechecked: 主張の id から、最後に再確認した日時への対応。
 
     Returns:
-        根拠の側の主張の id から、有効な主張の id への対応。
+        確かめていない閉じた根拠（近い順。2 段目より先は、通った 1 段目の主張の id を添える）と、
+        確かめ済みの閉じた根拠があったか。
     """
-    resting: defaultdict[int, list[int]] = defaultdict(list)
-    for claim in claims:
-        if claim.closed_at is None:
-            bases = {basis.claim for basis in claim.based_on}
-            for base in bases.union(*(versions.get(base, ()) for base in bases)):
-                resting[base].append(claim.id)
-    return resting
+    waiting: list[Reached] = []
+    confirmed = False
+    seen = {claim.id}
+    queue: deque[Reached] = deque((basis.claim, None) for basis in claim.based_on)
+    while queue:
+        base_id, via = queue.popleft()
+        if base_id in seen or (base := by_id.get(base_id)) is None:
+            continue
+        seen.add(base_id)
+        if base.closed_at is not None:
+            if not _rechecked_after(claim, base.closed_at, rechecked):
+                waiting.append((base_id, via))
+                continue
+            confirmed = True
+            if (newer := replaced_by.get(base_id)) is not None:
+                queue.append((newer, via))
+        queue.extend((basis.claim, base_id if via is None else via) for basis in base.based_on)
+    return waiting, confirmed
 
 
-def _newer(claim_id: int, replaced_by: Mapping[int, int]) -> list[int]:
-    """主張を置き換えた主張を、最後の版まで全部たどる。
+def _newest(claim_id: int, replaced_by: Mapping[int, int]) -> int:
+    """主張の置き換えを、最後の版までたどる。
 
     Args:
         claim_id: 主張の id。
         replaced_by: 置き換えられた主張の id から、置き換えた主張の id への対応。
 
     Returns:
-        置き換えた主張の id。古い版から順に並べる。
+        最後の版の id。置き換えていなければ自分。
     """
-    found: list[int] = []
-    while (newer := replaced_by.get(claim_id)) is not None and newer not in found:
-        found.append(newer)
+    while (newer := replaced_by.get(claim_id)) is not None:
         claim_id = newer
-    return found
+    return claim_id
 
 
 def _rechecked_after(claim: Claim, moment: str, rechecked: Mapping[int, str]) -> bool:
     """主張を、ある日時より後に再確認したかを返す。
 
-    古い日付の出所での再確認は数えない（確かめた日が進まないのと同じ。ADR 0009）。呼び出しの記録が無い
-    （書き出しから作り直した）ときは、どの場所の日付で見ても後の日に読んだ出所があるときだけ、した と言える。
-    どちらとも言えなければ偽にする（見直しが要る主張を、黙って一覧から落とさない）。
+    再確認の呼び出しの記録があるときだけ、した と言う。出所の日付だけでは、書いたときの出所と区別できない。
+    記録があっても、いちばん新しい出所の日付が moment の日より古ければ数えない（古い日付の出所では、
+    確かめた日が進まないのと同じ。ADR 0009）。
 
     Args:
         claim: 主張。
@@ -252,13 +254,14 @@ def _rechecked_after(claim: Claim, moment: str, rechecked: Mapping[int, str]) ->
         rechecked: 主張の id から、最後に再確認した日時への対応。
 
     Returns:
-        再確認していれば真。同じ秒なら偽。
+        再確認していれば真。同じ秒なら、どちらが先か分からないので偽。
     """
-    newest = max(cite.at for cite in claim.cites)
-    first, last = stamp_day(moment, _FIRST_ZONE), stamp_day(moment, _LAST_ZONE)
-    if first is not None and newest > first:
-        return True
-    return rechecked.get(claim.id, "") > moment and last is not None and newest >= last
+    day = stamp_day(moment, _LAST_ZONE)
+    return (
+        rechecked.get(claim.id, "") > moment
+        and day is not None
+        and max(cite.at for cite in claim.cites) >= day
+    )
 
 
 def confirmed_on(claim: Claim, notes: Set[int]) -> str:

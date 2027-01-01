@@ -17,8 +17,10 @@ class ReviewList:
     changed: Sequence[tuple[Claim, Sequence[Reached]]]
     # 理由の事実がつながっていない決定
     unlinked: Sequence[Claim]
-    # つながっていないが、書いたあとに再確認したので並べない決定の件数
+    # 根拠は閉じているが、そのあとに再確認したので並べない主張の件数。絞り込みに関係なく、全部を数える
     settled: int
+    # つながっていないが、書いたあとに再確認したので並べない決定の件数。同じく全部を数える
+    settled_unlinked: int
     # query・scope・kind で外れた件数
     left_out: int
 
@@ -43,7 +45,7 @@ def render_review(
 
     Returns:
         件数、見直しが要る主張（変わった前提と今の事実つき）、理由の事実がつながっていない決定、
-        並べなかった物の件数、続きがあるかの知らせ。
+        並べなかった物の件数（どのページにも出す）、続きがあるかの知らせ。
     """
     changed = rows.changed[offset : offset + limit]
     start = max(0, offset - len(rows.changed))
@@ -63,7 +65,7 @@ def render_review(
         lines.append(
             tr(
                 "見直しが要る主張。中身を直すなら remember の replaces（based_on に今の事実をつなぐ）、",
-                "今のままでよいと確かめたら recheck。どちらかをすると、この一覧から消える",
+                "今のままでよいと確かめたら recheck（1 件ずつ）。どちらかをした主張は、この一覧から消える",
             )
         )
         lines += wrap(
@@ -81,8 +83,15 @@ def render_review(
     if rows.settled:
         lines.append(
             tr(
-                t"ほかに、理由の事実はつながっていないが、書いたあとに recheck した決定が {rows.settled} 件ある",
-                "（そのあと前提が変わっても、ここには出ない）",
+                t"並べていない: 前提にした主張が閉じたあとに recheck した主張が、全体で {rows.settled} 件",
+                "（そのあと、つながった前提がまた閉じれば、ここに戻る）",
+            )
+        )
+    if rows.settled_unlinked:
+        lines.append(
+            tr(
+                t"並べていない: 理由の事実がつながっておらず、書いたあとに recheck した決定が、全体で {rows.settled_unlinked} 件",
+                "（そのあと前提が変わっても、ここには戻らない）",
             )
         )
     if rows.left_out:
@@ -124,9 +133,12 @@ def _changed(
         old, new = claims[claim_id], claims[latest[claim_id]]
         through = "" if via is None else tr(t"（c{via} 経由）")
         lines.append(tr(t"   前提だった{through}: {headline(old)}"))
-        lines.append(
-            tr(t"   今は: {headline(new)}")
-            if new.closed_at is None
-            else tr(t"   今は: 有効な主張は無い（閉じた理由: {flat(new.close_reason or '')}）")
-        )
+        if new is claim:
+            # 古い決定を試した事実を根拠に、新しい決定を書いたとき
+            lines.append(tr("   今は: この主張。自分が置き換えた版を、根拠の先に持つ"))
+        elif new.closed_at is None:
+            lines.append(tr(t"   今は: {headline(new)}"))
+        else:
+            reason = flat(new.close_reason or "")
+            lines.append(tr(t"   今は: 有効な主張は無い（閉じた理由: {reason}）"))
     return lines

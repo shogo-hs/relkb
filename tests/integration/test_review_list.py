@@ -5,6 +5,7 @@ import json
 import re
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
+from itertools import product
 from typing import Any
 
 import pytest
@@ -69,6 +70,13 @@ def counts(text: str) -> tuple[int, int]:
     first, second = (re.search(r"全部で (\d+) 件", line) for line in text.splitlines()[:2])
     assert first is not None and second is not None, text
     return int(first[1]), int(second[1])
+
+
+def left_out(text: str) -> tuple[int, int]:
+    """確かめ済みなので外した件数（前提が閉じた主張・理由のつながっていない決定）。"""
+    linked = re.search(r"閉じたあとに recheck した主張が、全体で (\d+) 件", text)
+    unlinked = re.search(r"書いたあとに recheck した決定が、全体で (\d+) 件", text)
+    return int(linked[1]) if linked else 0, int(unlinked[1]) if unlinked else 0
 
 
 @pytest.fixture
@@ -179,8 +187,8 @@ def test_rechecking_takes_a_decision_off_until_another_basis_changes(
 
     reply = review(changed)
     assert counts(reply) == (0, 0)
-    # つながっていない決定は、確かめたあとの変化が分からないので、件数だけは残す
-    assert "書いたあとに recheck した決定が 1 件ある" in reply
+    # 外した物は、件数で残す
+    assert left_out(reply) == (1, 1)
 
     clock.now += timedelta(minutes=5)
     changed("retire", id="c2", reason="提供が終わった")
@@ -316,7 +324,9 @@ def test_a_recheck_with_an_old_source_does_not_hide_the_decision(
     assert "c4" in listed(review(changed))
 
 
-def test_a_rechecked_inference_holds_the_decision_above_it(tool: Tool, clock: FakeClock) -> None:
+def test_rechecking_only_the_inference_keeps_the_decision_above_it(
+    tool: Tool, clock: FakeClock
+) -> None:
     fact(tool, "Acme の無料枠は 1 分 100 回まで")
     claim(tool, "夜の同期は無料枠に収まる", "c1", kind="inference")
     claim(tool, "待ち行列を作らない", "c2")
@@ -324,10 +334,14 @@ def test_a_rechecked_inference_holds_the_decision_above_it(tool: Tool, clock: Fa
     clock.now += timedelta(minutes=5)
     tool("recheck", id="c2", source=PAGE)
 
-    assert counts(review(tool)) == (0, 0)
+    reply = review(tool)
+    assert listed(reply) == ["c3"]
+    assert left_out(reply) == (1, 0)
 
 
-def test_the_decision_that_replaced_its_own_basis_is_not_listed(tool: Tool) -> None:
+def test_the_decision_that_replaced_its_own_basis_stays_until_rechecked(
+    tool: Tool, clock: FakeClock
+) -> None:
     claim(tool, "音量は 200 にそろえる")
     fact(tool, "音量 200 では文字起こしが崩れた", based_on=[{"claim": "c1", "effect": "試した"}])
     claim(
@@ -339,7 +353,11 @@ def test_the_decision_that_replaced_its_own_basis_is_not_listed(tool: Tool) -> N
         valid_from="2026-11-25",
     )
 
-    # 根拠をたどると閉じた c1 に行き着くが、c3 は c1 が変わったことを知って書いたもの
+    reply = review(tool)
+    assert listed(reply) == ["c3", "c2"]
+    assert "   今は: この主張。自分が置き換えた版を、根拠の先に持つ\nc2 [事実]" in reply
+    clock.now += timedelta(minutes=5)
+    tool("recheck", id="c3", source=DANA)
     assert listed(review(tool)) == ["c2"]
 
 
@@ -398,13 +416,83 @@ def test_an_ordinary_search_keeps_its_mark_after_the_recheck(
     assert "⚠ 根拠が閉じている: c1" in after
 
 
-def test_without_the_call_log_a_recheck_on_a_later_day_still_counts(
+def test_without_the_call_log_a_rechecked_claim_is_listed_again(
     kb: KnowledgeBase, clock: FakeClock, changed: Tool
 ) -> None:
     clock.now = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
     changed("recheck", id="c3", source=DANA)
+    changed("recheck", id="c5", source=DANA)
+    assert counts(review(changed)) == (0, 0)
     # 書き出しから作り直した置き場には、呼び出しの記録が無い
     with kb.store._transaction():
         kb.store._rows("MATCH (k:Call) DETACH DELETE k")
 
-    assert counts(review(changed)) == (0, 1)
+    assert counts(review(changed)) == (1, 1)
+
+
+def test_what_was_left_out_is_counted_on_every_page_and_when_narrowed(
+    changed: Tool, clock: FakeClock
+) -> None:
+    claim(changed, "書き出しは週に 1 回にする")
+    clock.now += timedelta(minutes=5)
+    for number in ("c3", "c5"):
+        changed("recheck", id=number, source=DANA)
+
+    for more in ({}, {"offset": 1}, {"query": "書き出し"}, {"kind": "inference"}):
+        assert left_out(review(changed, **more)) == (1, 1), more
+
+
+def orders() -> list[tuple[bool, tuple[str, ...]]]:
+    """前提の変化（0〜2 回）・決定を書く時・recheck の時（無し・変化の前・間・後）の、ありうる順番を全部並べる。
+
+    決定は変化の前・間・後のどこでも書き、recheck は書いたあとのどこにも置く。1 回目の点検で見つかった場面は
+    書く→変わる→確かめる→また変わる、2 回目の場面は、間接で、変わる→書く。
+    """
+    found = []
+    for indirect, changes in product((False, True), range(3)):
+        for written in range(changes + 1):
+            steps = ["変わる"] * changes
+            steps.insert(written, "書く")
+            found.append((indirect, tuple(steps)))
+            found += [
+                (indirect, (*steps[:at], "確かめる", *steps[at:]))
+                for at in range(written + 1, len(steps) + 1)
+            ]
+    return found
+
+
+@pytest.mark.parametrize("days", [0, 5], ids=["same_day", "days_apart"])
+@pytest.mark.parametrize(("indirect", "steps"), orders())
+def test_a_decision_marked_by_search_is_listed_or_counted_as_left_out(
+    tool: Tool, clock: FakeClock, indirect: bool, steps: tuple[str, ...], days: int
+) -> None:
+    fact(tool, "Acme の無料枠は 1 分 100 回まで")
+    latest = 1
+    if indirect:
+        claim(tool, "夜の同期は無料枠に収まる", "c1", kind="inference")
+    made = 1 + indirect
+    decision = ""
+    for number, step in enumerate(steps):
+        clock.now += timedelta(days=days, minutes=5)
+        if step == "変わる":
+            change(tool, f"c{latest}", f"Acme の無料枠は 1 分 {60 - number} 回まで")
+            latest = made = made + 1
+        elif step == "書く":
+            claim(tool, "待ち行列を作らない", "c2" if indirect else f"c{latest}")
+            made += 1
+            decision = f"c{made}"
+        else:
+            tool("recheck", id=decision, source=DANA | {"quote": "今のままでよい"})
+
+    found = tool("search", query="待ち行列を作らない", kind="decision")
+    marked = "根拠が閉じている" in found
+    # kind で絞っても、外した件数は全体で数える。確かめたのは決定だけなので、あれば決定の分
+    reply = review(tool, kind="decision")
+    shown, left = listed(reply) == [decision], left_out(reply) == (1, 0)
+
+    assert counts(reply) == (shown, 0)
+    assert shown + left == marked
+    # 間接なら、書く前の変化も、まだ見直していない推論の下に残っている
+    unseen = steps if indirect else steps[steps.index("書く") :]
+    after = unseen[unseen.index("確かめる") :] if "確かめる" in steps else unseen
+    assert shown == ("変わる" in after)

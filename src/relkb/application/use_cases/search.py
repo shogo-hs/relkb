@@ -185,7 +185,7 @@ class SearchClaims:
         def keep(ids: Sequence[int]) -> list[int]:
             return self._store.narrow(ids, scope=scope, kind=kind, include_closed=False)
 
-        kept = set(keep([*listed, *found.settled]))
+        kept = set(keep(listed))
         if query.strip():
             # ふだんの検索と同じ分け方で、当たりだけを残す
             rated, strong, _ = self._by_words(query, keep, keep, 0, _ALL_HITS)
@@ -196,7 +196,8 @@ class SearchClaims:
         rows = ReviewList(
             [(claims[i], found.changed[i]) for i in changed],
             [claims[i] for i in unlinked],
-            settled=len(kept & set(found.settled)),
+            settled=len(found.settled),
+            settled_unlinked=len(found.settled_unlinked),
             left_out=len(listed) - len(changed) - len(unlinked),
         )
         page = [*changed, *unlinked][offset : offset + limit]
