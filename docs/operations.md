@@ -1,8 +1,8 @@
 # Running relkb
 
-[日本語](operations.ja.md) | [README](../README.en.md) | [Use relkb from the command line](cli.md)
+[日本語](operations.ja.md) | [README](../README.md) | [Use relkb from the command line](cli.md)
 
-You do not need to read this from top to bottom. To get started, see the [README](../README.en.md#quick-start), and come back here when you need it.
+You do not need to read this from top to bottom. To get started, see the [README](../README.md#quick-start), and come back here when you need it.
 
 - [Set it up by hand](#set-it-up-by-hand)
 - [Keep it running](#keep-it-running)
@@ -23,7 +23,7 @@ The examples assume that you installed relkb with `uv tool install` and kept the
 
 ## Set it up by hand
 
-To connect an app without running a server yourself, see [Connect your app](connect.md). The steps below are for running the server yourself, if you do not use `relkb setup` from the [README](../README.en.md#quick-start). `relkb setup` is for first-time use with the default port and data folder. It stops without changing anything, and points here, if it finds one of these:
+To connect an app without running a server yourself, see [Connect your app](connect.md). The steps below are for running the server yourself, if you do not use `relkb setup` from the [README](../README.md#quick-start). `relkb setup` is for first-time use with the default port and data folder. It stops without changing anything, and points here, if it finds one of these:
 
 - an environment variable starting with `RELKB_`, other than `RELKB_LANG`
 - a service file that you wrote, or that you edited after setup wrote it
@@ -34,7 +34,7 @@ Where a service cannot be registered, such as in a container, use these steps or
 1. Start the server. It runs until you stop it.
 
    ```bash
-   RELKB_LANG=en relkb serve
+   relkb serve
    ```
 
 2. Leave the server running and connect your agent from another terminal on the same machine. For Claude Code:
@@ -71,7 +71,6 @@ Description=relkb
 
 [Service]
 ExecStart=$(uv tool dir --bin)/relkb serve
-Environment=RELKB_LANG=en
 Restart=on-failure
 RestartPreventExitStatus=1
 MemoryMax=768M
@@ -83,7 +82,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now relkb
 ```
 
-`$(uv tool dir --bin)` writes the full path of `relkb` into the file, because a service does not use your shell's `PATH`. `RELKB_LANG=en` makes replies and pages English; without it, they are in Japanese.
+`$(uv tool dir --bin)` writes the full path of `relkb` into the file, because a service does not use your shell's `PATH`.
 
 - See the log with `journalctl --user -u relkb -e`.
 - A user service stops when you log out. To keep it running, and to start it at boot, run `loginctl enable-linger` once.
@@ -101,8 +100,6 @@ cat > ~/Library/LaunchAgents/relkb.plist <<EOF
   <key>Label</key><string>relkb</string>
   <key>ProgramArguments</key>
   <array><string>$(uv tool dir --bin)/relkb</string><string>serve</string></array>
-  <key>EnvironmentVariables</key>
-  <dict><key>RELKB_LANG</key><string>en</string></dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>Crashed</key><true/></dict>
   <key>StandardErrorPath</key><string>$HOME/Library/Logs/relkb.log</string>
@@ -125,7 +122,12 @@ The log is `~/Library/Logs/relkb.log`. In the rest of this page, replace the `sy
 Settings are [environment variables](#environment-variables).
 
 - systemd: add a line such as `Environment=RELKB_PORT=8800` under `[Service]`, then run `systemctl --user daemon-reload` and restart relkb.
-- launchd: add a `<key>` and `<string>` pair to `EnvironmentVariables`, then stop and start relkb. A restart alone does not read the file again.
+- launchd: add the lines below after `</array>`, then stop and start relkb. A restart alone does not read the file again. If the file already has `EnvironmentVariables`, add only the `<key>` and `<string>` pair to it.
+
+  ```xml
+  <key>EnvironmentVariables</key>
+  <dict><key>RELKB_PORT</key><string>8800</string></dict>
+  ```
 
 The service does not see variables from your shell, and your shell does not see the ones in the service file. If you change `RELKB_HOME` or `RELKB_LANG`, set it in both places, so that commands such as `relkb read` use the same folder and language as the server.
 
@@ -185,6 +187,8 @@ relkb stores its data with [relate](https://relatedb.ai), pinned to one version.
 - Updates that keep the same relate version make no copy.
 - relkb never deletes these copies. Delete old ones yourself once the new version works.
 
+relkb also keeps one copy of the operation records and procedures in `ops.adopted`. It replaces this copy each time a procedure is adopted or dropped. If `ops/` is damaged, you can [restore the procedures from it](#the-procedure-tools-are-unavailable). If relkb cannot make this copy, the decision is still saved, and the reply says why. relkb tries again at the next start.
+
 ### Go back to an earlier version
 
 If any of your apps run `relkb mcp`, follow [Stop relkb](#stop-relkb) first. Keep them closed until you finish this section. Versions older than the one whose [changelog](../CHANGELOG.md) entry adds `relkb mcp` do not have this command, so with those versions these apps cannot connect. To use such a version, [set it up by hand](#set-it-up-by-hand).
@@ -198,7 +202,7 @@ uv tool install "git+https://github.com/shogo-hs/relkb@$version"
 systemctl --user start relkb
 ```
 
-If relkb starts, you are done. (If you have no service, run `RELKB_LANG=en relkb serve` in a terminal to see if it starts. If it does, it prints a line with `http://127.0.0.1:8765/mcp`. Press Ctrl-C to stop it.) If the log says that it cannot open the store, the newer version changed the storage format. Then do one of these:
+If relkb starts, you are done. (If you have no service, run `relkb serve` in a terminal to see if it starts. If it does, it prints a line with `http://127.0.0.1:8765/mcp`. Press Ctrl-C to stop it.) Versions 0.5.2 to 0.5.9 reply in Japanese unless you [set](#change-a-setting) `RELKB_LANG=en`. If the log says that it cannot open the store, the newer version changed the storage format. Then do one of these:
 
 - **Restore the backup you took before updating** ([Back up](#back-up)). You lose what was recorded since.
 - **Rebuild the claims from their text export.** This keeps claims recorded since the update. Operation records and procedures are not in the export, so put their copy back.
@@ -265,7 +269,7 @@ Passkeys for the approval page keep working only if the name in `RELKB_ADMIN_ORI
 If you started with `relkb setup`, first remove the settings it added. What you edited after setup (the service file, the connection, or the instructions) stays, and the command below shows how to remove it. Run it before you uninstall Claude Code: without the `claude` command, the connection stays in `~/.claude.json`. If that happens, make `claude` available and run the command again to remove it.
 
 ```bash
-RELKB_LANG=en relkb setup --undo
+relkb setup --undo
 ```
 
 If it fails partway, fix the cause and run it again. If it lists something that stays, remove that as shown; you can run the command again to see the list. Then remove relkb. After that, you can no longer run `--undo`.
@@ -659,11 +663,36 @@ The reason is the last line of the log (`journalctl --user -u relkb -e`), or of 
 | The store is older than the export (`kb/claims.jsonl`) | The store has fewer claims, closed claims, citations, or tombstones than the export. This happens when an old copy of `store/` was put back. Move `store/` away and run `relkb import`. If it happened because you imported a folder with fewer claims than `kb/`, move `kb/` away and start again |
 | The export has other files but no `claims.jsonl` | The export is damaged. Move `kb/` away and start again. relkb writes a new one from the store |
 | Could not open the store, and the message names an empty file | relkb stopped while the disk was full. Free up space, move the file it names somewhere else, and start again. Do not rebuild the store: what you stored is in the other files |
-| Could not open the store (`store/` or `ops/`), for any other reason | The files are damaged, or a newer version wrote them ([Go back to an earlier version](#go-back-to-an-earlier-version)). For `store/`, move it away and run `relkb import`. For `ops/`, put back an `ops.bak-…` copy. Without a copy, move `ops/` away and start with no operation records |
+| Could not open the store (`store/`), for any other reason | The files are damaged, or a newer version wrote them ([Go back to an earlier version](#go-back-to-an-earlier-version)). Move `store/` away and run `relkb import`. If only `ops/` is damaged, relkb still starts ([The procedure tools are unavailable](#the-procedure-tools-are-unavailable)) |
 | The access token file is malformed | Delete `~/.local/share/relkb/token`, start again, and connect every client again |
 | relate changed version, but the store cannot be backed up | Free some disk space, or make the data folder writable, as the message says. If the message says that the version in the store is malformed, check that `store/` really belongs to relkb |
 
 ADRs [0003](adr/0003-store-in-relate-with-a-single-writer.md) and [0007](adr/0007-keep-data-outside-code-and-export-text.md) explain the backups and the check against the export.
+
+### The procedure tools are unavailable
+
+If only the operation records and procedures (`ops/`) cannot be opened, relkb still starts. Searching and remembering work as usual. The five procedure tools (`ingest_run`, `read_ops`, `write_procedure`, `decide_procedure`, and `share_procedure`) are refused with `ops_unavailable`. Nothing can be deleted either, because relkb cannot check whether a procedure rests on a claim. The reply and the log say why and what to do.
+
+If the message names an empty file, free up space, move that file somewhere else, and start relkb again. Nothing is lost.
+
+If the reason is `io error`, check the free space and the permissions of the data folder, and start relkb again.
+
+If it still cannot be opened, or for any other reason, restore the copy from the last time a procedure was adopted or dropped. If any of your apps run `relkb mcp`, follow [Stop relkb](#stop-relkb) first. Then run:
+
+```bash
+cd ~/.local/share/relkb
+systemctl --user stop relkb
+mv ops ops.broken
+cp -a ops.adopted ops
+systemctl --user start relkb
+```
+
+- Skip the `mv` line if there is no `ops/`.
+- You lose the operation records and drafts added after the copy was made. If you still have the session logs, load them again with `ingest_run`.
+- If there is no `ops.adopted`, use an [`ops.bak-…` copy](#backups-that-relkb-makes) instead.
+- To start with no procedures, move both `ops/` and `ops.adopted/` somewhere else.
+
+When everything works, delete `ops.broken`.
 
 ### The tools do not show up
 
@@ -718,6 +747,7 @@ The annotations on the tools, such as read-only, are hints for clients. They do 
 | `run/` | Empty files that `relkb mcp` and the server lock to tell each other that they are running |
 | `lock` | Makes sure that only one process uses the folder. While the server runs, it contains the port, so that `relkb call` can find it |
 | `store.import.tmp/` | Unfinished store left by a `relkb import` that was killed. If no import is running, you can delete it. The next `relkb import` also removes it |
+| `ops.adopted/` | [Copy of `ops/`](#the-procedure-tools-are-unavailable) from the last time a procedure was adopted or dropped. A name that ends in `.tmp` or `.old` is left from a replacement that was cut short, and the next start cleans it up |
 | `store.bak-…`, `ops.bak-…` | [Copies made before a relate update](#backups-that-relkb-makes) |
 
 ### Cypher schema
@@ -747,7 +777,7 @@ The annotations on the tools, such as read-only, are hints for clients. They do 
 |---|---|---|
 | `RELKB_HOME` | `~/.local/share/relkb` | Data folder |
 | `RELKB_PORT` | `8765` | Port of the main endpoint |
-| `RELKB_LANG` | `ja` | Language of messages, tool descriptions, and skills: `ja` or `en` |
+| `RELKB_LANG` | `en` | Language of messages, tool descriptions, and skills: `en` or `ja`. If you ran `relkb setup`, the default is the language you ran it with |
 | `RELKB_ALLOWED_HOSTS` | none | Extra host names for the main endpoint ([Connect from other machines](#connect-from-other-machines)) |
 | `RELKB_ADMIN_PORT` | none | Port of the [approval page](#approve-deletions). It must differ from the other two ports |
 | `RELKB_ADMIN_ORIGIN` | none | Address of the approval page in the browser: `https://` and a name, or `http://localhost`, with a port if needed. No path, no `/` at the end, no IP address |

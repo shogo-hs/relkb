@@ -1,6 +1,6 @@
 # 使っているアプリをつなぐ
 
-[English](connect.md) | [README](../README.md) | [relkb を動かす](operations.ja.md)
+[English](connect.md) | [README](../README.ja.md) | [relkb を動かす](operations.ja.md)
 
 Claude Code・Codex・Cursor・VS Code・Claude Desktop は、どれも同じつなぎ方です。アプリが `relkb mcp` を実行します。サーバーの起動も、常駐の登録も、合言葉のコピーも要りません。記録は 1 つで、あるアプリが覚えたことを、ほかのアプリからも探せます。
 
@@ -20,7 +20,7 @@ Claude Code・Codex・Cursor・VS Code・Claude Desktop は、どれも同じつ
    echo "$(uv tool dir --bin)/relkb"
    ```
 
-3. 下から、使っているアプリの設定を貼ります。`/home/you/.local/bin/relkb` は、2 で出たパスに書き換えてください。ファイルにほかのサーバーの設定があれば、`relkb` の所だけを足します。`RELKB_LANG` は relkb のメッセージの言語で、`ja` か `en` です。
+3. 下から、使っているアプリの設定を貼ります。`/home/you/.local/bin/relkb` は、2 で出たパスに書き換えてください。ファイルにほかのサーバーの設定があれば、`relkb` の所だけを足します。`RELKB_LANG` は relkb のメッセージの言語です。`ja` を外すと英語になり、エージェントが書く主張も英語になることがあります。
 
 4. [いつ relkb を使うかを、エージェントに伝えます](#いつ使うかをエージェントに伝える)。
 
