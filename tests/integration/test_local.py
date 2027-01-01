@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 import relate
 
-from relkb.adapters.home import Home, KnowledgeBase, open_knowledge_base
+from relkb.adapters.home import AlreadyRunningError, Home, KnowledgeBase, open_knowledge_base
 from relkb.adapters.inbound import local
 from relkb.adapters.inbound.cli import main
 from relkb.adapters.inbound.server import INSTRUCTIONS, Server
@@ -274,8 +274,33 @@ def test_call_waits_for_another_relkb_to_finish(
     thread.join()
     assert capsys.readouterr() == (
         "c1 を覚えた\n",
-        "ほかの relkb がこの置き場を使っているので、空くのを 5 秒まで待つ\n",
+        "ほかの relkb がこの置き場を使っているので、済むか、起動し終わるのを待つ（5 秒のあいだ進まなければやめる）\n",
     )
+
+
+def test_calls_made_at_once_all_get_through_while_the_line_moves(
+    home: Home, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 1 つずつは短くても、合わせると待つ秒数を超える。列が進んでいるあいだは、どれも断らない
+    monkeypatch.setattr("relkb.adapters.home.LOCK_WAIT_SECONDS", 3)
+    done: list[str] = []
+
+    def hold() -> None:
+        try:
+            with home.lock():
+                time.sleep(0.5)
+            done.append("ok")
+        except AlreadyRunningError:
+            done.append("refused")
+
+    threads = [threading.Thread(target=hold) for _ in range(10)]
+    for thread in threads:
+        thread.start()
+    code = main(["call", "remember", REMEMBERED])
+    for thread in threads:
+        thread.join()
+    assert (done, code) == (["ok"] * 10, 0)
+    assert capsys.readouterr().out == "c1 を覚えた\n"
 
 
 def test_call_gives_up_while_another_relkb_holds_the_home(
@@ -290,7 +315,8 @@ def test_call_gives_up_while_another_relkb_holds_the_home(
     err = capsys.readouterr().err
     assert err.endswith(
         "この置き場（RELKB_HOME）を使っていて、0.3 秒待っても空かなかった。"
-        "終わってからやり直すか、動いている方を止める\n"
+        "少し待ってからやり直す（起動や取り込みの途中かもしれないので、止めない）。"
+        "import・merge・serve を流すなら、動いている serve を止めてからやり直す\n"
     )
     assert str(home.root) not in err
     assert not home.store.exists()
@@ -395,7 +421,10 @@ def test_call_during_a_server_start_is_answered_once_it_is_ready(
         out, err = capsys.readouterr()
         # 手元で開いたのではなく、動き続けている serve が答えた
         assert (code, out, home.serving() is None) == (0, "c1 を覚えた\n", False)
-        assert "ほかの relkb がこの置き場を使っているので、空くのを 15 秒まで待つ\n" in err
+        assert (
+            "ほかの relkb がこの置き場を使っているので、済むか、起動し終わるのを待つ（15 秒のあいだ進まなければやめる）\n"
+            in err
+        )
     finally:
         server.stop()
         thread.join(30)
@@ -545,7 +574,7 @@ def test_a_server_that_has_stopped_listening_is_waited_for(
     thread.join()
     assert capsys.readouterr() == (
         "c1 を覚えた\n",
-        "ほかの relkb がこの置き場を使っているので、空くのを 5 秒まで待つ\n",
+        "ほかの relkb がこの置き場を使っているので、済むか、起動し終わるのを待つ（5 秒のあいだ進まなければやめる）\n",
     )
 
 

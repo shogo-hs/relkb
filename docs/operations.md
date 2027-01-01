@@ -162,7 +162,7 @@ Keep the apps closed until you finish. To start relkb again, start the service, 
 |---|---|---|
 | 0 | It was stopped | No |
 | 1 | It cannot start with these settings or this data. The reason is the last line of the log | No. Fix the cause first ([Troubleshooting](#the-server-does-not-start)) |
-| 75 | Another relkb, such as `relkb call`, was using the data folder for more than 30 seconds | Yes |
+| 75 | Another relkb, such as `relkb call`, kept using the data folder for more than 30 seconds | Yes |
 
 The systemd example follows this table. launchd cannot tell exit codes apart, so the macOS example restarts relkb only after a crash. After code 75, start it yourself with `launchctl kickstart gui/$(id -u)/relkb`.
 
@@ -720,7 +720,7 @@ The reason is the last line of the log (`journalctl --user -u relkb -e`), or of 
 
 | Reason | What to do |
 |---|---|
-| Another relkb is using this data folder | relkb waited 30 seconds. Only one process can write at a time, so wait for the other `serve`, `import`, `merge`, `tools`, or `call`, or [stop relkb](#stop-relkb). For `import` and `merge`, also close the apps that run `relkb mcp` |
+| Another relkb is using this data folder | The same relkb kept the data folder for 30 seconds. Only one process can write at a time. If the other one is an `import`, a `merge`, or a server that is starting, wait for it and try again. To run `import`, `merge`, or `serve` while a server is running, [stop relkb](#stop-relkb) first. For `import` and `merge`, also close the apps that run `relkb mcp` |
 | Cannot listen on the port | Another program uses it. Set another port with the variable in the message. For the approval page, change the port in `RELKB_ADMIN_ORIGIN` too. If you do not know the program that uses the approval page's port, find out what it is before you go on |
 | Cannot read or write a file | The data folder is in the wrong place or not writable, or the disk is full. Check the path in the message |
 | A setting is wrong, for example `RELKB_ADMIN_ORIGIN must be …` | The message says what to change. The rules are under [environment variables](#environment-variables) |

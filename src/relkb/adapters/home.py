@@ -218,7 +218,11 @@ class Home:
 
         サーバーの起動・取り込み（`relkb import`）・足す（`relkb merge`）・`relkb tools` と `relkb call` のいちばん最初に取る。relate の
         ロックは保存先を書き込み用に開くときにしか効かないので、それより前の処理が、動いているサーバーの置き場に
-        対して走らないようにする（ADR 0010）。ほかのプロセスが持っていれば、LOCK_WAIT_SECONDS 秒まで待つ。
+        対して走らないようにする（ADR 0010）。ほかのプロセスが持っていれば待ち、
+        LOCK_WAIT_SECONDS 秒のあいだ持ち主が替わらなければやめる。替わっていれば列は進んでいるので、数え直す
+        （同時に呼んだ call は 1 つずつ済むので、数が多いと、合わせた時間はこの秒数を超える）。
+
+        持ち主が替わったことは、取るたびに付け直すロックのファイルの日時で見る。
 
         ロックのファイルの中身は、取った直後と放す直前に空にする。中身を書くのは serve だけで、受け付けている
         ポートを書く（serving_on。CLI が serve に委ねるため。ADR 0040）。
@@ -233,12 +237,13 @@ class Home:
             落ちても OS が放す）。
 
         Raises:
-            AlreadyRunningError: LOCK_WAIT_SECONDS 秒待っても（wait が偽なら 1 回目で）、別のプロセスがロックを
-                持っているとき。
+            AlreadyRunningError: LOCK_WAIT_SECONDS 秒のあいだ（wait が偽なら 1 回目で）、同じプロセスがロックを
+                持ち続けているとき。
         """
         self._prepare()
         with self._lock_file.open("a") as file:
             deadline = time.monotonic() + (LOCK_WAIT_SECONDS if wait else 0)
+            held_since = os.fstat(file.fileno()).st_mtime_ns
             waiting = False
             while True:
                 try:
@@ -248,19 +253,24 @@ class Home:
                     if served():
                         yield False
                         return
+                    # ponytail: 順番は決めないので、呼び出しが途切れず続くと、いつまでも取れないことがある。
+                    # 困るようになったら、待つ列のファイルを足して順に取る
+                    if wait and (now := os.fstat(file.fileno()).st_mtime_ns) != held_since:
+                        held_since, deadline = now, time.monotonic() + LOCK_WAIT_SECONDS
                     if time.monotonic() >= deadline:
                         raise AlreadyRunningError(
                             tr(
                                 t"ほかの relkb（serve・import・merge・tools・call）がこの置き場（{self.root}）を",
                                 t"使っていて、{LOCK_WAIT_SECONDS} 秒待っても空かなかった。",
-                                "終わってからやり直すか、動いている方を止める",
+                                "少し待ってからやり直す（起動や取り込みの途中かもしれないので、止めない）。",
+                                "import・merge・serve を流すなら、動いている serve を止めてからやり直す",
                             )
                         ) from None
                     if not waiting:
                         print(
                             tr(
-                                "ほかの relkb がこの置き場を使っているので、空くのを",
-                                t" {LOCK_WAIT_SECONDS} 秒まで待つ",
+                                "ほかの relkb がこの置き場を使っているので、済むか、起動し終わるのを待つ",
+                                t"（{LOCK_WAIT_SECONDS} 秒のあいだ進まなければやめる）",
                             ),
                             file=sys.stderr,
                         )
@@ -268,6 +278,7 @@ class Home:
                     time.sleep(LOCK_POLL_SECONDS)
             # 落ちた前の持ち主が残したポートを、次の持ち主の分として読ませない
             file.truncate(0)
+            os.utime(file.fileno())
             try:
                 yield True
             finally:
