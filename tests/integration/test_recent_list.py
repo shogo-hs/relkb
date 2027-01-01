@@ -242,6 +242,19 @@ def test_words_kind_and_scope_narrow_the_list(week: Tool) -> None:
     assert listed(week("search", since="2026-11-28", query="Birch の保存期間")) == []
 
 
+def test_a_query_cut_in_a_list_is_announced(week: Tool) -> None:
+    # 期間の主張に当たる語は、漢字 900 字から切り出す 256 語より後ろにしか無い
+    pasted = "".join(chr(0x4E00 + i) for i in range(900)) + " 無料枠"
+    cut = "問いが長いので、先頭の 256 語だけで探した。問いを短くして探し直す"
+
+    recent = week("search", since="2026-11-28", query=pasted).splitlines()
+    assert "この期間のほかの 5 件は、query に当たらない（省くと全部出る）" in recent
+    assert recent[-1] == cut
+    assert week("search", needs_review=True, query=pasted).splitlines()[-1] == cut
+    assert cut not in week("search", since="2026-11-28", query="無料枠")
+    assert cut not in week("search", needs_review=True, query="無料枠")
+
+
 def test_closed_claims_are_listed_only_when_asked(week: Tool) -> None:
     remember(
         week,

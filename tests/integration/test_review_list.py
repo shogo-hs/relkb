@@ -510,9 +510,11 @@ def test_a_missing_query_is_named_beside_other_bad_input(tool: Tool) -> None:
 def test_asking_for_closed_claims_in_the_list_is_refused(changed: Tool) -> None:
     assert review(changed, include_closed=True) == (
         "rejected: bad_value\n"
-        "bad_value: needs_review の一覧に、閉じた主張は出ない。include_closed は、query で探すときだけ渡す"
+        "bad_value: needs_review の一覧に、閉じた主張は出ない。"
+        "閉じた主張も見るなら、needs_review を省いて、query か since・until と一緒に include_closed を渡す"
     )
     assert "c1 [" in changed("search", query="無料枠", include_closed=True)
+    assert "（閉じた）" in changed("search", since="2000-01-01", include_closed=True)
 
 
 def test_a_recheck_from_a_note_takes_the_decision_off_too(changed: Tool, clock: FakeClock) -> None:
