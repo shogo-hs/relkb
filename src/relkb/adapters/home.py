@@ -10,9 +10,9 @@ import sys
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import IO, Any, ClassVar
+from typing import IO, Any, ClassVar, NoReturn, cast
 
 import relate
 
@@ -23,6 +23,7 @@ from relkb.adapters.outbound.kb_folder import KbFolder
 from relkb.adapters.outbound.relate_ops_store import RelateOpsStore
 from relkb.adapters.outbound.relate_store import (
     VERSION,
+    QueryError,
     RelateConnection,
     RelateStore,
     StoreNotAdoptedError,
@@ -30,7 +31,7 @@ from relkb.adapters.outbound.relate_store import (
 from relkb.adapters.outbound.shared_folder import SharedFolder
 from relkb.adapters.outbound.web_fetcher import WebFetcher
 from relkb.application.services.embeddings import align_embeddings
-from relkb.application.services.replies import Clock, local_now
+from relkb.application.services.replies import Clock, Reply, local_now, rejection
 from relkb.application.use_cases.decide_procedure import DecideProcedure
 from relkb.application.use_cases.disposal import (
     ExecuteProposal,
@@ -53,7 +54,7 @@ from relkb.application.use_cases.share import ShareProcedure
 from relkb.application.use_cases.write_procedure import WriteProcedure
 from relkb.domain.entities.records import Snapshot, Tombstone
 from relkb.domain.services.documents import clean_origin, doc_number
-from relkb.domain.services.rules import shown
+from relkb.domain.services.rules import Rejected, refuse, shown
 from relkb.domain.value_objects.names import is_url
 from relkb.i18n import tr
 from relkb.ports.outbound.embedder import Embedder
@@ -181,6 +182,11 @@ class Home:
     def ops(self) -> Path:
         """操作の記録の保存先（relate）のフォルダ。主張とは別の保存先にする。"""
         return self.root / "ops"
+
+    @property
+    def adopted(self) -> Path:
+        """最後に採否を決めたときの、操作の記録の保存先の控え（ADR 0018）。"""
+        return self.root / "ops.adopted"
 
     @property
     def shared(self) -> Path:
@@ -487,6 +493,7 @@ def open_knowledge_base(
 ) -> KnowledgeBase:
     """データの置き場をそろえ、保存先を確かめてから書き込み用に開く。
 
+    操作の記録の保存先だけが壊れていて開けなければ、手順のツールと、消すことだけを断る形で開く（ADR 0017）。
     書き込み用に開く前に、保存先を読み取り専用で開いて、減ることの無い 4 つの数と、最後に書き込んだ
     relate の版を読む。どれかの数が書き出しより少なければ開かない。版が今と違えば、保存先を控えに写して
     から開く。埋め込みモデルがあれば、開いたあとで埋め込みをそろえる。控えのこと・埋め込みの進み具合・
@@ -503,7 +510,7 @@ def open_knowledge_base(
         開いたナレッジベース。
 
     Raises:
-        StoreBehindError: 保存先が書き出しより古いか、書き出しの行が読めないとき。
+        StoreBehindError: 主張の保存先が開けないか、書き出しより古いか、書き出しの行が読めないとき。
         BackupError: 版が変わったのに、控えを取れないとき（版の形が違う・写せない）。
         StoreLockedError: ほかのプロセスが保存先を書き込み用に開いているとき。
         EmbedderError: 埋め込みをそろえる途中で、モデルが計算に失敗したとき（保存先は閉じる）。
@@ -515,7 +522,8 @@ def open_knowledge_base(
         print(_back_up(home, home.store, "store", written_by), file=sys.stderr)
     store = RelateStore(home.store)
     try:
-        ops = _open_ops(home)
+        # 壊れているときの代わり（ClosedOps）は、どの読み書きも断る
+        ops = cast("RelateOpsStore", _ops_or_closed(home))
     except Exception:
         store.close()
         raise
@@ -543,7 +551,7 @@ def open_knowledge_base(
         store.close()
         raise
     remember = RememberClaim(store, kb, docs, clock, embedder)
-    return KnowledgeBase(
+    opened = KnowledgeBase(
         store=store,
         ops=ops,
         docs=docs,
@@ -555,7 +563,7 @@ def open_knowledge_base(
         ingest=IngestRun(ops, ClaudeCodeRecord(), clock),
         read_ops=ReadOps(ops, store, docs, clock),
         write_procedure=WriteProcedure(ops, clock),
-        decide_procedure=DecideProcedure(ops, store, clock),
+        decide_procedure=DecideProcedure(ops, store, clock, lambda: _keep_adopted(home, ops)),
         share=ShareProcedure(ops, store, SharedFolder(home.shared), clock),
         write_doc=WriteDoc(store, docs, kb, clock),
         read_doc=ReadDoc(store, docs, clock),
@@ -569,6 +577,17 @@ def open_knowledge_base(
         execute=ExecuteProposal(store, ops, docs, kb, clock),
         reject=RejectProposal(store, clock),
     )
+    if isinstance(ops, ClosedOps):
+        refusing: Any = ops.refusing
+        return replace(
+            opened,
+            ingest=refusing,
+            read_ops=refusing,
+            write_procedure=refusing,
+            decide_procedure=refusing,
+            share=refusing,
+        )
+    return opened
 
 
 def admin_origin() -> str | None:
@@ -746,13 +765,22 @@ def _check_store(home: Home) -> tuple[str | None, bool | None, bool]:
         控えを取ったなら真。
 
     Raises:
-        StoreBehindError: 保存先の数のどれかが書き出しより少ないとき（保存先を失ったか、古い控えから
-            戻したとき。そのまま開くと、書き出しを古い中身で上書きし、失われた主張の番号を使い回す）と、
+        StoreBehindError: 保存先のファイルが壊れていて開けないとき、保存先の数のどれかが書き出しより少ないとき
+            （保存先を失ったか、古い控えから戻したとき。そのまま開くと、書き出しを古い中身で上書きし、失われた主張の番号を使い回す）と、
             書き出しの行が JSON として読めないとき。
     """
     stored, written_by, backed_up = (0, 0, 0, 0), None, False
     if home.has_store:
-        store, backed_up = _probe(home, home.store, "store", RelateStore)
+        try:
+            store, backed_up = _probe(home, home.store, "store", RelateStore)
+        except relate.OperationalError as error:
+            reason = str(error).split("\n")[0]
+            fix = _emptied(home.store) or tr(
+                "別の場所へ退避して、relkb import で書き出しから作り直す"
+            )
+            raise StoreBehindError(
+                tr(t"保存先（{home.store}）を開けない（{reason}）。{fix}")
+            ) from None
         try:
             stored, written_by = store.counts(), store.written_by()
         finally:
@@ -795,47 +823,35 @@ def _probe[T: RelateConnection](home: Home, path: Path, name: str, kind: type[T]
 
     Raises:
         BackupError: 控えを取れないとき（付け替えずに止める）。
-        StoreBehindError: 保存先のファイルが壊れていて開けないとき。
+        relate.OperationalError: 保存先のファイルが壊れていて開けないとき。
     """
     try:
-        try:
-            return kind(path, read_only=True), False
-        except StoreNotAdoptedError:
-            print(_back_up(home, path, name, _BEFORE_ADOPTION), file=sys.stderr)
-            kind.adopt(path)
-            return kind(path, read_only=True), True
-    except relate.OperationalError as error:
-        reason = str(error).split("\n")[0]
-        fix = _how_to_open(home, path)
-        raise StoreBehindError(tr(t"保存先（{path}）を開けない（{reason}）。{fix}")) from None
+        return kind(path, read_only=True), False
+    except StoreNotAdoptedError:
+        print(_back_up(home, path, name, _BEFORE_ADOPTION), file=sys.stderr)
+        kind.adopt(path)
+        return kind(path, read_only=True), True
 
 
-def _how_to_open(home: Home, path: Path) -> str:
-    """開けない保存先の直し方を選ぶ。
+def _emptied(path: Path) -> str:
+    """ディスクの空きが無いまま止まったせいで開けない保存先の、直し方を返す。
 
     空きが無いまま止まると、relate は見出し（WAL_MAGIC バイト）も書けていない記録のファイルを残し、空きを作っても
     次に開くのを断る。覚えた中身はほかのファイルにあるので、そのファイルを退ければ開く。relkb は勝手に動かさない。
 
     Args:
-        home: データの置き場。
         path: 保存先のフォルダ。
 
     Returns:
-        直し方の文。
+        直し方の文。中身の無い記録のファイルが無ければ空。
     """
     empty = [log for log in sorted(path.glob("wal/*.log")) if log.stat().st_size < WAL_MAGIC]
-    if empty:
-        files = tr("、").join(str(log) for log in empty)
-        return tr(
-            "空きが無いまま止まったときに残る、中身の無いファイルがある。",
-            t"空きを作り、{files} を別の場所へ移して起動し直す（覚えた中身はほかのファイルにある）",
-        )
-    if path == home.store:
-        return tr("別の場所へ退避して、relkb import で書き出しから作り直す")
-    # 操作の記録はテキストに書き出さないので、作り直せない（ADR 0018）
+    if not empty:
+        return ""
+    files = tr("、").join(str(log) for log in empty)
     return tr(
-        "控え（ops.bak-…）があれば戻す。無ければ、別の場所へ退避すると空から始まる",
-        "（操作の記録と手順は無くなる）",
+        "空きが無いまま止まったときに残る、中身の無いファイルがある。",
+        t"空きを作り、{files} を別の場所へ移して起動し直す（覚えた中身はほかのファイルにある）",
     )
 
 
@@ -921,6 +937,125 @@ def _count(home: Home, path: Path, count: Callable[[dict[str, Any]], None]) -> N
             ) from None
 
 
+class ClosedOps:
+    """開けない操作の記録の保存先の代わり。どの読み書きも、使えない理由と直し方を付けて断る（ADR 0017）。"""
+
+    def __init__(self, advice: str) -> None:
+        """断る文を受け取る。
+
+        Args:
+            advice: 使えない理由と直し方。
+        """
+        self._advice = advice
+
+    def refusing(self, *_: object) -> Reply:
+        """手順のツールの代わりに、断る返事を返す。
+
+        Returns:
+            使えない理由と直し方。
+        """
+        return rejection(self._refused())
+
+    def close(self) -> None:
+        """何も開いていないので、何もしない。"""
+
+    def __getattr__(self, name: str) -> NoReturn:
+        """保存先の読み書き（消してよいかを確かめるときの、手順の根拠の読み出しなど）を断る。
+
+        Args:
+            name: 呼ばれた読み書きの名前。
+
+        Raises:
+            Rejected: 必ず。
+        """
+        raise self._refused()
+
+    def _refused(self) -> Rejected:
+        """断る理由を作る。
+
+        Returns:
+            使えない理由と直し方。
+        """
+        return refuse("ops_unavailable", self._advice)
+
+
+def _ops_or_closed(home: Home) -> RelateOpsStore | ClosedOps:
+    """操作の記録の保存先を開く。壊れていれば、断るだけの代わりを返す（主張の検索や記録は止めない。ADR 0017）。
+
+    `ops/` が無い（空の）のに控えがあるときも開かない。空から始めると、次に採否を決めたときに、残っている控えを
+    空に近い中身で置き換えてしまう。
+
+    Args:
+        home: データの置き場。
+
+    Returns:
+        開いた保存先か、断るだけの代わり。
+
+    Raises:
+        BackupError: 版が変わったのに、控えを取れないとき。
+        StoreLockedError: ほかのプロセスが書き込み用に開いているとき。
+    """
+    _settle(home)
+    if home.adopted.exists() and not _has_ops(home):
+        return _closed(home, tr("ops/ が無いか空なのに、控えの ops.adopted がある"))
+    try:
+        ops = _open_ops(home)
+    except relate.OperationalError as error:
+        return _closed(home, str(error).split("\n")[0])
+    # 控えを取り始める前の版で決めた採否も守る
+    if not home.adopted.exists() and _decisions(ops):
+        warning = _keep_adopted(home, ops)
+        if warning:
+            print(warning, file=sys.stderr)
+    return ops
+
+
+def _closed(home: Home, reason: str) -> ClosedOps:
+    """開けない理由に直し方を添えて、断るだけの代わりを作り、標準エラーに 1 行出す。
+
+    返事はエージェントが読むので、データの置き場のパスは出さず、置き場の中の名前だけを書く（ADR 0027）。
+
+    Args:
+        home: データの置き場。
+        reason: 開けない理由。
+
+    Returns:
+        断るだけの代わり。
+    """
+    if "io error" in reason:
+        fix = tr("データの置き場の空きと、読み書きの権限を確かめて、relkb を起動し直す")
+    elif home.adopted.exists():
+        fix = tr(
+            "relkb を止め、ops/ があれば別の場所へ移し、最後に採否を決めたときの控え ops.adopted を ops という名前で",
+            "コピーして、起動し直す（手順が要らなければ、ops.adopted も別の場所へ移すと空から始まる）",
+        )
+    else:
+        fix = tr(
+            "控え（ops.bak-…）があれば戻す。無ければ、別の場所へ退避すると空から始まる",
+            "（操作の記録と手順は無くなる）",
+        )
+    fix = _emptied(home.ops) or fix
+    text = tr(
+        t"操作の記録と手順の保存先（データの置き場の ops/）を開けない（{reason}）ので、手順のツールと、記録を消すことは",
+        t"使えない。検索や、覚えることは使える。直し方: {fix}",
+    ).replace(f"{home.root}/", "")
+    print(f"{home.ops}: {text}", file=sys.stderr)
+    advice = tr(t"{text}。置き場のファイルは自分で触らず、この直し方を利用者に伝える")
+    return ClosedOps(advice)
+
+
+def _has_ops(home: Home) -> bool:
+    """操作の記録の保存先に中身があるかを確かめる。
+
+    Args:
+        home: データの置き場。
+
+    Returns:
+        フォルダがあって、空でなければ真。
+    """
+    return home.ops.is_dir() and any(home.ops.iterdir())
+
+
 def _open_ops(home: Home) -> RelateOpsStore:
     """操作の記録の保存先を書き込み用に開く。版が変わっていれば、先に控えを取る。
 
@@ -936,11 +1071,11 @@ def _open_ops(home: Home) -> RelateOpsStore:
 
     Raises:
         BackupError: 版が変わったのに、控えを取れないとき。
-        StoreBehindError: 保存先のファイルが壊れていて開けないとき。
+        relate.OperationalError: 保存先のファイルが壊れていて開けないとき。
         StoreLockedError: ほかのプロセスが書き込み用に開いているとき。
     """
     written_by, backed_up = None, False
-    if home.ops.is_dir() and any(home.ops.iterdir()):
+    if _has_ops(home):
         probe, backed_up = _probe(home, home.ops, "ops", RelateOpsStore)
         try:
             written_by = probe.written_by()
@@ -949,6 +1084,89 @@ def _open_ops(home: Home) -> RelateOpsStore:
     if not backed_up and written_by is not None and written_by != VERSION:
         print(_back_up(home, home.ops, "ops", written_by), file=sys.stderr)
     return RelateOpsStore(home.ops)
+
+
+def _settle(home: Home) -> None:
+    """控えを差し替える途中で落ちていれば、よけてあった前の控えを元の名前に戻す。
+
+    Args:
+        home: データの置き場。
+    """
+    before = home.adopted.with_name(f"{home.adopted.name}.old")
+    if before.exists() and not home.adopted.exists():
+        before.rename(home.adopted)
+
+
+def _decisions(ops: RelateOpsStore) -> list[dict[str, Any]]:
+    """人が決めた採否を読む。起動を止めないように、ほかの欄の形は見ない。
+
+    Args:
+        ops: 開いた操作の記録の保存先。
+
+    Returns:
+        採否を決めた手順の、番号・採否・決めた日時・根拠。番号の順。
+    """
+    return ops.query(
+        "MATCH (p:Procedure) WHERE p.decided_at IS NOT NULL "
+        "RETURN p.id AS id, p.state AS state, p.decided_at AS at, p.claims AS claims ORDER BY id"
+    )
+
+
+def _keep_adopted(home: Home, ops: RelateOpsStore) -> str:
+    """操作の記録の保存先を、採否を決めるたびに控え（`ops.adopted`）に写す（ADR 0018）。
+
+    一時の名前に写し、開いて採否が同じことを確かめ、ディスクに書き終えてから、前の控えと差し替える。どこで
+    落ちても、前の控えか新しい控えのどちらかが残る（`_settle`）。写すのは保存先を持つスレッドなので、その間に
+    書き込みは無い。
+
+    Args:
+        home: データの置き場。
+        ops: 開いている操作の記録の保存先。
+
+    Returns:
+        控えを取れなかったときに知らせる文（前の控えは残る）。取れたら空。
+    """
+    fresh, before = (home.adopted.with_name(home.adopted.name + end) for end in (".tmp", ".old"))
+    try:
+        _settle(home)
+        for left in (fresh, before):
+            if left.exists():
+                shutil.rmtree(left)
+        shutil.copytree(home.ops, fresh)
+        copied = RelateOpsStore(fresh, read_only=True)
+        try:
+            same = _decisions(copied) == _decisions(ops)
+        finally:
+            copied.close()
+        if not same:
+            raise OSError(tr("写した中身が元と違う"))
+        for path in (*fresh.rglob("*"), fresh):
+            _flush(path)
+        if home.adopted.exists():
+            home.adopted.rename(before)
+        fresh.rename(home.adopted)
+        _flush(home.root)
+        shutil.rmtree(before, ignore_errors=True)
+    except (OSError, relate.Error, QueryError) as error:
+        reason = str(error).split("\n")[0].replace(f"{home.root}/", "")
+        return tr(
+            t"手順の控えを取れなかった（{reason}）。手順の採否は保存してある。データの置き場の空きと権限を確かめる",
+            "（次に採否を決めたときに、取り直す）",
+        )
+    return ""
+
+
+def _flush(path: Path) -> None:
+    """ファイルかフォルダの中身を、ディスクに書き終えるまで待つ（電源が落ちても、控えが空にならないように）。
+
+    Args:
+        path: ファイルかフォルダ。
+    """
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 def _digest(folder: Path) -> str:

@@ -1254,14 +1254,11 @@ def test_read_ops_counts_days_from_the_injected_time(home: Home, clock: FakeCloc
     assert "最後に通った 2020-01-06 / 最後にダメ なし / 通ってから 4 日" in reply.text
 
 
-@pytest.mark.parametrize(
-    ("name", "advice"), [("store", "relkb import"), ("ops", "操作の記録と手順は無くなる")]
-)
 def test_a_store_that_cannot_be_read_is_told_in_one_line(
-    home: Home, clock: FakeClock, capsys: pytest.CaptureFixture[str], name: str, advice: str
+    home: Home, clock: FakeClock, capsys: pytest.CaptureFixture[str]
 ) -> None:
     open_knowledge_base(home, clock).close()
-    for path in (home.root / name).rglob("*"):
+    for path in home.store.rglob("*"):
         if path.is_file():
             path.write_bytes(b"\x00broken" * 64)
     capsys.readouterr()
@@ -1269,8 +1266,8 @@ def test_a_store_that_cannot_be_read_is_told_in_one_line(
     assert main(["call", "search", '{"query": "x"}']) == 1
 
     (line,) = capsys.readouterr().err.splitlines()
-    assert line.startswith(f"保存先（RELKB_HOME/{name}）を開けない（")
-    assert advice in line
+    assert line.startswith("保存先（RELKB_HOME/store）を開けない（")
+    assert "relkb import" in line
 
 
 def test_a_store_error_of_several_lines_stops_the_start_with_its_first_line(
@@ -1291,25 +1288,24 @@ def test_a_store_error_of_several_lines_stops_the_start_with_its_first_line(
 
 
 @pytest.mark.parametrize("left", [b"", b"abc"])
-@pytest.mark.parametrize("name", ["store", "ops"])
 def test_a_log_left_empty_by_a_full_disk_is_named_and_can_be_moved_away(
-    home: Home, clock: FakeClock, capsys: pytest.CaptureFixture[str], name: str, left: bytes
+    home: Home, clock: FakeClock, left: bytes
 ) -> None:
     # ディスクの空きが無いまま止まると、relate は中身の無い記録のファイルを残し、次に開くのを断る
     kb = open_knowledge_base(home, clock)
     kb.remember(CALLER, fact("空きが無くなる前に覚えた"))
     kb.close()
-    log = home.root / name / "wal" / "00000099.log"
+    log = home.store / "wal" / "00000099.log"
     log.write_bytes(left)
 
     with pytest.raises(StoreBehindError) as refused:
         open_knowledge_base(home, clock)
 
     text = str(refused.value)
-    assert text.startswith(f"保存先（{home.root / name}）を開けない（")
+    assert text.startswith(f"保存先（{home.store}）を開けない（")
     assert f"空きを作り、{log} を別の場所へ移して起動し直す" in text
-    # 中身は失われていないので、作り直しや、控えからの戻しは勧めない
-    assert "relkb import" not in text and "ops.bak" not in text
+    # 中身は失われていないので、作り直しは勧めない
+    assert "relkb import" not in text
     # 案内のとおりにすれば開き、中身もある
     log.rename(home.root / "moved.log")
     kb = open_knowledge_base(home, clock)
