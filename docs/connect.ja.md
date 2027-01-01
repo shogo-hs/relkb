@@ -11,7 +11,7 @@ Claude Code・Codex・Cursor・VS Code・Claude Desktop は、どれも同じつ
 1. relkb を入れます。[uv](https://docs.astral.sh/uv/) と git が要ります。Linux と macOS で動きます。Windows では WSL の中に入れます。アプリを Windows 側で開くなら、設定は[Windows のアプリから WSL の relkb を使う](#windows-のアプリから-wsl-の-relkb-を使う)の形で書きます。
 
    ```bash
-   uv tool install git+https://github.com/shogo-hs/relkb
+   uv tool install relkb
    ```
 
 2. コマンドのフルパスを調べます。デスクトップから開いたアプリは、`relkb` という名前だけでは見つけられないことが多いためです。

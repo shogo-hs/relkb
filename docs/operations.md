@@ -228,7 +228,7 @@ systemctl --user start relkb
 
 Rebuilding loses the call log, deletion proposals, and operation records made since the update. Pages that you kept on the approval page also start as selected for deletion again in the next cleanup. When everything works, delete `store.new` and `ops.new`.
 
-`uv tool upgrade` keeps a version that you installed with `@`. To follow new versions again, run `uv tool install git+https://github.com/shogo-hs/relkb`.
+`uv tool upgrade` keeps a version that you installed with `@`. To follow new versions again, run `uv tool install --upgrade relkb`.
 
 ## Back up, move, or uninstall
 
@@ -634,7 +634,7 @@ Try without them first. In a small test with 109 Japanese claims and 20 question
 Install relkb with the `embed` extra:
 
 ```bash
-uv tool install "relkb[embed] @ git+https://github.com/shogo-hs/relkb"
+uv tool install "relkb[embed]"
 ```
 
 Then choose a model that [fastembed](https://github.com/qdrant/fastembed) supports, add it to the [settings](#change-a-setting), and restart. This one is small and handles many languages:

@@ -85,7 +85,7 @@ c4 [fact] The Acme API's free plan allows 60 requests per minute.
 For Claude Code, you can set up everything with one command. You need [uv](https://docs.astral.sh/uv/) and git, on Linux or macOS (on Windows, use WSL). uv installs Python 3.14 for you.
 
 ```bash
-uv tool install git+https://github.com/shogo-hs/relkb && "$(uv tool dir --bin)/relkb" setup
+uv tool install relkb && "$(uv tool dir --bin)/relkb" setup
 ```
 
 `relkb setup` shows you every change and asks before it makes any. If you answer `y`, it does this:

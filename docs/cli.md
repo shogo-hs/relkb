@@ -9,7 +9,7 @@ Every tool that your agent can call over MCP is also a command. You do not need 
 1. Install relkb, and copy its skills to the folder where your agent looks for them. For Claude Code:
 
    ```bash
-   uv tool install git+https://github.com/shogo-hs/relkb
+   uv tool install relkb
    relkb skills ~/.claude/skills
    ```
 
