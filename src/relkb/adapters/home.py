@@ -11,6 +11,7 @@ import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any, ClassVar, NoReturn, cast
 
@@ -55,6 +56,7 @@ from relkb.application.use_cases.write_procedure import WriteProcedure
 from relkb.domain.entities.records import Snapshot, Tombstone
 from relkb.domain.services.documents import clean_origin, doc_number
 from relkb.domain.services.rules import Rejected, refuse, shown
+from relkb.domain.value_objects.dates import to_stamp
 from relkb.domain.value_objects.names import is_url
 from relkb.i18n import tr
 from relkb.ports.outbound.embedder import Embedder
@@ -1005,8 +1007,8 @@ def _ops_or_closed(home: Home) -> RelateOpsStore | ClosedOps:
     except OSError as error:
         # フォルダを読む権限が無いときなど。relate が読み書きに失敗したときと同じ形の理由にする
         return _closed(home, f"io error: {error.strerror}")
-    # 控えを取り始める前の版で決めた採否も守る
-    if not home.adopted.exists() and _decisions(ops):
+    # 控えを取れなかったときや、控えを取らない版で決めた採否も守る
+    if _missed_backup(home, ops):
         warning = _keep_adopted(home, ops)
         if warning:
             print(warning, file=sys.stderr)
@@ -1025,9 +1027,7 @@ def _closed(home: Home, reason: str) -> ClosedOps:
     Returns:
         断るだけの代わり。
     """
-    if "io error" in reason:
-        fix = tr("データの置き場の空きと、読み書きの権限を確かめて、relkb を起動し直す")
-    elif home.adopted.exists():
+    if home.adopted.exists():
         fix = tr(
             "relkb を止め、ops/ があれば別の場所へ移し、最後に採否を決めたときの控え ops.adopted を ops という名前で",
             "コピーして、起動し直す（手順が要らなければ、ops.adopted も別の場所へ移すと空から始まる）",
@@ -1036,6 +1036,11 @@ def _closed(home: Home, reason: str) -> ClosedOps:
         fix = tr(
             "控え（ops.bak-…）があれば戻す。無ければ、別の場所へ退避すると空から始まる",
             "（操作の記録と手順は無くなる）",
+        )
+    if "io error" in reason:
+        fix = tr(
+            "データの置き場の空きと、読み書きの権限を確かめて、relkb を起動し直す。",
+            t"それでも開けなければ、次のようにする: {fix}",
         )
     fix = _emptied(home.ops) or fix
     text = tr(
@@ -1090,14 +1095,51 @@ def _open_ops(home: Home) -> RelateOpsStore:
 
 
 def _settle(home: Home) -> None:
-    """控えを差し替える途中で落ちていれば、よけてあった前の控えを元の名前に戻す。
+    """控えを差し替える途中で落ちていれば、よけてあった前の控えを元の名前に戻し、残りを片付ける。
 
     Args:
         home: データの置き場。
     """
-    before = home.adopted.with_name(f"{home.adopted.name}.old")
+    fresh, before = _beside(home)
     if before.exists() and not home.adopted.exists():
         before.rename(home.adopted)
+    for left in (fresh, before):
+        shutil.rmtree(left, ignore_errors=True)
+
+
+def _beside(home: Home) -> tuple[Path, Path]:
+    """控えを差し替えるあいだだけ使う、2 つの名前を返す。
+
+    Args:
+        home: データの置き場。
+
+    Returns:
+        写しかけの新しい控えと、よけておく前の控え。
+    """
+    name = home.adopted.name
+    return home.adopted.with_name(f"{name}.tmp"), home.adopted.with_name(f"{name}.old")
+
+
+def _missed_backup(home: Home, ops: RelateOpsStore) -> bool:
+    """控えを取ったあとに決めた採否があるかを、日時で確かめる。
+
+    控えを開いて採否を比べると、コマンドを 1 回呼ぶたびに約 0.3 秒延びるので、控えのフォルダの日時で見る。
+
+    Args:
+        home: データの置き場。
+        ops: 開いた操作の記録の保存先。
+
+    Returns:
+        控えが無いか古くて、取り直すなら真。採否を読めなければ、残っている控えを置き換えないように偽。
+    """
+    try:
+        newest = max((str(row["at"]) for row in _decisions(ops)), default="")
+        if not home.adopted.exists():
+            return bool(newest)
+        taken = datetime.fromtimestamp(home.adopted.stat().st_mtime, UTC)
+    except OSError, relate.Error, QueryError:
+        return False
+    return newest > to_stamp(taken)
 
 
 def _decisions(ops: RelateOpsStore) -> list[dict[str, Any]]:
@@ -1129,12 +1171,9 @@ def _keep_adopted(home: Home, ops: RelateOpsStore) -> str:
     Returns:
         控えを取れなかったときに知らせる文（前の控えは残る）。取れたら空。
     """
-    fresh, before = (home.adopted.with_name(home.adopted.name + end) for end in (".tmp", ".old"))
+    fresh, before = _beside(home)
     try:
         _settle(home)
-        for left in (fresh, before):
-            if left.exists():
-                shutil.rmtree(left)
         shutil.copytree(home.ops, fresh)
         copied = RelateOpsStore(fresh, read_only=True)
         try:
@@ -1143,6 +1182,8 @@ def _keep_adopted(home: Home, ops: RelateOpsStore) -> str:
             copied.close()
         if not same:
             raise OSError(tr("写した中身が元と違う"))
+        # フォルダの日時は元から写るので、控えを取った日時にする（_missed_backup）
+        fresh.touch()
         for path in (*fresh.rglob("*"), fresh):
             _flush(path)
         if home.adopted.exists():
@@ -1151,10 +1192,12 @@ def _keep_adopted(home: Home, ops: RelateOpsStore) -> str:
         _flush(home.root)
         shutil.rmtree(before, ignore_errors=True)
     except (OSError, relate.Error, QueryError) as error:
+        # 空きが足りないときに、写しかけで埋めたままにしない
+        shutil.rmtree(fresh, ignore_errors=True)
         reason = str(error).split("\n")[0].replace(f"{home.root}/", "")
         return tr(
             t"手順の控えを取れなかった（{reason}）。手順の採否は保存してある。データの置き場の空きと権限を確かめる",
-            "（次に採否を決めたときに、取り直す）",
+            "（次に起動したときか、採否を決めたときに、取り直す）",
         )
     return ""
 

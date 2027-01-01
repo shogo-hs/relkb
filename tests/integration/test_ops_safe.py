@@ -1,6 +1,7 @@
 """操作の記録と手順の保存先（ops/）だけが壊れたときの動きと、採否を決めたときの控え（ADR 0017・0018）。"""
 
 import json
+import os
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -16,6 +17,7 @@ from .conftest import CALLER, SOURCE, FakeClock, fact, original, reason
 
 AT = "2026-11-25T12:00:00Z"
 RESTORE = "最後に採否を決めたときの控え ops.adopted を ops という名前でコピーして、起動し直す"
+AGAIN = "relkb を起動し直す。それでも開けなければ、次のようにする: "
 Call = Callable[..., tuple[int, str]]
 
 
@@ -59,6 +61,11 @@ def fill_disk(ops: Path) -> None:
     (ops / "wal" / "00000099.log").write_bytes(b"")
 
 
+def lose_log_folder(ops: Path) -> None:
+    shutil.rmtree(ops / "wal")
+    (ops / "wal").write_bytes(b"")
+
+
 def lose_lock(ops: Path) -> None:
     # 読み取り専用では開けて、書き込み用に開くときに断られる形
     (ops / "wal" / ".relate.lock").write_bytes(b"")
@@ -94,8 +101,8 @@ def test_claims_work_when_the_procedures_folder_cannot_be_read(
 
     assert found == 0
     assert code == 1 and text.startswith("rejected: ops_unavailable\n")
-    # 中身は壊れていないので、控えからの戻しは勧めない
-    assert "読み書きの権限を確かめて" in text and "ops.adopted" not in text
+    # 中身は壊れていないので、控えから戻す前に、権限を確かめてもらう
+    assert f"読み書きの権限を確かめて、{AGAIN}relkb を止め" in text and RESTORE in text
     assert "見積を書く" in call("read_ops", view="adopted")[1]
 
 
@@ -150,6 +157,13 @@ def _untagged(text: str) -> list[str]:
     return [line for line in text.splitlines() if "kb_content id=" not in line]
 
 
+def full_disk(_: Path, target: Path) -> None:
+    """写しかけで、空きが無くなる。"""
+    target.mkdir()
+    (target / "manifest.json").write_bytes(b"{")
+    raise OSError(28, "No space left on device", str(target))
+
+
 def test_a_backup_cut_short_leaves_the_previous_one(
     home: Home, clock: FakeClock, call: Call, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -159,14 +173,8 @@ def test_a_backup_cut_short_leaves_the_previous_one(
     assert backup.is_dir()
     before = {p.name: p.read_bytes() for p in backup.rglob("*") if p.is_file()}
 
-    def full(_: Path, target: Path) -> None:
-        # 写しかけで、空きが無くなる
-        target.mkdir()
-        (target / "manifest.json").write_bytes(b"{")
-        raise OSError(28, "No space left on device", str(target))
-
     with monkeypatch.context() as patched:
-        patched.setattr("relkb.adapters.home.shutil.copytree", full)
+        patched.setattr("relkb.adapters.home.shutil.copytree", full_disk)
         code, text = call("decide_procedure", id="p2", state="adopted")
 
     # 採否は決まっていて、控えを取れなかったことだけを知らせる
@@ -175,12 +183,87 @@ def test_a_backup_cut_short_leaves_the_previous_one(
     assert str(home.root) not in text
     assert {p.name: p.read_bytes() for p in backup.rglob("*") if p.is_file()} == before
     assert "請求を出す" in call("read_ops", view="adopted")[1]
-    # 次に決めたときに取り直し、写しかけは残らない
+    # 写しかけは、空きを埋めたままにしない
+    assert sorted(p.name for p in home.root.glob("ops*")) == ["ops", "ops.adopted"]
+    # 次に決めたときに取り直す
     assert "⚠" not in call("decide_procedure", id="p2", state="adopted")[1]
     assert sorted(p.name for p in home.root.glob("ops*")) == ["ops", "ops.adopted"]
     shutil.move(home.ops, home.root / "moved")
     shutil.copytree(backup, home.ops)
     assert "請求を出す" in call("read_ops", view="adopted")[1]
+
+
+def test_a_missed_backup_is_taken_at_the_next_start(
+    home: Home, clock: FakeClock, call: Call, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    draft(home, clock, "見積を書く", "請求を出す")
+    call("decide_procedure", id="p1", state="adopted")
+    backup = home.root / "ops.adopted"
+    with monkeypatch.context() as patched:
+        patched.setattr("relkb.adapters.home.shutil.copytree", full_disk)
+        call("decide_procedure", id="p2", state="adopted")
+    # 1 つ目を決めたのは 1 分前だったことにする
+    os.utime(backup, (backup.stat().st_atime, backup.stat().st_mtime - 60))
+
+    call("search", query="x")
+
+    garble(home.ops)
+    home.ops.rename(home.root / "moved")
+    shutil.copytree(backup, home.ops)
+    assert "請求を出す" in call("read_ops", view="adopted")[1]
+
+
+def test_older_procedures_do_not_replace_the_backup_at_the_start(
+    home: Home, clock: FakeClock, call: Call
+) -> None:
+    draft(home, clock, "見積を書く", "請求を出す")
+    call("decide_procedure", id="p1", state="adopted")
+    shutil.copytree(home.ops, home.root / "older")
+    call("decide_procedure", id="p2", state="adopted")
+    # 前に取ったコピーに戻した形。控えのほうが新しい
+    home.ops.rename(home.root / "moved")
+    (home.root / "older").rename(home.ops)
+
+    assert "請求を出す" not in call("read_ops", view="adopted")[1]
+
+    home.ops.rename(home.root / "moved.older")
+    shutil.copytree(home.root / "ops.adopted", home.ops)
+    assert "請求を出す" in call("read_ops", view="adopted")[1]
+
+
+def test_an_io_error_leads_to_the_backup_when_checking_does_not_help(
+    home: Home, clock: FakeClock, call: Call
+) -> None:
+    draft(home, clock, "見積を書く")
+    call("decide_procedure", id="p1", state="adopted")
+    lose_log_folder(home.ops)
+
+    text = call("read_ops", view="adopted")[1]
+
+    assert "io error" in text
+    assert f"{AGAIN}relkb を止め" in text and RESTORE in text
+    home.ops.rename(home.root / "moved")
+    shutil.copytree(home.root / "ops.adopted", home.ops)
+    assert "見積を書く" in call("read_ops", view="adopted")[1]
+
+
+def test_moving_the_procedures_and_the_backup_away_starts_empty(
+    home: Home, clock: FakeClock, call: Call
+) -> None:
+    draft(home, clock, "見積を書く")
+    call("decide_procedure", id="p1", state="adopted")
+    backup = home.root / "ops.adopted"
+    # 新しい控えに名前を付けたあと、前の控えを消す前に落ちた形
+    shutil.copytree(backup, home.root / "ops.adopted.old")
+    garble(home.ops)
+    assert "ops.adopted も別の場所へ移すと空から始まる" in call("read_ops", view="adopted")[1]
+    assert sorted(p.name for p in home.root.glob("ops*")) == ["ops", "ops.adopted"]
+
+    home.ops.rename(home.root / "moved")
+    backup.rename(home.root / "moved.adopted")
+
+    code, text = call("read_ops", view="adopted")
+    assert code == 0 and "見積を書く" not in text
 
 
 def test_a_backup_stopped_between_the_two_renames_is_put_back(
@@ -295,3 +378,8 @@ def test_the_advice_is_in_english_too(
     assert code == 1
     assert "copy ops.adopted (the backup from the last time" in text
     assert "Tell the user how to fix it" in text
+
+    # 読み書きの失敗なら、先に空きと権限を確かめてもらう
+    lose_log_folder(home.ops)
+    text = call("read_ops", view="adopted")[1]
+    assert "then restart relkb. If it still cannot be opened, do this: Stop relkb" in text
