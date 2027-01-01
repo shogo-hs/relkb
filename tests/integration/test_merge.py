@@ -13,7 +13,7 @@ from relkb.adapters.inbound import cli
 from relkb.adapters.inbound.cli import main
 from relkb.adapters.outbound.doc_folder import DocFiles
 from relkb.adapters.outbound.kb_folder import read_snapshot, write_snapshot
-from relkb.application.use_cases.merge import Merged
+from relkb.application.use_cases.merge import MergeClaims, Merged
 from relkb.application.use_cases.transfer import (
     ImportRefusedError,
     UnknownEntityError,
@@ -24,7 +24,7 @@ from relkb.domain.entities.documents import DocMeta
 from relkb.domain.entities.records import Claim
 from relkb.domain.services.rules import MAX_ITEMS
 
-from .conftest import CALLER, ERROR_PAGE, FakeClock, claim_count, fact, original
+from .conftest import CALLER, ERROR_PAGE, FakeClock, claim_count, fact, git, original
 from .test_embeddings import FakeEmbedder, read
 
 TOWN = {"name": "自治体", "definition": "市区町村と都道府県"}
@@ -431,6 +431,96 @@ def test_commands_move_claims_between_two_homes(
     assert [placed.body(n) for n in placed.by_origin(URL)] == [QUOTE]
     assert main(["merge", str(folder)]) == 0
     assert "もともとあった 2 件" in capsys.readouterr().err
+
+
+def noted_pack(theirs: KnowledgeBase, folder: Path) -> Path:
+    """まとめを 1 本ずつ引く主張 3 件の書き出し。"""
+    texts = ("窓口は朝から", "住民票は郵送でも取れる", "印鑑登録には本人が行く")
+    for number, text in enumerate(texts, start=1):
+        note(theirs, f"まとめ {number}", f"{text}ことの説明です")
+        cite = {"locator": f"doc:d{number}", "quote": f"{text}ことの説明です"}
+        put(theirs, text, about=[TOWN if number == 1 else "自治体"], sources=[cite])
+    return pack(theirs, folder)
+
+
+def exported(home: Home) -> tuple[list[str], list[str]]:
+    """書き出しにある主張の本文と、まとめの写しの名前。"""
+    copies = home.kb / "docs"
+    return (
+        [claim.text for claim in read_snapshot(home.kb).claims],
+        sorted(path.name for path in copies.iterdir()) if copies.is_dir() else [],
+    )
+
+
+def test_merge_command_writes_the_export_once(
+    theirs: KnowledgeBase, home: Home, tmp_path: Path
+) -> None:
+    assert main(["merge", str(noted_pack(theirs, tmp_path / "p"))]) == 0
+
+    assert exported(home) == (
+        ["窓口は朝から", "住民票は郵送でも取れる", "印鑑登録には本人が行く"],
+        ["d1.md", "d2.md", "d3.md"],
+    )
+    # 1 件ごとに書き出してコミットすると、件数だけ待たされる。まとめの写しで 1 回、主張で 1 回だけにする
+    assert git(home.kb, "log", "--format=%s").splitlines() == [
+        "merge 3 claims",
+        "merge 3 claims",
+        "startup",
+    ]
+    assert git(home.kb, "status", "--porcelain", "--untracked-files=no") == ""
+
+
+def test_merge_command_tells_that_the_export_was_not_committed(
+    theirs: KnowledgeBase, home: Home, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = noted_pack(theirs, tmp_path / "p")
+    open_knowledge_base(home).close()
+    (home.kb / ".git" / "index.lock").touch()
+    capsys.readouterr()
+
+    # 足したことは変わらないので、終了コードは 0 のまま
+    assert main(["merge", str(folder)]) == 0
+
+    err = capsys.readouterr().err
+    assert "足した 3 件" in err
+    assert err.splitlines()[-1].startswith("データ用の git へのコミットに失敗した")
+    assert len(exported(home)[0]) == 3
+
+
+def test_claims_added_before_a_failure_are_exported(
+    kb: KnowledgeBase, theirs: KnowledgeBase, home: Home, tmp_path: Path
+) -> None:
+    folder = noted_pack(theirs, tmp_path / "p")
+
+    class Broken(DocFiles):
+        def body(self, number: int) -> str | None:
+            if number == 3:
+                raise OSError("読めない")
+            return super().body(number)
+
+    with pytest.raises(OSError, match="読めない"):
+        kb.merge(read_snapshot(folder), Broken(folder / "docs"))
+
+    assert exported(home) == (["窓口は朝から", "住民票は郵送でも取れる"], ["d1.md", "d2.md"])
+    assert counts(merge(kb, folder)) == (1, 2, 0, 0)
+    assert len(exported(home)[0]) == 3
+
+
+def test_export_catches_up_after_a_merge_was_killed(
+    theirs: KnowledgeBase, home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = noted_pack(theirs, tmp_path / "p")
+    with monkeypatch.context() as killed:
+        # 書き出す前に強制終了したのと同じ状態にする
+        killed.setattr(MergeClaims, "_publish", lambda *_: None)
+        assert main(["merge", str(folder)]) == 0
+    assert exported(home) == ([], [])
+
+    open_knowledge_base(home).close()
+
+    assert len(exported(home)[0]) == 3
+    assert exported(home)[1] == ["d1.md", "d2.md", "d3.md"]
+    assert git(home.kb, "status", "--porcelain", "--untracked-files=no") == ""
 
 
 def test_command_reports_what_a_person_must_decide(

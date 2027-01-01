@@ -833,6 +833,8 @@ def _merge(home: Home, folder: Path) -> int:
         if texts:
             print(f"\n{label}:", file=sys.stderr)
             print(_plain("\n".join(texts)), file=sys.stderr)
+    for warning in result.warnings:
+        print(f"\n{warning}", file=sys.stderr)
     return 1 if result.refused else 0
 
 
