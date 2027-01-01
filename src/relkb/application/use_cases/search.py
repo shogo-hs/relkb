@@ -91,12 +91,12 @@ class SearchClaims:
             kind: 種類で絞る。None なら全部。
             limit: 返す件数。20 を超える値は 20 として扱う。
             offset: 上から何件を飛ばすか。続きを読むときに使う。
-            include_closed: 真なら閉じた主張も返す。
+            include_closed: 真なら閉じた主張も返す。needs_review とは一緒に渡せない。
             needs_review: 真なら、見直しの一覧（ADR 0045）を返す。query を省くと全部、渡すと当たりだけ。
 
         Returns:
             当たった主張。問いに文字も数字も無いとき、kind が決まった値でないとき、
-            問いか範囲が長すぎるときは拒否。
+            問いか範囲が長すぎるとき、needs_review と include_closed を一緒に渡したときは拒否。
         """
         missing, query = query is None, query or ""
         # 長すぎる問いは、語に区切る前に断る（とても長い問いは、区切るだけで時間がかかる）
@@ -108,6 +108,7 @@ class SearchClaims:
         problems = []
         if not terms and not long_query and not (needs_review and not query.strip()):
             problems.append(_no_query(missing))
+        problems += _closed_review(needs_review and include_closed)
         if kind is not None and kind not in KINDS:
             problems.append(
                 Problem("bad_value", tr(t"kind は {tr('・').join(KINDS)} のどれかにする"))
@@ -445,6 +446,24 @@ def _no_query(missing: bool) -> Problem:
         else tr("query に、探す言葉（文字か数字）を入れる")
     )
     return Problem("empty_query", fix)
+
+
+def _closed_review(asked: bool) -> list[Problem]:
+    """見直しの一覧に閉じた主張も求めた呼び出しを断る不備を作る。黙って無視すると、含めて見たつもりになる。
+
+    Args:
+        asked: needs_review と include_closed を一緒に渡したか。
+
+    Returns:
+        理由の名前と直し方。渡していなければ空。
+    """
+    if not asked:
+        return []
+    fix = tr(
+        "needs_review の一覧に、閉じた主張は出ない。",
+        "include_closed は、query で探すときだけ渡す",
+    )
+    return [Problem("bad_value", fix)]
 
 
 def _cached(

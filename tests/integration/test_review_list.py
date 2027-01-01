@@ -496,3 +496,53 @@ def test_a_decision_marked_by_search_is_listed_or_counted_as_left_out(
     unseen = steps if indirect else steps[steps.index("書く") :]
     after = unseen[unseen.index("確かめる") :] if "確かめる" in steps else unseen
     assert shown == ("変わる" in after)
+
+
+def test_a_missing_query_is_named_beside_other_bad_input(tool: Tool) -> None:
+    missing = "\nempty_query: query を渡す（省けない）\n"
+
+    assert missing in tool("search", q="待ち行列")
+    assert missing in tool("search", query=None, limit="3")
+    assert "empty_query" not in tool("search", needs_review=True, limit="3")
+    assert "empty_query" not in tool("search", query="待ち行列", limit="3")
+
+
+def test_asking_for_closed_claims_in_the_list_is_refused(changed: Tool) -> None:
+    assert review(changed, include_closed=True) == (
+        "rejected: bad_value\n"
+        "bad_value: needs_review の一覧に、閉じた主張は出ない。include_closed は、query で探すときだけ渡す"
+    )
+    assert "c1 [" in changed("search", query="無料枠", include_closed=True)
+
+
+def test_a_recheck_from_a_note_takes_the_decision_off_too(changed: Tool, clock: FakeClock) -> None:
+    clock.now = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+    written = changed("write_doc", title="同期の見直し", body="60 回でも待ち行列は要らない。")
+    number = re.search(r"d\d+", written)
+    assert number is not None, written
+    note = {"locator": f"doc:{number[0]}", "quote": "60 回でも待ち行列は要らない。"}
+    # まとめへの引用は確かめた日には数えないが、今のままでよいと確かめた記録にはなる
+    reply = changed("recheck", id="c3", source=note)
+    assert "まとめへの引用は確かめた日に数えない" in reply
+    found = review(changed)
+    assert listed(found) == ["c5"]
+    assert left_out(found) == (1, 0)
+
+
+def test_an_old_source_counts_when_the_decision_was_written_after_the_change(
+    tool: Tool, clock: FakeClock
+) -> None:
+    fact(tool, "Acme の無料枠は 1 分 100 回まで")
+    claim(tool, "夜の同期は無料枠に収まる", "c1", kind="inference")
+    change(tool, "c1", "Acme の無料枠は 1 分 60 回まで")
+    clock.now += timedelta(days=5)
+    claim(tool, "待ち行列を作らない", "c2")
+    assert listed(review(tool, kind="decision")) == ["c4"]
+
+    clock.now += timedelta(days=5)
+    tool("recheck", id="c4", source=DANA | {"quote": "前に聞いた話", "at": "2026-11-01"})
+
+    # 決定を書いたときの出所が変化より新しいので、足した出所が古くても見分けられない。件数には残る
+    found = review(tool, kind="decision")
+    assert listed(found) == []
+    assert left_out(found) == (1, 0)
