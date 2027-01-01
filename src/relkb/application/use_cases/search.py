@@ -107,8 +107,7 @@ class SearchClaims:
         missing, query = query is None, query or ""
         # 長すぎる問いは、語に区切る前に断る（とても長い問いは、区切るだけで時間がかかる）
         long_query = len(query) > MAX_QUERY
-        all_terms = [] if long_query else search_terms(query)
-        terms = all_terms[:_MAX_TERMS]
+        terms = [] if long_query else search_terms(query)[:_MAX_TERMS]
         # 空の範囲は、絞らないのと同じに扱う
         scope = (scope.strip() or None) if scope is not None else None
         listing = bool(needs_review or since or until)
@@ -160,11 +159,7 @@ class SearchClaims:
         if not strong and not offset:
             # 範囲や種類が合わないだけのときに、前に調べた結果が「無い」と読ませない。1 行目のすぐ下（資料の外）に書く
             lines[1:1] = self._filter_notes(scope, kind, count)
-        if len(all_terms) > _MAX_TERMS:
-            # 黙って切ると、後ろの語でしか当たらない主張を「無い」と読ませてしまう
-            lines.append(
-                tr(t"問いが長いので、先頭の {_MAX_TERMS} 語だけで探した。問いを短くして探し直す")
-            )
+        lines += _cut_note(query)
         return Reply(ok=True, text="\n".join(lines))
 
     def _review(
@@ -213,7 +208,7 @@ class SearchClaims:
         )
         page = [*changed, *unlinked][offset : offset + limit]
         self._log(caller, query, "ok", page)
-        lines = render_review(rows, claims, found.latest, offset, limit)
+        lines = render_review(rows, claims, found.latest, offset, limit) + _cut_note(query)
         return Reply(ok=True, text="\n".join(lines))
 
     def _recent(
@@ -280,7 +275,7 @@ class SearchClaims:
             topics=None if query.strip() else {e.id: e for e in everything.entities},
             untagged=untagged,
         )
-        lines = render_recent(listed, self._clock().date(), offset, limit)
+        lines = render_recent(listed, self._clock().date(), offset, limit) + _cut_note(query)
         return Reply(ok=True, text="\n".join(lines))
 
     def _hits(
@@ -508,6 +503,22 @@ class SearchClaims:
         self._store.log_call(call, returned)
 
 
+def _cut_note(query: str) -> list[str]:
+    """問いの語が多すぎて、後ろの語を使わなかったことを知らせる行を作る。
+
+    黙って切ると、後ろの語でしか当たらない主張を「無い」「当たらない」と読ませてしまう。
+
+    Args:
+        query: 探した言葉。
+
+    Returns:
+        知らせの行。切っていなければ空。
+    """
+    if len(search_terms(query)) <= _MAX_TERMS:
+        return []
+    return [tr(t"問いが長いので、先頭の {_MAX_TERMS} 語だけで探した。問いを短くして探し直す")]
+
+
 def _no_query(missing: bool) -> Problem:
     """探す言葉が無い問いを断る不備を作る。
 
@@ -557,7 +568,8 @@ def _bad_list(
     if needs_review and include_closed:
         fix = tr(
             "needs_review の一覧に、閉じた主張は出ない。",
-            "include_closed は、query で探すときだけ渡す",
+            "閉じた主張も見るなら、needs_review を省いて、",
+            "query か since・until と一緒に include_closed を渡す",
         )
         problems.append(Problem("bad_value", fix))
     if needs_review and (since or until):
