@@ -11,7 +11,7 @@ If you ran `relkb setup` and only use Claude Code, it is already connected, and 
 1. Install relkb. You need [uv](https://docs.astral.sh/uv/) and git, on Linux or macOS. On Windows, install it inside WSL. If you open your app on the Windows side, write the setting as in [Windows apps with relkb in WSL](#windows-apps-with-relkb-in-wsl).
 
    ```bash
-   uv tool install git+https://github.com/shogo-hs/relkb
+   uv tool install relkb
    ```
 
 2. Find the full path of the command. Apps that you open from the desktop often cannot find `relkb` by its name alone.
