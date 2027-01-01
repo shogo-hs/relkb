@@ -984,6 +984,8 @@ def _import_locked(home: Home, folder: Path) -> int:
             # 前回、入れる途中で落ちた残り
             shutil.rmtree(building)
         import_snapshot(snapshot, lambda: RelateStore(building), local_now().date()).close()
+        # 保存先ができていると取り込みは断るので、文書を先に写す（途中で落ちても、もう一度流せば残りも写る）
+        _import_docs(home, folder, snapshot)
         building.rename(target)
     except ImportRefusedError as error:
         print(tr("取り込みをやめた。決まりに外れている:"), file=sys.stderr)
@@ -994,7 +996,6 @@ def _import_locked(home: Home, folder: Path) -> int:
         shutil.rmtree(building, ignore_errors=True)
         raise
     print(tr(t"{folder} から {home.store} を作った"), file=sys.stderr)
-    _import_docs(home, folder, snapshot)
     return 0
 
 

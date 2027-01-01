@@ -340,7 +340,7 @@ relkb export relkb-export-with-calls --calls
 
 `export` writes all claims as text to a folder. `--calls` adds the call log. Documents are not included. `export` without `--calls` refuses a folder that has the call log of an earlier export, so use a new folder each time.
 
-`relkb import` does the reverse. It builds a new store from `kb/`, or from a folder that you name. It works only when there is no `store/` in the data folder, so move the old one away first. While it runs, the new store is in `store.import.tmp/`, and it is renamed to `store/` at the end. If the import stops partway, run it again and it starts over. If the folder you name contains documents, `import` copies every one that you do not have yet, whether or not a claim cites it.
+`relkb import` does the reverse. It builds a new store from `kb/`, or from a folder that you name. It works only when there is no `store/` in the data folder, so move the old one away first. While it runs, the new store is in `store.import.tmp/`, and it is renamed to `store/` at the end. If the import stops partway, run it again and it starts over. If `store/` is a link, the folder that contains the link's target must be writable. `store/` or the link's target cannot itself be a mount point. To keep the store on another disk, link to a folder inside that disk. If the folder you name contains documents, `import` copies every one that you do not have yet, whether or not a claim cites it.
 
 `import` lists the documents it did not copy, with the reason: you deleted them, they cannot be read as relkb documents, or you already have a different document with the same number. When you rebuild from your own `kb/`, it copies no documents and lists the notes that are missing from `docs/`.
 
@@ -693,6 +693,7 @@ The annotations on the tools, such as read-only, are hints for clients. They do 
 | `mcp.log` | Messages from the server that `relkb mcp` starts in the background |
 | `run/` | Empty files that `relkb mcp` and the server lock to tell each other that they are running |
 | `lock` | Makes sure that only one process uses the folder. While the server runs, it contains the port, so that `relkb call` can find it |
+| `store.import.tmp/` | Unfinished store left by a `relkb import` that was killed. If no import is running, you can delete it. The next `relkb import` also removes it |
 | `store.bak-…`, `ops.bak-…` | [Copies made before a relate update](#backups-that-relkb-makes) |
 
 ### Cypher schema

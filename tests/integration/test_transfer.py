@@ -1441,7 +1441,8 @@ def test_a_document_cut_short_while_importing_is_not_left_behind(
     assert [name.startswith(".relkb-tmp-") for name in written] == [True]
     # 切れた文書が残ると、やり直しても「既にある」とみなして写し直さない
     assert list(new.docs.iterdir()) == []
-    new.store.rename(tmp_path / "aside")
+    # 保存先はまだ無いので、もう一度流すだけで文書まで入る
+    assert [path.name for path in new.root.glob("store*")] == []
     assert main(["import", str(tmp_path / "some")]) == 0
     assert (new.docs / "d1.md").read_bytes() == (home.docs / "d1.md").read_bytes()
 
@@ -1483,7 +1484,7 @@ def test_import_keeps_the_documents_at_hand_and_does_not_bring_back_purged_ones(
         "d1.md": mine,
         "d3.md": (home.docs / "d3.md").read_text(encoding="utf-8"),
     }
-    assert capsys.readouterr().err.splitlines()[1:] == [
+    assert capsys.readouterr().err.splitlines()[:-1] == [
         f"文書 1 本を {new.docs} に写した",
         "写さなかった文書 d1: 置き場に、中身の違う同じ番号の文書がある（置き場のほうを残した）",
         "写さなかった文書 d2: 消した文書なので、戻さない",
@@ -1517,7 +1518,7 @@ def test_import_also_copies_the_documents_no_claim_cites(
 
     assert main(["import", str(folder)]) == 0
 
-    assert capsys.readouterr().err.splitlines()[1:] == [f"文書 2 本を {new.docs} に写した"]
+    assert capsys.readouterr().err.splitlines()[:-1] == [f"文書 2 本を {new.docs} に写した"]
     assert {path.name: path.read_bytes() for path in new.docs.iterdir()} == {
         name: (home.docs / name).read_bytes() for name in ("d1.md", "d2.md")
     }
@@ -1556,7 +1557,7 @@ def test_import_copies_only_what_reads_as_a_document(
     assert main(["import", str(folder)]) == 0
 
     assert sorted(path.name for path in new.docs.iterdir()) == ["d5.md", "d6.md"]
-    assert capsys.readouterr().err.splitlines()[1:] == [
+    assert capsys.readouterr().err.splitlines()[:-1] == [
         f"文書 1 本を {new.docs} に写した",
         "写さなかった文書 d1・d2・d3・d4: relkb の文書として読めない",
     ]
@@ -1577,7 +1578,7 @@ def test_import_from_the_own_export_tells_which_notes_are_missing(
     assert main(["import"]) == 0
 
     assert sorted(path.name for path in home.docs.iterdir()) == ["d1.md", "d3.md"]
-    assert capsys.readouterr().err.splitlines()[1:] == [
+    assert capsys.readouterr().err.splitlines()[:-1] == [
         "写さなかった文書 d2: 置き場に無い。人が消したものかもしれないので、自分の書き出しからは戻さない"
         f"（戻すなら {home.kb / 'docs'} から {home.docs} に写す）"
     ]

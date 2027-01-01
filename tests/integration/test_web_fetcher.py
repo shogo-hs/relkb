@@ -1091,6 +1091,21 @@ def test_spaces_inside_pre_stay_as_they_are_on_the_screen(site: Site) -> None:
     ]
 
 
+@pytest.mark.parametrize("empty", ["<li></li>", "<li><span></span></li>", "<li>"])
+def test_an_empty_list_item_inside_pre_is_a_blank_line(site: Site, empty: str) -> None:
+    lines = f"<li>def a():</li><li>    return 1</li>{empty}<li>def b():</li><li>    return 2</li>"
+    site.routes["/"] = html(f"<p>{TEXT}</p><pre><ol>{lines}</ol></pre>")
+    fetcher, _ = make(site)
+    assert fetcher.fetch("http://example.org/").text.split("\n") == [
+        TEXT,
+        "def a():",
+        "    return 1",
+        "",
+        "def b():",
+        "    return 2",
+    ]
+
+
 def test_paragraphs_of_only_a_space_do_not_add_blank_lines(site: Site) -> None:
     site.routes["/"] = html(f"<p>{TEXT}</p><p>&nbsp;</p><p>&nbsp;</p><p>終わり</p>")
     fetcher, _ = make(site)
