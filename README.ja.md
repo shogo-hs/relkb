@@ -83,7 +83,7 @@ c4 [事実] Acme API の無料プランは、1 分あたり 60 リクエスト�
 Claude Code なら、1 つのコマンドで全部の設定が済みます。[uv](https://docs.astral.sh/uv/) と git が要ります。Linux と macOS で動きます（Windows は WSL の中で使います）。Python 3.14 は uv が入れます。
 
 ```bash
-uv tool install git+https://github.com/shogo-hs/relkb && RELKB_LANG=ja "$(uv tool dir --bin)/relkb" setup
+uv tool install relkb && RELKB_LANG=ja "$(uv tool dir --bin)/relkb" setup
 ```
 
 `relkb setup` は、変える中身を全部見せてから、進めてよいかを聞きます。`y` と答えると、次のことをします。

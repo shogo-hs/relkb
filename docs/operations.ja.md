@@ -226,7 +226,7 @@ systemctl --user start relkb
 
 作り直すと、呼び出しの記録、消す提案、更新したあとに取り込んだ操作の記録は失われます。承認画面で「残す」にした原文も、次の掃除では「消す」から始まります。動くのを確かめたら、`store.new` と `ops.new` を消してください。
 
-`@` で版を指定して入れると、`uv tool upgrade` を実行してもその版のままです。また新しい版を追うときは、`uv tool install git+https://github.com/shogo-hs/relkb` を実行します。
+`@` で版を指定して入れると、`uv tool upgrade` を実行してもその版のままです。また新しい版を追うときは、`uv tool install --upgrade relkb` を実行します。
 
 ## 控えを取る、移す、やめる
 
@@ -632,7 +632,7 @@ relkb は、ふだんは言葉の一致で主張を探します。埋め込み�
 `embed` を付けて入れ直します。
 
 ```bash
-uv tool install "relkb[embed] @ git+https://github.com/shogo-hs/relkb"
+uv tool install "relkb[embed]"
 ```
 
 [fastembed](https://github.com/qdrant/fastembed) が扱うモデルを選び、[設定](#設定を変える)に足して再起動します。次のモデルは小さく、多くの言語を扱えます。
