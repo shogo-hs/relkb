@@ -187,6 +187,8 @@ relkb stores its data with [relate](https://relatedb.ai), pinned to one version.
 - Updates that keep the same relate version make no copy.
 - relkb never deletes these copies. Delete old ones yourself once the new version works.
 
+relkb also keeps one copy of the operation records and procedures in `ops.adopted`. It replaces this copy each time a procedure is adopted or dropped. If `ops/` is damaged, you can [restore the procedures from it](#the-procedure-tools-are-unavailable). If relkb cannot make this copy, the decision is still saved, and the reply says why.
+
 ### Go back to an earlier version
 
 If any of your apps run `relkb mcp`, follow [Stop relkb](#stop-relkb) first. Keep them closed until you finish this section. Versions older than the one whose [changelog](../CHANGELOG.md) entry adds `relkb mcp` do not have this command, so with those versions these apps cannot connect. To use such a version, [set it up by hand](#set-it-up-by-hand).
@@ -637,11 +639,36 @@ The reason is the last line of the log (`journalctl --user -u relkb -e`), or of 
 | The store is older than the export (`kb/claims.jsonl`) | The store has fewer claims, closed claims, citations, or tombstones than the export. This happens when an old copy of `store/` was put back. Move `store/` away and run `relkb import`. If it happened because you imported a folder with fewer claims than `kb/`, move `kb/` away and start again |
 | The export has other files but no `claims.jsonl` | The export is damaged. Move `kb/` away and start again. relkb writes a new one from the store |
 | Could not open the store, and the message names an empty file | relkb stopped while the disk was full. Free up space, move the file it names somewhere else, and start again. Do not rebuild the store: what you stored is in the other files |
-| Could not open the store (`store/` or `ops/`), for any other reason | The files are damaged, or a newer version wrote them ([Go back to an earlier version](#go-back-to-an-earlier-version)). For `store/`, move it away and run `relkb import`. For `ops/`, put back an `ops.bak-…` copy. Without a copy, move `ops/` away and start with no operation records |
+| Could not open the store (`store/`), for any other reason | The files are damaged, or a newer version wrote them ([Go back to an earlier version](#go-back-to-an-earlier-version)). Move `store/` away and run `relkb import`. If only `ops/` is damaged, relkb still starts ([The procedure tools are unavailable](#the-procedure-tools-are-unavailable)) |
 | The access token file is malformed | Delete `~/.local/share/relkb/token`, start again, and connect every client again |
 | relate changed version, but the store cannot be backed up | Free some disk space, or make the data folder writable, as the message says. If the message says that the version in the store is malformed, check that `store/` really belongs to relkb |
 
 ADRs [0003](adr/0003-store-in-relate-with-a-single-writer.md) and [0007](adr/0007-keep-data-outside-code-and-export-text.md) explain the backups and the check against the export.
+
+### The procedure tools are unavailable
+
+If only the operation records and procedures (`ops/`) cannot be opened, relkb still starts. Searching and remembering work as usual. The five procedure tools (`ingest_run`, `read_ops`, `write_procedure`, `decide_procedure`, and `share_procedure`) are refused with `ops_unavailable`. Nothing can be deleted either, because relkb cannot check whether a procedure rests on a claim. The reply and the log say why and what to do.
+
+If the message names an empty file, free up space, move that file somewhere else, and start relkb again. Nothing is lost.
+
+If the reason is `io error`, check the free space and the permissions of the data folder, and start relkb again.
+
+Otherwise, restore the copy from the last time a procedure was adopted or dropped. If any of your apps run `relkb mcp`, follow [Stop relkb](#stop-relkb) first. Then run:
+
+```bash
+cd ~/.local/share/relkb
+systemctl --user stop relkb
+mv ops ops.broken
+cp -a ops.adopted ops
+systemctl --user start relkb
+```
+
+- Skip the `mv` line if there is no `ops/`.
+- You lose the operation records and drafts added after the copy was made. If you still have the session logs, load them again with `ingest_run`.
+- If there is no `ops.adopted`, use an [`ops.bak-…` copy](#backups-that-relkb-makes) instead.
+- To start with no procedures, move both `ops/` and `ops.adopted/` somewhere else.
+
+When everything works, delete `ops.broken`.
 
 ### The tools do not show up
 
@@ -696,6 +723,7 @@ The annotations on the tools, such as read-only, are hints for clients. They do 
 | `run/` | Empty files that `relkb mcp` and the server lock to tell each other that they are running |
 | `lock` | Makes sure that only one process uses the folder. While the server runs, it contains the port, so that `relkb call` can find it |
 | `store.import.tmp/` | Unfinished store left by a `relkb import` that was killed. If no import is running, you can delete it. The next `relkb import` also removes it |
+| `ops.adopted/` | [Copy of `ops/`](#the-procedure-tools-are-unavailable) from the last time a procedure was adopted or dropped |
 | `store.bak-…`, `ops.bak-…` | [Copies made before a relate update](#backups-that-relkb-makes) |
 
 ### Cypher schema
