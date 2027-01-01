@@ -995,13 +995,16 @@ def _ops_or_closed(home: Home) -> RelateOpsStore | ClosedOps:
         BackupError: 版が変わったのに、控えを取れないとき。
         StoreLockedError: ほかのプロセスが書き込み用に開いているとき。
     """
-    _settle(home)
-    if home.adopted.exists() and not _has_ops(home):
-        return _closed(home, tr("ops/ が無いか空なのに、控えの ops.adopted がある"))
     try:
+        _settle(home)
+        if home.adopted.exists() and not _has_ops(home):
+            return _closed(home, tr("ops/ が無いか空なのに、控えの ops.adopted がある"))
         ops = _open_ops(home)
     except relate.OperationalError as error:
         return _closed(home, str(error).split("\n")[0])
+    except OSError as error:
+        # フォルダを読む権限が無いときなど。relate が読み書きに失敗したときと同じ形の理由にする
+        return _closed(home, f"io error: {error.strerror}")
     # 控えを取り始める前の版で決めた採否も守る
     if not home.adopted.exists() and _decisions(ops):
         warning = _keep_adopted(home, ops)

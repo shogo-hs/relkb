@@ -80,6 +80,25 @@ def test_claims_work_while_the_procedures_are_broken(
     assert code == 1 and text.startswith("rejected: ops_unavailable\n")
 
 
+def test_claims_work_when_the_procedures_folder_cannot_be_read(
+    home: Home, clock: FakeClock, call: Call
+) -> None:
+    draft(home, clock, "見積を書く")
+    call("decide_procedure", id="p1", state="adopted")
+    home.ops.chmod(0)
+    try:
+        found = call("search", query="x")[0]
+        code, text = call("read_ops", view="adopted")
+    finally:
+        home.ops.chmod(0o700)
+
+    assert found == 0
+    assert code == 1 and text.startswith("rejected: ops_unavailable\n")
+    # 中身は壊れていないので、控えからの戻しは勧めない
+    assert "読み書きの権限を確かめて" in text and "ops.adopted" not in text
+    assert "見積を書く" in call("read_ops", view="adopted")[1]
+
+
 @pytest.mark.parametrize(
     ("tool", "arguments"),
     [
@@ -245,7 +264,7 @@ def test_nothing_is_deleted_while_the_procedures_are_broken(
     kb.close()
 
 
-def test_a_log_left_empty_by_a_full_disk_is_moved_away_instead_of_restoring(
+def test_an_empty_log_is_moved_away_instead_of_restoring(
     home: Home, clock: FakeClock, call: Call
 ) -> None:
     draft(home, clock, "見積を書く")

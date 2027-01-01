@@ -651,6 +651,8 @@ If only the operation records and procedures (`ops/`) cannot be opened, relkb st
 
 If the message names an empty file, free up space, move that file somewhere else, and start relkb again. Nothing is lost.
 
+If the reason is `io error`, check the free space and the permissions of the data folder, and start relkb again.
+
 Otherwise, restore the copy from the last time a procedure was adopted or dropped. If any of your apps run `relkb mcp`, follow [Stop relkb](#stop-relkb) first. Then run:
 
 ```bash
