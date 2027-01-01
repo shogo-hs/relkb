@@ -187,7 +187,7 @@ relkb stores its data with [relate](https://relatedb.ai), pinned to one version.
 - Updates that keep the same relate version make no copy.
 - relkb never deletes these copies. Delete old ones yourself once the new version works.
 
-relkb also keeps one copy of the operation records and procedures in `ops.adopted`. It replaces this copy each time a procedure is adopted or dropped. If `ops/` is damaged, you can [restore the procedures from it](#the-procedure-tools-are-unavailable). If relkb cannot make this copy, the decision is still saved, and the reply says why.
+relkb also keeps one copy of the operation records and procedures in `ops.adopted`. It replaces this copy each time a procedure is adopted or dropped. If `ops/` is damaged, you can [restore the procedures from it](#the-procedure-tools-are-unavailable). If relkb cannot make this copy, the decision is still saved, and the reply says why. relkb tries again at the next start.
 
 ### Go back to an earlier version
 
@@ -653,7 +653,7 @@ If the message names an empty file, free up space, move that file somewhere else
 
 If the reason is `io error`, check the free space and the permissions of the data folder, and start relkb again.
 
-Otherwise, restore the copy from the last time a procedure was adopted or dropped. If any of your apps run `relkb mcp`, follow [Stop relkb](#stop-relkb) first. Then run:
+If it still cannot be opened, or for any other reason, restore the copy from the last time a procedure was adopted or dropped. If any of your apps run `relkb mcp`, follow [Stop relkb](#stop-relkb) first. Then run:
 
 ```bash
 cd ~/.local/share/relkb
@@ -723,7 +723,7 @@ The annotations on the tools, such as read-only, are hints for clients. They do 
 | `run/` | Empty files that `relkb mcp` and the server lock to tell each other that they are running |
 | `lock` | Makes sure that only one process uses the folder. While the server runs, it contains the port, so that `relkb call` can find it |
 | `store.import.tmp/` | Unfinished store left by a `relkb import` that was killed. If no import is running, you can delete it. The next `relkb import` also removes it |
-| `ops.adopted/` | [Copy of `ops/`](#the-procedure-tools-are-unavailable) from the last time a procedure was adopted or dropped |
+| `ops.adopted/` | [Copy of `ops/`](#the-procedure-tools-are-unavailable) from the last time a procedure was adopted or dropped. A name that ends in `.tmp` or `.old` is left from a replacement that was cut short, and the next start cleans it up |
 | `store.bak-…`, `ops.bak-…` | [Copies made before a relate update](#backups-that-relkb-makes) |
 
 ### Cypher schema
