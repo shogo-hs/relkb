@@ -9,7 +9,7 @@
 1. relkb を入れ、エージェントがスキルを探すフォルダに、relkb のスキルをコピーします。Claude Code なら次のとおりです。
 
    ```bash
-   uv tool install git+https://github.com/shogo-hs/relkb
+   uv tool install relkb
    export RELKB_LANG=ja
    relkb skills ~/.claude/skills
    ```
