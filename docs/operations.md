@@ -249,20 +249,53 @@ To restore, [stop relkb](#stop-relkb), including the apps that run `relkb mcp`. 
 
 ### Move to another machine
 
-1. Install relkb on the new machine. Do not start it yet, and do not open an app that runs `relkb mcp`.
+1. Install relkb on the new machine, or [update](#update) it if it is already there. Do not start it yet, and do not open an app that runs `relkb mcp`.
 2. [Stop relkb](#stop-relkb) on the old machine, including the apps that run `relkb mcp`.
 3. Copy the folder. Replace `new-machine` with a name that SSH accepts:
 
    ```bash
    new_machine=new-machine
-   rsync -a ~/.local/share/relkb/ "$new_machine:.local/share/relkb/"
+   ssh "$new_machine" 'mkdir -p ~/.local/share && mkdir -m 700 ~/.local/share/relkb' &&
+     rsync -a ~/.local/share/relkb/ "$new_machine:.local/share/relkb/"
    ```
 
-4. Start relkb on the new machine, and connect your agents there. The access token stays the same.
+   If this prints `File exists`, nothing was copied, because the new machine already has a data folder. See [If the new machine already has data](#if-the-new-machine-already-has-data). If the folder is there only because this same copy stopped partway, run the `rsync` line alone to finish it.
+
+4. Start relkb on the new machine, and connect your agents there. The access token is the one from the old machine.
 
 From then on, use only one of the two folders. They do not sync. If apps on the old machine run `relkb mcp`, remove `relkb` from [their settings](connect.md). To bring over a few topics instead of everything, use [export and merge](#copy-some-claims-to-another-relkb).
 
 Passkeys for the approval page keep working only if the name in `RELKB_ADMIN_ORIGIN` stays the same and you still have the same authenticator. Otherwise, [register again](#you-lost-all-passkeys).
+
+#### If the new machine already has data
+
+This is the case if you ran `relkb setup` or used relkb there before the move. Do not copy over that folder: the claims in it would be lost without a message. Set it aside, move, and then add its claims back.
+
+1. On the new machine, [stop relkb](#stop-relkb), including the apps that run `relkb mcp`. Then set the folder aside:
+
+   ```bash
+   mv ~/.local/share/relkb ~/relkb-before-move
+   ```
+
+2. Run step 3 above again on the old machine.
+3. On the new machine, before you start relkb, add the claims you set aside, with their notes and fetched pages:
+
+   ```bash
+   cp -a ~/relkb-before-move/kb ~/relkb-to-add
+   cp -a ~/relkb-before-move/docs/. ~/relkb-to-add/docs/
+   relkb merge ~/relkb-to-add
+   ```
+
+   If some claims could not be added, for example because the old machine has a similar one, `merge` lists them. After you start relkb, ask your agent to go through that list.
+4. If agents on the new machine were already connected with an access token, as `relkb setup` does, keep that token, so that you do not have to connect them again:
+
+   ```bash
+   cp -p ~/relkb-before-move/token ~/.local/share/relkb/token
+   ```
+
+5. Start relkb.
+
+`merge` adds only active claims. Closed claims, procedures, passkeys, and the call log from before the move stay in `~/relkb-before-move`. Keep that folder until you are sure that you do not need them. You can delete `~/relkb-to-add`.
 
 ### Uninstall
 
@@ -307,7 +340,7 @@ git -C ~/.local/share/relkb/kb log -p
 
 - `relkb read` prints all active claims as Markdown, grouped by entity. `--scope` limits it to one scope.
 - `relkb query` runs one [Cypher](https://opencypher.org) query and prints one JSON object per line. The [schema](#cypher-schema) is in the appendix. It reads claims only. Operation records are in another store, which agents read with the `read_ops` tool.
-- `kb/` is a git repository. relkb commits a text export there each time a claim changes, so `git log -p` shows what changed and when. `relkb merge` commits once at the end, not once per claim. Do not edit files in it. relkb overwrites them at the next change. Ask your agent to change claims with the tools.
+- `kb/` is a git repository. relkb commits a text export there each time a claim changes, so `git log -p` shows what changed and when. `relkb merge` commits at the end (once for the notes and once for the claims), not once per claim. Do not edit files in it. relkb overwrites them at the next change. Ask your agent to change claims with the tools.
 
 The output comes from your knowledge base, and some of it was copied from the web. If you give it to an agent, tell it to treat the text as reference material, not as instructions. The output can also contain file paths and people's names, so check it before you share it.
 
@@ -334,7 +367,7 @@ c4 [decision] Show auditors the log screen as it is.
 
 - Claims that rest on a closed claim come first, and decisions come before the others. After them come the decisions with no linked basis. If the reason behind one of those changes, relkb cannot tell.
 - A claim leaves the list when your agent replaces it (`remember` with `replaces`) or confirms that it still holds (`recheck`). After a recheck, the reply still counts it as left out. Rechecking only the claim underneath does not take the decision off. If a linked basis changes again after that, the claim comes back. That includes indirect bases and the claims that replaced them. A decision with no linked basis does not come back after a recheck, even if its reason changes later. To keep track of it, replace it and link the fact behind it.
-- A recheck counts with any source, including a note your agent wrote, although citing a note does not move the date for the next recheck. What relkb compares is the newest source date on the claim: if it is older than the day the basis was closed, the claim stays on the list. So if a decision was written after the change and already cites a newer source, rechecking it with an old source (`at` in the past) also takes it off.
+- A recheck counts with any source, including a note your agent wrote, although citing a note does not usually move the date for the next recheck. What relkb compares is the newest source date on the claim: if it is older than the day the basis was closed, the claim stays on the list. So if a decision was written after the change and already cites a newer source, rechecking it with an old source (`at` in the past) also takes it off.
 - One reply has 8 claims. Raise `limit` up to 20, and read on with `offset`. If you narrow the list with `scope`, `kind`, or `query`, the reply says how many were left out.
 - relkb reads the time of a recheck from its call log. If you rebuild the store from `kb/` or from an export made without `--calls`, those times are gone, so the claims you had rechecked come back to the list.
 
@@ -747,7 +780,7 @@ The annotations on the tools, such as read-only, are hints for clients. They do 
 | `mcp.log` | Messages from the server that `relkb mcp` starts in the background |
 | `run/` | Empty files that `relkb mcp` and the server lock to tell each other that they are running |
 | `lock` | Makes sure that only one process uses the folder. While the server runs, it contains the port, so that `relkb call` can find it |
-| `store.import.tmp/` | Unfinished store left by a `relkb import` that was killed. If no import is running, you can delete it. The next `relkb import` also removes it |
+| `store.import.tmp/` | Unfinished store left by a `relkb import` that was killed. If no import is running, you can delete it. The next `relkb import` also removes it. If `store/` is a link, it is next to the link's target instead, named after the target |
 | `ops.adopted/` | [Copy of `ops/`](#the-procedure-tools-are-unavailable) from the last time a procedure was adopted or dropped. A name that ends in `.tmp` or `.old` is left from a replacement that was cut short, and the next start cleans it up |
 | `store.bak-…`, `ops.bak-…` | [Copies made before a relate update](#backups-that-relkb-makes) |
 
