@@ -266,7 +266,12 @@ class RememberClaim:
         self._embedder = embedder
 
     def __call__(
-        self, caller: Caller, request: RememberRequest, *, check_originals: bool = True
+        self,
+        caller: Caller,
+        request: RememberRequest,
+        *,
+        check_originals: bool = True,
+        publish: bool = True,
     ) -> Reply:
         """主張を覚える。決まりに反していれば、保存先を変えずに断る。
 
@@ -276,6 +281,7 @@ class RememberClaim:
             check_originals: 偽なら、出所の場所の形と、文書があるか・引用が本文にあるかを確かめない（別の relkb が覚えた
                 主張を足すとき。取り込みと同じで、原文の無い古い主張が入らなくならないようにする。ADR 0030）。
                 足すときは似た主張を全部照らしてから渡すので、distinct_from の件数も限らず、残りの似た主張で必ず断る。
+            publish: 偽なら、テキストに書き出さない（続けて何件も覚える側が、終わりに 1 回で書き出す）。
 
         Returns:
             覚えた主張の id。断るときは、理由の名前と直し方。
@@ -335,11 +341,12 @@ class RememberClaim:
             reindexed=self._reindexed(known, aliases),
         )
         claim_id = self._store.remember(claim, call("ok"))
-        # 保存先に入れたあとで書き出す。書き出しに失敗しても、覚えたことは変わらない
-        warning = self._publisher.publish(
-            self._store.snapshot(with_calls=False), f"remember c{claim_id}"
-        )
-        warnings += [warning] if warning else []
+        if publish:
+            # 保存先に入れたあとで書き出す。書き出しに失敗しても、覚えたことは変わらない
+            warning = self._publisher.publish(
+                self._store.snapshot(with_calls=False), f"remember c{claim_id}"
+            )
+            warnings += [warning] if warning else []
         if check_originals:
             stray, dated = stray_in_originals(
                 Texts(self._docs), draft.text, [cite.locator for cite in draft.cites]

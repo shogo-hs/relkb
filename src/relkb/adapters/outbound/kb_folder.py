@@ -211,18 +211,17 @@ class KbFolder:
             return tr(t"書き出しに失敗した（次の書き込みか次の起動で書き出し直す）: {error}"), False
         return self._commit(_FILES, message)
 
-    def publish_doc(self, number: int, text: str, message: str) -> str | None:
+    def publish_docs(self, texts: Mapping[int, str], message: str) -> str | None:
         """まとめの文書を `docs/d<番号>.md` に写し、変わっていればコミットする。失敗しても例外は送出しない。
 
         Args:
-            number: 文書の番号。
-            text: 文書のファイルの中身。
+            texts: 文書の番号からファイルの中身への対応。
             message: コミットのメッセージ（例 `write_doc d12`）。
 
         Returns:
             失敗したときは、返事に添える 1 行。うまくいけば None。
         """
-        return self.sync_docs({number: text}, message)[0]
+        return self.sync_docs(texts, message)[0]
 
     def sync_docs(self, texts: Mapping[int, str], message: str) -> tuple[str | None, int]:
         """まとめの文書のうち、写しと中身が違うものだけを写し直し、まとめて 1 つコミットする。

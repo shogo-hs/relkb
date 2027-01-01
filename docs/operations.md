@@ -303,7 +303,7 @@ git -C ~/.local/share/relkb/kb log -p
 
 - `relkb read` prints all active claims as Markdown, grouped by entity. `--scope` limits it to one scope.
 - `relkb query` runs one [Cypher](https://opencypher.org) query and prints one JSON object per line. The [schema](#cypher-schema) is in the appendix. It reads claims only. Operation records are in another store, which agents read with the `read_ops` tool.
-- `kb/` is a git repository. relkb commits a text export there each time a claim changes, so `git log -p` shows what changed and when. Do not edit files in it. relkb overwrites them at the next change. Ask your agent to change claims with the tools.
+- `kb/` is a git repository. relkb commits a text export there each time a claim changes, so `git log -p` shows what changed and when. `relkb merge` commits once at the end, not once per claim. Do not edit files in it. relkb overwrites them at the next change. Ask your agent to change claims with the tools.
 
 The output comes from your knowledge base, and some of it was copied from the web. If you give it to an agent, tell it to treat the text as reference material, not as instructions. The output can also contain file paths and people's names, so check it before you share it.
 
