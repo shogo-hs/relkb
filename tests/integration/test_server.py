@@ -1394,7 +1394,8 @@ def test_the_server_does_not_start_while_an_import_holds_the_folder(
 
     assert line == (
         f"ほかの relkb（serve・import・merge・tools・call）がこの置き場（{home.root}）を"
-        "使っていて、0 秒待っても空かなかった。終わってからやり直すか、動いている方を止める"
+        "使っていて、0 秒待っても空かなかった。少し待ってからやり直す（起動や取り込みの途中かもしれないので、止めない）。"
+        "import・merge・serve を流すなら、動いている serve を止めてからやり直す"
     )
     # 保存先には触っていない
     assert not home.store.exists()

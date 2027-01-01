@@ -1065,7 +1065,8 @@ def test_import_takes_the_lock_of_the_data_folder(
 
     assert capsys.readouterr().err == (
         f"ほかの relkb（serve・import・merge・tools・call）がこの置き場（{home.root}）を"
-        "使っていて、0 秒待っても空かなかった。終わってからやり直すか、動いている方を止める\n"
+        "使っていて、0 秒待っても空かなかった。少し待ってからやり直す（起動や取り込みの途中かもしれないので、止めない）。"
+        "import・merge・serve を流すなら、動いている serve を止めてからやり直す\n"
     )
     assert not home.store.exists()
     # ロックを放せば取り込める
