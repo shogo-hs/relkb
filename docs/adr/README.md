@@ -59,3 +59,4 @@ Architecture decision records, written in Japanese. If you need one in English, 
 - [0043: 始めるための設定を、確かめてから 1 つのコマンドで済ませ、足した物だけを元に戻せるようにする](./0043-set-up-with-one-command-that-asks-first.md) - 承認済み(accepted)
 - [0044: MCP クライアントが標準入出力で relkb を起動し、1 つのサーバーを分け合えるようにする](./0044-let-mcp-clients-start-relkb-over-stdio.md) - 承認済み(accepted)
 - [0045: 見直しが要る主張と、見直しが要るかを調べられない決定を、search の needs_review で全部挙げる](./0045-list-everything-that-needs-review.md) - 承認済み(accepted)
+- [0046: PyPI と MCP の公式の一覧に載せるための、README と server.json の形を決める](./0046-publish-to-pypi-and-the-mcp-registry.md) - 承認済み(accepted)
