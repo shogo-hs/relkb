@@ -49,6 +49,37 @@ class Merged:
     warnings: list[str] = field(default_factory=list)
 
 
+class _Pack:
+    """渡された中身と、足す先の様子。1 件足すごとに全部を読み直すと、件数の 2 乗で遅くなるので、足しながら書き足す。"""
+
+    def __init__(self, snapshot: Snapshot, originals: DocReader, store: Store) -> None:
+        """渡された中身を番号で引けるようにし、足す先の様子を読む。
+
+        Args:
+            snapshot: 渡された中身。
+            originals: 渡された文書。
+            store: 足す先の保存先。
+        """
+        self.originals = originals
+        self.claims = {claim.id: claim for claim in snapshot.claims}
+        self.entities = {entity.id: entity for entity in snapshot.entities}
+        self.locators = {source.id: source.locator for source in snapshot.sources}
+        # 元で有効な主張（前に閉じた同じ本文の主張があっても、そちらで扱う）
+        self.current = {_key(c) for c in snapshot.claims if c.closed_at is None}
+        mine = store.snapshot(with_calls=False).claims
+        # 足す先の有効な主張と、閉じたものも含めた主張
+        self.opened = {_key(c): c.id for c in mine if c.closed_at is None}
+        self.known = {_key(c) for c in mine}
+        # 足す先にある、元でも有効な主張の番号。元で別の主張として覚えてあったもの同士は、似ていても別物
+        self.theirs = {number for key, number in self.opened.items() if key in self.current}
+        # 足す先の対象の名前と別名（そろえた形）
+        self.names = {
+            normalize_name(name) for e in store.entities() for name in (e.name, *e.aliases)
+        }
+        # 足す先の有効な主張の本文。範囲ごとに、初めて使うときに読む
+        self.texts: dict[str, dict[int, str]] = {}
+
+
 class MergeClaims:
     """「足す」のユースケース。"""
 
@@ -94,14 +125,11 @@ class MergeClaims:
         problems = snapshot_problems(snapshot, self._clock().date())
         if problems:
             raise ImportRefusedError(problems)
-        mine = self._store.snapshot(with_calls=False).claims
-        # 足す先の有効な主張と、閉じたものも含めた主張
-        opened = {_key(c): c.id for c in mine if c.closed_at is None}
-        known = {_key(c) for c in mine}
+        pack = _Pack(snapshot, originals, self._store)
         before = {normalize_name(e.name) for e in self._store.entities()}
         result = Merged()
         try:
-            self._add_all(snapshot, originals, opened, known, result)
+            self._add_all(pack, result)
         finally:
             # 途中で失敗しても、足せた分は書き出す
             self._publish(result)
@@ -126,121 +154,96 @@ class MergeClaims:
         ]
         result.warnings += [warning for warning in warnings if warning]
 
-    def _add_all(
-        self,
-        snapshot: Snapshot,
-        originals: DocReader,
-        opened: dict[Key, int],
-        known: set[Key],
-        result: Merged,
-    ) -> None:
+    def _add_all(self, pack: _Pack, result: Merged) -> None:
         """足す先に無い主張を足し、元と違うものを挙げる。
 
         Args:
-            snapshot: 渡された中身。
-            originals: 渡された文書。
-            opened: 足す先の有効な主張。足したら書き足す。
-            known: 足す先の、閉じたものも含めた主張。
+            pack: 渡された中身と、足す先の様子。足したら書き足す。
             result: 結果。書き足す。
         """
-        claims = {claim.id: claim for claim in snapshot.claims}
-        # 元で有効な主張（前に閉じた同じ本文の主張があっても、そちらで扱う）
-        current = {_key(c) for c in snapshot.claims if c.closed_at is None}
-        older = {claim.supersedes for claim in snapshot.claims}
-        for head in snapshot.claims:
+        claims, opened = pack.claims, pack.opened
+        older = {claim.supersedes for claim in claims.values()}
+        for head in claims.values():
             if head.id in older:
                 continue
             if head.closed_at is None and _key(head) in opened:
                 result.same += 1
                 for rest in _chain(head, claims)[1:]:
                     number = opened.get(_key(rest))
-                    if number is not None and _key(rest) not in current:
+                    if number is not None and _key(rest) not in pack.current:
                         result.changed.append(
                             tr(t"元の {headline(head)}\n  {_difference(head, rest, number)}")
                         )
                 continue
-            old = _first_known(_chain(head, claims), known, current)
+            old = _first_known(_chain(head, claims), pack.known, pack.current)
             if old is not None:
                 why = _difference(head, old, opened.get(_key(old)))
                 result.changed += [tr(t"元の {headline(head)}\n  {why}")] if why else []
-            elif head.closed_at is None and self._add(
-                head, claims, snapshot, originals, opened, result
-            ):
+            elif head.closed_at is None and self._add(head, pack, result):
                 result.added += 1
 
-    def _add(
-        self,
-        claim: Claim,
-        claims: Mapping[int, Claim],
-        snapshot: Snapshot,
-        originals: DocReader,
-        opened: dict[Key, int],
-        result: Merged,
-    ) -> bool:
+    def _add(self, claim: Claim, pack: _Pack, result: Merged) -> bool:
         """主張を 1 件足す。似た主張に断られると分かっているものの文書は置かない。
 
         Args:
             claim: 元で有効な主張。
-            claims: 元の主張の番号から主張への対応。
-            snapshot: 渡された中身。
-            originals: 渡された文書。
-            opened: 足す先の有効な主張。足したら書き足す。
+            pack: 渡された中身と、足す先の様子。足したら書き足す。
             result: 結果。書き足す。
 
         Returns:
             足せたら真。
         """
-        # 元で別の主張として覚えてあったもの同士は、似ていても別物
-        texts = self._store.open_texts(claim.scope)
-        theirs = {
-            n
-            for c in claims.values()
-            if c.closed_at is None and (n := opened.get(_key(c))) is not None
-        }
+        if claim.scope not in pack.texts:
+            pack.texts[claim.scope] = self._store.open_texts(claim.scope)
         words = set(compared(claim.text)[1])
-        similar = {n for n, text in texts.items() if word_dice(words, compared(text)[1]) >= SIMILAR}
+        similar = {
+            n
+            for n, text in pack.texts[claim.scope].items()
+            if word_dice(words, compared(text)[1]) >= SIMILAR
+        }
         dropped: list[str] = []
         request = self._request(
             claim,
-            snapshot,
-            originals,
-            opened,
-            similar & theirs,
+            pack,
+            similar & pack.theirs,
             dropped,
-            place=similar <= theirs and len(claim.cites) <= MAX_ITEMS,
+            place=similar <= pack.theirs and len(claim.cites) <= MAX_ITEMS,
         )
         if claim.kind == "inference" and not request.based_on:
             # 根拠の無い推論は remember が断る（ADR 0035）。足す側で取れる手を、merge の言葉で挙げる
-            result.refused.append(tr(t"元の {headline(claim)}\n  {_no_basis(claim, claims)}"))
+            result.refused.append(tr(t"元の {headline(claim)}\n  {_no_basis(claim, pack.claims)}"))
             return False
         reply = self._remember(CALLER, request, check_originals=False, publish=False)
         if not reply.ok:
             result.refused.append(tr(t"元の {headline(claim)}\n  足す先の返事: {reply.text}"))
             return False
         result.dropped += dropped
-        for number, text in self._store.open_texts(claim.scope).items():
-            if compared(text)[0] == compared(claim.text)[0]:
-                opened[_key(claim)] = number
+        self._note_added(claim, pack)
         return True
 
+    def _note_added(self, claim: Claim, pack: _Pack) -> None:
+        """足した主張の番号と対象を、足す先の様子に書き足す。
+
+        Args:
+            claim: 足した主張。
+            pack: 足す先の様子。書き足す。
+        """
+        texts = self._store.open_texts(claim.scope)
+        # 足すあいだは置き場のロックを持っているので、増えた主張は、いま足した 1 件だけ
+        for number in texts.keys() - pack.texts[claim.scope].keys():
+            pack.opened[_key(claim)] = number
+            pack.theirs.add(number)
+        pack.texts[claim.scope] = texts
+        pack.names |= {normalize_name(pack.entities[i].name) for i in claim.about}
+
     def _request(
-        self,
-        claim: Claim,
-        snapshot: Snapshot,
-        originals: DocReader,
-        opened: Mapping[Key, int],
-        distinct: Iterable[int],
-        dropped: list[str],
-        *,
-        place: bool,
+        self, claim: Claim, pack: _Pack, distinct: Iterable[int], dropped: list[str], *, place: bool
     ) -> RememberRequest:
         """覚えるの入力を作る。
 
         Args:
             claim: 元で有効な主張。
-            snapshot: 渡された中身。
-            originals: 渡された文書。
-            opened: 足す先の有効な主張。
+            pack: 渡された中身と、足す先の様子。
             distinct: 似ているが別物の、足す先の主張の番号。
             dropped: 外した引用と根拠。書き足す。
             place: 真なら、出所の文書を足す先に置く。偽なら、断られると分かっているので置かない。
@@ -248,21 +251,19 @@ class MergeClaims:
         Returns:
             入力。根拠は、元で有効で、足す先にも同じ主張があるものだけ。
         """
-        locators = {source.id: source.locator for source in snapshot.sources}
-        by_id = {c.id: c for c in snapshot.claims}
-        names = {e.id: e for e in snapshot.entities}
         sources = []
         for cite in claim.cites:
-            given = locators[cite.source]
-            locator = self._locator(given, originals) if place else given
+            given = pack.locators[cite.source]
+            locator = self._locator(given, pack.originals) if place else given
             if locator is None:
                 dropped.append(tr(t"元の {headline(claim)}\n  引用: {given}"))
             else:
                 sources.append({"locator": locator, "quote": cite.quote, "at": cite.at})
         based_on = []
         for basis in claim.based_on:
-            number = opened.get(_key(by_id[basis.claim]))
-            if number is not None and by_id[basis.claim].closed_at is None:
+            base = pack.claims[basis.claim]
+            number = pack.opened.get(_key(base))
+            if number is not None and base.closed_at is None:
                 based_on.append({"claim": f"c{number}", "effect": basis.effect})
             else:
                 dropped.append(tr(t"元の {headline(claim)}\n  根拠: 元の c{basis.claim}"))
@@ -270,32 +271,13 @@ class MergeClaims:
             text=claim.text,
             kind=claim.kind,
             sources=sources,
-            about=[self._about(names[i]) for i in claim.about],
+            about=[_about(pack.entities[i], pack.names) for i in claim.about],
             scope=claim.scope,
             valid_from=claim.valid_from,
             recheck_days=claim.recheck_days,
             based_on=based_on,
             distinct_from=[f"c{n}" for n in sorted(distinct)],
         )
-
-    def _about(self, entity: Entity) -> str | dict[str, str]:
-        """対象を、足す先の名前か、新しく作る形にする。
-
-        ponytail: 新しく作る対象に元の別名は足さない（別名のある対象は実データで 4 つ）。元の別名が足す先の別の対象の名前と
-        重なることがあり、合わせると別物が 1 つになって戻せない。困ったら alias_of で足す
-
-        Args:
-            entity: 渡された対象。
-
-        Returns:
-            名前が足す先の名前か別名にあればその名前、無ければ名前と定義。
-        """
-        known = {
-            normalize_name(name) for e in self._store.entities() for name in (e.name, *e.aliases)
-        }
-        if normalize_name(entity.name) in known:
-            return entity.name
-        return {"name": entity.name, "definition": entity.definition}
 
     def _locator(self, locator: str, originals: DocReader) -> str | None:
         """出所が指す文書を足す先に置き、足す先での場所を返す。
@@ -393,6 +375,24 @@ class MergeClaims:
         if made.kind == "note" and text is not None:
             self._unpublished[made.id] = text
         return made.id
+
+
+def _about(entity: Entity, names: set[str]) -> str | dict[str, str]:
+    """対象を、足す先の名前か、新しく作る形にする。
+
+    ponytail: 新しく作る対象に元の別名は足さない（別名のある対象は実データで 4 つ）。元の別名が足す先の別の対象の名前と
+    重なることがあり、合わせると別物が 1 つになって戻せない。困ったら alias_of で足す
+
+    Args:
+        entity: 渡された対象。
+        names: 足す先の対象の名前と別名（そろえた形）。
+
+    Returns:
+        名前が足す先の名前か別名にあればその名前、無ければ名前と定義。
+    """
+    if normalize_name(entity.name) in names:
+        return entity.name
+    return {"name": entity.name, "definition": entity.definition}
 
 
 def _no_basis(claim: Claim, claims: Mapping[int, Claim]) -> str:
