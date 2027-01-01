@@ -1,0 +1,33 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.shogo-hs/relkb",
+  "title": "relkb",
+  "description": "Knowledge base for AI agents: sourced, dated claims that are flagged when they go stale",
+  "version": "0.5.9",
+  "websiteUrl": "https://github.com/shogo-hs/relkb",
+  "repository": {
+    "url": "https://github.com/shogo-hs/relkb",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "relkb",
+      "version": "0.5.9",
+      "runtimeHint": "uvx",
+      "transport": { "type": "stdio" },
+      "packageArguments": [{ "type": "positional", "value": "mcp" }],
+      "environmentVariables": [
+        {
+          "name": "RELKB_LANG",
+          "description": "Language of the messages your agent reads: en (default) or ja"
+        },
+        {
+          "name": "RELKB_HOME",
+          "description": "Folder that holds the data. The default is ~/.local/share/relkb",
+          "format": "filepath"
+        }
+      ]
+    }
+  ]
+}
