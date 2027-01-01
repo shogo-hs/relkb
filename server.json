@@ -20,7 +20,7 @@
       "environmentVariables": [
         {
           "name": "RELKB_LANG",
-          "description": "Language of the messages your agent reads: en (default) or ja"
+          "description": "Language of the messages your agent reads: en or ja. Unset: the language you ran `relkb setup` with, or en if you never ran it"
         },
         {
           "name": "RELKB_HOME",
