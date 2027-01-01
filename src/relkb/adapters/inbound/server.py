@@ -473,9 +473,9 @@ class _RejectBadInput(Middleware):
         if (
             name == "search"
             and arguments.get("query") is None
-            and not arguments.get("needs_review")
+            and not any(arguments.get(k) for k in ("needs_review", "since", "until"))
         ):
-            # query は needs_review のときだけ省けるので、型の検査では足りないと分からない。ほかの不備と一度に伝える
+            # query は一覧（needs_review・since・until）のときだけ省けるので、型の検査では足りないと分からない。ほかの不備と一度に伝える
             errors.insert(0, {"type": "missing_argument", "loc": ("query",)})
         rejected = Rejected(input_problems(errors))
         reply = record_bad_input(
@@ -805,7 +805,7 @@ def _tools(kb: KnowledgeBase, fetches: Fetches) -> list[tuple[_Tool, dict[str, A
         query: Annotated[
             str | None,
             Field(
-                description="探す言葉。文でも単語でも URL でもよい。省けるのは needs_review のときだけ"
+                description="探す言葉。文でも単語でも URL でもよい。省けるのは needs_review・since・until のときだけ"
             ),
         ] = None,
         scope: Annotated[str | None, Field(description="範囲で絞る。省くと全部")] = None,
@@ -814,11 +814,11 @@ def _tools(kb: KnowledgeBase, fetches: Fetches) -> list[tuple[_Tool, dict[str, A
             Field(description="種類で絞る。fact・inference・decision・procedure・lesson のどれか"),
         ] = None,
         limit: Annotated[
-            int,
+            int | None,
             Field(
-                description="返す件数の上限（整数。既定 8、最大 20）。当たりの続きに出す当たりでない主張は 3 件まで"
+                description="返す件数の上限（整数。既定 8、最大 20。since・until の一覧は既定 50、最大 100）。当たりの続きに出す当たりでない主張は 3 件まで"
             ),
-        ] = 8,
+        ] = None,
         offset: Annotated[
             int, Field(description="上から何件を飛ばすか（整数）。続きを読むときに使う")
         ] = 0,
@@ -830,6 +830,14 @@ def _tools(kb: KnowledgeBase, fetches: Fetches) -> list[tuple[_Tool, dict[str, A
                 "理由の事実がつながっておらず、変わったか調べられない決定も続けて挙げる。query は省く（渡すと絞り込む）"
             ),
         ] = False,
+        since: Annotated[
+            str | None,
+            Field(
+                description="この日（2026-11-25 の形）から後に覚えた主張を、件数と、新しい順の 1 行ずつで全部挙げる。"
+                "「最近の」「今週の」と頼まれたときと、覚えた物の概要を頼まれたときに使う（多いときは、話題ごとの件数が先に付く）。時期を問わず全部なら 2000-01-01 を渡す。kind・scope・query（話題の名前でもよい）で絞れる"
+            ),
+        ] = None,
+        until: Annotated[str | None, Field(description="この日までに覚えた主張に絞る")] = None,
     ) -> ToolResult:
         """主張を探す。調べる前に呼ぶ。返す主張には、要再確認などの印と次に呼ぶツールが付く。"""
         return _result(
@@ -842,6 +850,8 @@ def _tools(kb: KnowledgeBase, fetches: Fetches) -> list[tuple[_Tool, dict[str, A
                 offset=offset,
                 include_closed=include_closed,
                 needs_review=needs_review,
+                since=since,
+                until=until,
             )
         )
 

@@ -8,7 +8,7 @@ You do not need to read this from top to bottom. To get started, see the [README
 - [Keep it running](#keep-it-running)
 - [Update](#update)
 - [Back up, move, or uninstall](#back-up-move-or-uninstall)
-- [Read your data](#read-your-data), [ask about a past day](#ask-about-a-past-day)
+- [Read your data](#read-your-data), [see what was saved recently](#see-what-was-saved-recently), [ask about a past day](#ask-about-a-past-day)
 - [Connect from other machines](#connect-from-other-machines)
 - [Approve deletions](#approve-deletions)
 - [Documents and web pages](#documents-and-web-pages)
@@ -371,6 +371,36 @@ c4 [decision] Show auditors the log screen as it is.
 - One reply has 8 claims. Raise `limit` up to 20, and read on with `offset`. If you narrow the list with `scope`, `kind`, or `query`, the reply says how many were left out.
 - relkb reads the time of a recheck from its call log. If you rebuild the store from `kb/` or from an export made without `--calls`, those times are gone, so the claims you had rechecked come back to the list.
 
+### See what was saved recently
+
+Ask your agent for "an overview of what was saved recently" or "all the decisions from this week". It gets the list from `search` with `since` and `until` (both days are included). On the command line:
+
+```bash
+relkb call search '{"since": "2026-12-25"}'
+```
+
+Part of the reply (the data is an example):
+
+```text
+Active claims remembered from 2026-12-25 to today (2027-01-01): 150 in total (fact 110, decision 40)
+Claims by topic (the 2 largest; a claim with two or more topics is counted under each)
+- Nightly sync: 90 — The job that copies orders to the warehouse every night
+- Acme API: 70 — Payment API used by the shop
+Claims under the topics above: 145
+Claims with no topic: 5
+…
+c150 2026-12-31 [decision] Send orders one by one instead of in batches.
+c149 2026-12-31 [fact] The Acme API's free plan allows 60 requests per minute. (true since 2026-12-15)
+…
+100 more remain. To answer with all of them, read on with offset=50. …
+```
+
+- The list is complete and newest first, with one line per claim. One reply has 50 claims. Raise `limit` up to 100, and read on with `offset`.
+- If the list does not fit in one reply, the first one starts with the number of claims for each topic (the entities that claims are about), up to 20 topics. relkb only counts. Your agent writes the summary.
+- To open one topic, add its name: `{"since": "2026-12-25", "query": "Nightly sync"}`. You get the claims linked to that entity, and also those that only mention its name. A claim that is not linked and does not mention the name is missing. Any other `query` keeps only the claims that match the words. `kind` and `scope` narrow the list too.
+- The date is the day relkb stored the claim, in the time zone of the computer that runs relkb. It is not the day the fact became true. If the two differ, the line shows both. Claims that you added with `relkb merge` have the day of the merge.
+- Closed claims are left out unless you pass `include_closed`. The list does not show marks such as `recheck due`. An ordinary search does.
+
 ### Ask about a past day
 
 A claim has two periods. `valid_from` and `valid_to` say when it was true in the world. `recorded_at` and `closed_at` say when relkb held it as current. So you can ask two different questions about the same day.
@@ -391,7 +421,7 @@ relkb query "MATCH (c:Claim) WHERE c.recorded_at < '2026-12-21' AND (c.closed_at
 - The first query asks for facts only. An inference or a decision stays open until someone reviews it, even after a fact it rests on has changed, and `relkb query` does not show the `basis closed` mark.
 - The first answer can only include what relkb knows today. If the source did not say when a fact became true, `valid_from` is the day it was recorded, so the fact is missing from the answer for any earlier day. A claim that was retired without an end date counts as true until the day it was closed.
 - Claims that you added with `relkb merge` have the time of the merge as `recorded_at`. Deleted claims are in neither answer.
-- Your agent can see all of these dates for one claim with the `history` tool. Asking by day is only possible with `relkb query`.
+- Your agent can see all of these dates for one claim with the `history` tool. To list claims by the day they were stored, use [`since` and `until`](#see-what-was-saved-recently). Asking what was true or current on a past day is only possible with `relkb query`.
 
 ### Export and rebuild
 
