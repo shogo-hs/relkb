@@ -4,6 +4,21 @@ What changes for people who use relkb, by version. How versions are numbered is 
 
 Entries before 0.5.0 are in Japanese. Numbers such as #97 in them refer to the private repository where relkb was developed until 0.5.0.
 
+## Unreleased
+
+**If you use relkb in Japanese without setting `RELKB_LANG`:** messages are now in English by default. Before you update, set `RELKB_LANG=ja` for both the server and your shell. If you started with `relkb setup`, you do not need to: relkb keeps the language you ran it with.<br>
+**言語の設定をせずに日本語で使っていた人へ:** 返事・画面・コマンドの文は、既定で英語になります。英語のままだと、エージェントが書く主張も英語になることがあります。日本語で使い続けるには、更新の前に、サーバーとシェルの両方に `RELKB_LANG=ja` を設定してください。`relkb setup` で始めた人は、そのときの言語のままなので、何もしなくてかまいません。
+
+- サーバー（Linux）: `~/.config/systemd/user/relkb.service` の `[Service]` の下に `Environment=RELKB_LANG=ja` を足し、`systemctl --user daemon-reload` を実行します。更新したあとの再起動で効きます。macOS は、[設定を変える](docs/operations.ja.md#設定を変える)のとおりです。
+- シェル: `~/.bashrc` などのシェルの設定ファイルに `export RELKB_LANG=ja` を足し、端末を開き直します。
+- `relkb skills` でスキルをコピーしているなら、そのあとでもう一度コピーします。
+
+### Changed
+
+- Replies, pages, tool descriptions, skills, and command output are in English unless you set `RELKB_LANG=ja` (ADR 0041). You no longer need `RELKB_LANG=en`; leaving it set does no harm.
+- Every `relkb` command now uses the language you ran `relkb setup` with, unless `RELKB_LANG` is set. Before, only the server and `relkb setup` itself did.
+- The README on the first page is now in English. The Japanese one moved to [README.ja.md](README.ja.md).
+
 ## 0.5.9 - 2026-12-31
 
 You do not need to change anything when you update from 0.5.8. The storage format and the tools' names and arguments are the same. If you already set relkb up by hand, keep that setup: `relkb setup` is only for first-time use.

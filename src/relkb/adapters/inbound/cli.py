@@ -25,6 +25,7 @@ from relkb.adapters.home import (
     BadTokenFileError,
     Home,
     StoreBehindError,
+    chosen_language,
     open_knowledge_base,
     setting,
 )
@@ -128,7 +129,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         断った文と知らせは標準エラーに出す（`relkb read > kb.md` に断った文が混ざらないように）。
     """
     try:
-        set_language(setting("RELKB_LANG") or "ja")
+        set_language(chosen_language())
     except ValueError as error:
         print(error, file=sys.stderr)
         return 1
@@ -386,7 +387,7 @@ def serve_clients() -> int:
         終了コード（`_serve` を参照）。
     """
     # 起動した relkb mcp が、同じ環境変数の値を確かめている
-    set_language(setting("RELKB_LANG") or "ja")
+    set_language(chosen_language())
     return _serve(Home.from_env(), "0", for_clients=True)
 
 

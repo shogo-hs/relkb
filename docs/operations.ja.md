@@ -1,8 +1,8 @@
 # relkb を動かす
 
-[English](operations.md) | [README](../README.md) | [コマンドから使う](cli.ja.md)
+[English](operations.md) | [README](../README.ja.md) | [コマンドから使う](cli.ja.md)
 
-通して読む必要はありません。始め方は [README](../README.md#始め方) にあります。ここの節は、要るときに開いてください。
+通して読む必要はありません。始め方は [README](../README.ja.md#始め方) にあります。ここの節は、要るときに開いてください。
 
 - [手で設定する](#手で設定する)
 - [常駐させる](#常駐させる)
@@ -23,7 +23,7 @@
 
 ## 手で設定する
 
-サーバーを自分で動かさずにつなぐなら、[使っているアプリをつなぐ](connect.ja.md)を見てください。ここは、[README](../README.md#始め方) の `relkb setup` を使わずに、サーバーを自分で動かすときの手順です。`relkb setup` は、既定のポートと置き場で初めて使う人のためのコマンドで、次のものが見つかると、何も変えずに止まってこの節を案内します。
+サーバーを自分で動かさずにつなぐなら、[使っているアプリをつなぐ](connect.ja.md)を見てください。ここは、[README](../README.ja.md#始め方) の `relkb setup` を使わずに、サーバーを自分で動かすときの手順です。`relkb setup` は、既定のポートと置き場で初めて使う人のためのコマンドで、次のものが見つかると、何も変えずに止まってこの節を案内します。
 
 - `RELKB_LANG` のほかの `RELKB_` で始まる環境変数
 - 自分で書いたか、setup のあとに書き直したサービスのファイル
@@ -34,7 +34,7 @@
 1. サーバーを起動します。止めるまで動きます。
 
    ```bash
-   relkb serve
+   RELKB_LANG=ja relkb serve
    ```
 
 2. サーバーは動かしたまま、同じマシンの別のターミナルでエージェントをつなぎます。Claude Code なら次のとおりです。
@@ -71,6 +71,7 @@ Description=relkb
 
 [Service]
 ExecStart=$(uv tool dir --bin)/relkb serve
+Environment=RELKB_LANG=ja
 Restart=on-failure
 RestartPreventExitStatus=1
 MemoryMax=768M
@@ -82,7 +83,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now relkb
 ```
 
-サービスは端末の `PATH` を使わないので、`$(uv tool dir --bin)` で `relkb` の絶対パスをファイルに書き込んでいます。
+サービスは端末の `PATH` を使わないので、`$(uv tool dir --bin)` で `relkb` の絶対パスをファイルに書き込んでいます。`RELKB_LANG=ja` は返事と画面を日本語にします。無ければ英語です。
 
 - ログは `journalctl --user -u relkb -e` で見ます。
 - 利用者のサービスは、ログアウトすると止まります。止めずに動かし、機械の起動時にも始めるには、`loginctl enable-linger` を 1 回実行します。
@@ -197,7 +198,7 @@ uv tool install "git+https://github.com/shogo-hs/relkb@$version"
 systemctl --user start relkb
 ```
 
-起動すれば終わりです（サービスにしていなければ、端末で `relkb serve` を実行して、起動するかを見ます。起動すると、`http://127.0.0.1:8765/mcp` を含む行が出ます。Ctrl-C で止めてください）。v0.5.0 と v0.5.1 のメッセージは、`RELKB_LANG=ja` を設定しなければ英語です。ログに、保存先を開けない（英語では `open the store`）と出たら、新しい版が保存の形を変えています。次のどちらかを行ってください。
+起動すれば終わりです（サービスにしていなければ、端末で `RELKB_LANG=ja relkb serve` を実行して、起動するかを見ます。起動すると、`http://127.0.0.1:8765/mcp` を含む行が出ます。Ctrl-C で止めてください）。ログに、保存先を開けない（英語では `open the store`）と出たら、新しい版が保存の形を変えています。次のどちらかを行ってください。
 
 - **更新の前に取った控えを戻す**（[控えを取る](#控えを取る)）。更新のあとに記録したものは失われます。
 - **テキストの書き出しから主張を作り直す。** 更新のあとに覚えた主張も残ります。操作の記録と手順は書き出しに入っていないので、控えから戻します。
@@ -722,7 +723,7 @@ relkb の出来事を Claude Code で受け取れるかは、まだ試してい�
 |---|---|---|
 | `RELKB_HOME` | `~/.local/share/relkb` | データの置き場 |
 | `RELKB_PORT` | `8765` | ふだんの口のポート |
-| `RELKB_LANG` | `ja` | 返事、ツールの説明、スキルの言語。`ja` か `en` |
+| `RELKB_LANG` | `en` | 返事、ツールの説明、スキルの言語。`en` か `ja`。`relkb setup` を実行していれば、省いたときは、そのときの言語 |
 | `RELKB_ALLOWED_HOSTS` | なし | ふだんの口で受け付けるホスト名を足す（[ほかの機械からつなぐ](#ほかの機械からつなぐ)） |
 | `RELKB_ADMIN_PORT` | なし | [承認画面](#消す提案を承認する承認画面)のポート。ほかの 2 つのポートとは別にする |
 | `RELKB_ADMIN_ORIGIN` | なし | 承認画面をブラウザで開くアドレス。`https://` と名前か、`http://localhost` に、必要ならポートを付ける。パス、末尾の `/`、IP アドレスは使えない |

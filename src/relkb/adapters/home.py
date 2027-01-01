@@ -110,6 +110,32 @@ def setting(name: str) -> str:
     return os.environ.get(name, "").strip()
 
 
+def setup_record() -> Path:
+    """`relkb setup` が足した物の控えのファイルを返す。データの置き場を移しても外せるように、置き場の外に置く。
+
+    Returns:
+        ファイルのパス（無いこともある）。
+    """
+    return Path.home() / ".config/relkb-setup.json"
+
+
+def chosen_language() -> str:
+    """このプロセスが使う言語を決める（ADR 0041）。
+
+    Returns:
+        環境変数 RELKB_LANG の値（正しいかは set_language が見る）。無ければ、`relkb setup` を実行したときの言語。
+        それも無いか、控えを読めなければ `en`。
+    """
+    if named := setting("RELKB_LANG"):
+        return named
+    try:
+        chosen = json.loads(setup_record().read_bytes())["lang"]
+    # ホームのフォルダが分からないと、RuntimeError になる
+    except OSError, ValueError, TypeError, LookupError, RuntimeError:
+        return "en"
+    return "ja" if chosen == "ja" else "en"
+
+
 def taken(file: IO[str]) -> bool:
     """ほかに誰も持っていなければ、ファイルのロックを取る。
 

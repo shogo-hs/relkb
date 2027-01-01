@@ -1,8 +1,6 @@
 # コマンドから使う
 
-[English](cli.md) | [README](../README.md) | [relkb を動かす](operations.ja.md)
-
-> **In English:** use the commands in [cli.md](cli.md), which set `RELKB_LANG=en`.
+[English](cli.md) | [README](../README.ja.md) | [relkb を動かす](operations.ja.md)
 
 エージェントが MCP で呼べるツールは、どれもコマンドから使えます。サーバーを起動する必要が無いので、スクリプトからも、会社が管理する機械など MCP のサーバーを足せない環境でも使えます。入力の検査、断りの文、返事、呼び出しの記録は、MCP でつないだときと同じです（[ADR 0027](adr/0027-call-tools-from-the-command-line.md)）。
 
@@ -12,8 +10,11 @@
 
    ```bash
    uv tool install git+https://github.com/shogo-hs/relkb
+   export RELKB_LANG=ja
    relkb skills ~/.claude/skills
    ```
+
+   relkb のメッセージとスキルは、何も設定しないと英語です。エージェントが実行するコマンドも日本語になるように、`export RELKB_LANG=ja` を `~/.bashrc` などのシェルの設定ファイルにも足します。足さないと、エージェントが書く主張も英語になることがあります。
 
 2. コマンドで使うことをエージェントに伝えます。Claude Code なら、[手で設定する](operations.ja.md#手で設定する)の 3 項目と一緒に、次の行を `~/.claude/CLAUDE.md` に足します。
 

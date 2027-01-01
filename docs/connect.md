@@ -1,6 +1,6 @@
 # Connect your app
 
-[日本語](connect.ja.md) | [README](../README.en.md) | [Running relkb](operations.md)
+[日本語](connect.ja.md) | [README](../README.md) | [Running relkb](operations.md)
 
 Claude Code, Codex, Cursor, VS Code, and Claude Desktop all connect the same way: the app runs `relkb mcp`. You do not need to start a server, register a service, or copy an access token. The apps share the same records: what one app stores, the others can find.
 
@@ -20,7 +20,7 @@ If you ran `relkb setup` and only use Claude Code, it is already connected, and 
    echo "$(uv tool dir --bin)/relkb"
    ```
 
-3. Paste the setting for your app below. Replace `/home/you/.local/bin/relkb` with the path from step 2. If the file already has other servers, add only the `relkb` part. `RELKB_LANG` is the language of relkb's messages: `en` or `ja`.
+3. Paste the setting for your app below. Replace `/home/you/.local/bin/relkb` with the path from step 2. If the file already has other servers, add only the `relkb` part. relkb's messages are in English. For Japanese, use the settings on [the Japanese page](connect.ja.md).
 
 4. [Tell your agent when to use relkb](#tell-your-agent-when-to-use-it).
 
@@ -29,7 +29,7 @@ If you ran `relkb setup` and only use Claude Code, it is already connected, and 
 Run this in a terminal. You do not need to replace the path.
 
 ```bash
-claude mcp add --scope user --env RELKB_LANG=en --transport stdio relkb -- "$(uv tool dir --bin)/relkb" mcp
+claude mcp add --scope user --transport stdio relkb -- "$(uv tool dir --bin)/relkb" mcp
 ```
 
 `claude mcp list` shows whether it is connected.
@@ -42,7 +42,6 @@ Add this to `~/.codex/config.toml`. The Codex app and the IDE extension read the
 [mcp_servers.relkb]
 command = "/home/you/.local/bin/relkb"
 args = ["mcp"]
-env = { RELKB_LANG = "en" }
 startup_timeout_sec = 60
 ```
 
@@ -58,8 +57,7 @@ Add this to `~/.cursor/mcp.json`, then restart the app. (Its documentation now c
     "relkb": {
       "type": "stdio",
       "command": "/home/you/.local/bin/relkb",
-      "args": ["mcp"],
-      "env": { "RELKB_LANG": "en" }
+      "args": ["mcp"]
     }
   }
 }
@@ -76,7 +74,6 @@ Add this to `~/.copilot/mcp-config.json`, the file that Copilot in VS Code reads
       "type": "stdio",
       "command": "/home/you/.local/bin/relkb",
       "args": ["mcp"],
-      "env": { "RELKB_LANG": "en" },
       "tools": ["*"]
     }
   }
@@ -92,8 +89,7 @@ Add this to `claude_desktop_config.json`, then quit Claude Desktop completely an
   "mcpServers": {
     "relkb": {
       "command": "/home/you/.local/bin/relkb",
-      "args": ["mcp"],
-      "env": { "RELKB_LANG": "en" }
+      "args": ["mcp"]
     }
   }
 }
@@ -108,22 +104,22 @@ An app that you open on the Windows side cannot run a command inside WSL directl
   "mcpServers": {
     "relkb": {
       "command": "wsl.exe",
-      "args": ["--exec", "env", "RELKB_LANG=en", "/home/you/.local/bin/relkb", "mcp"]
+      "args": ["--exec", "/home/you/.local/bin/relkb", "mcp"]
     }
   }
 }
 ```
 
-- Settings in `env` do not reach WSL, so put `RELKB_LANG` and any others in `args`, as above.
+- Settings in `env` do not reach WSL. If you need one, put it in `args`, such as `["--exec", "env", "RELKB_HOME=/home/you/relkb-data", "/home/you/.local/bin/relkb", "mcp"]`.
 - The settings file is on the Windows side. Read `~` on this page as `C:\Users\<your name>`. The Claude Desktop file is in `%APPDATA%\Claude\`.
-- For Codex, use the same values for `command` and `args`, and delete the `env` line. Keep `startup_timeout_sec`. For VS Code, also keep the `"type"` and `"tools"` lines.
+- For Codex, use the same values for `command` and `args`. Keep `startup_timeout_sec`. For VS Code, also keep the `"type"` and `"tools"` lines.
 - If relkb is not in your default WSL distribution, put `"--distribution", "<its name>"` at the start of `args`.
 
 Apps that run inside WSL, such as Claude Code in a WSL terminal, use the settings above as they are.
 
 ## Other apps
 
-In any other MCP client that can run a local command (a stdio server), set the command to the path from step 2, the argument to `mcp`, and the environment variable `RELKB_LANG` to `en`.
+In any other MCP client that can run a local command (a stdio server), set the command to the path from step 2 and the argument to `mcp`.
 
 ## Tell your agent when to use it
 

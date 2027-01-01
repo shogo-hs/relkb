@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -41,12 +42,18 @@ class App:
     """`relkb mcp` を起動してつなぐ MCP クライアント。"""
 
     def __init__(
-        self, home: Home, name: str = "app", *, given: str | None = None, cwd: Path | None = None
+        self,
+        home: Home,
+        name: str = "app",
+        *,
+        given: str | None = None,
+        cwd: Path | None = None,
+        lang: str = "ja",
     ) -> None:
         self.name = name
         self.process = subprocess.Popen(  # noqa: S603  引数はこのテストが決めた値だけ
             [sys.executable, "-c", COMMAND, "mcp"],
-            env={**os.environ, "RELKB_HOME": given or str(home.root), "RELKB_LANG": "ja"},
+            env={**os.environ, "RELKB_HOME": given or str(home.root), "RELKB_LANG": lang},
             cwd=cwd,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -376,3 +383,19 @@ def test_the_settings_in_the_docs_run_relkb_mcp(name: str) -> None:
             found[app] = block.split(" -- ")[-1].replace('"', "").split("/")[-1].split()
     apps = ("Claude Code", "Codex", "Cursor", "VS Code", "Claude Desktop")
     assert found == {app: ["relkb", "mcp"] for app in apps}
+
+
+def test_an_app_without_the_language_setting_gets_english(
+    launch: Callable[..., App], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # このマシンの setup の控えを読ませない
+    monkeypatch.setenv("HOME", str(tmp_path))
+    # 空の値は、設定していないのと同じ
+    app = launch(lang="")
+
+    guide = app.open()["result"]["instructions"]
+    reply = app.call("search", {"query": "rate limit"})
+
+    # 案内文と返事は、裏で起動したサーバーが作る
+    assert "knowledge base" in guide
+    assert not re.search("[ぁ-んァ-ヶ一-龠]", guide + reply)

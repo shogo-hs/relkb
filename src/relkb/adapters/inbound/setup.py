@@ -1,7 +1,7 @@
 """初めて使う人のために、サーバーの常駐とエージェントへの接続を 1 回で済ませる（`relkb setup`。ADR 0043）。
 
 扱うのは、既定のポートと置き場で使う場合だけにする。自分で設定した物が 1 つでも見つかれば、何も変えずに、手で設定する
-手順を案内して止まる。変える中身は先に全部見せる。足した物は `_record_file` に控え、`--undo` はそれだけを外す。
+手順を案内して止まる。変える中身は先に全部見せる。足した物は `setup_record` に控え、`--undo` はそれだけを外す。
 """
 
 import contextlib
@@ -22,8 +22,8 @@ from typing import Any, NamedTuple
 
 import httpx2
 
-from relkb.adapters.home import Home, setting
-from relkb.i18n import language, set_language, tr
+from relkb.adapters.home import Home, setting, setup_record
+from relkb.i18n import language, tr
 
 # 起動したサーバーが受け付けを始めるまで待つ秒数
 WAIT_SECONDS = 60
@@ -59,9 +59,6 @@ def setup(*, undo: bool) -> int:
     """
     code, planned = 0, False
     try:
-        # RELKB_LANG を付け忘れても、前に選んだ言語で聞き、同じ言語の指示とサービスを書く
-        if not setting("RELKB_LANG"):
-            set_language(_json(_record_file()).get("lang") or language())
         steps = _undo_steps() if undo else _setup_steps()
         if steps and not _agreed(steps):
             print(tr("何も変えていない"))
@@ -106,7 +103,7 @@ def _agreed(steps: list[_Step]) -> bool:
     for number, step in enumerate(steps, 1):
         print(f"\n{number}. {step.title}")
         print("".join(f"     {line}\n" for line in step.detail.splitlines()), end="")
-    print("\n" + tr(t"足した物は {_record_file()} に控え、元に戻し終えたら消す"))
+    print("\n" + tr(t"足した物は {setup_record()} に控え、元に戻し終えたら消す"))
     try:
         return input("\n" + tr("この内容で変える? [y/N] ")).strip().lower() in ("y", "yes")
     except EOFError, KeyboardInterrupt:
@@ -204,7 +201,7 @@ def _check_untouched() -> dict[str, Any] | None:
     ours = {n for n in os.environ if n.startswith("RELKB_") and setting(n)} - {"RELKB_LANG"}
     if ours:
         raise _by_hand(tr(t"環境変数 {', '.join(sorted(ours))} が設定してある"))
-    record, file = _json(_record_file()), _service_file()
+    record, file = _json(setup_record()), _service_file()
     changed = file.exists() and file.read_bytes() != record.get("service", "").encode()
     if changed or _extended():
         found = file if changed else _drop_ins()
@@ -227,7 +224,7 @@ def _undo_steps() -> list[_Step]:
         する順に並べた変更。どれも今の状態から決めるので、途中で止まっても、もう一度実行すれば残りだけになる。
     """
     steps = []
-    record, guide = _json(_record_file()), _guide_file()
+    record, guide = _json(setup_record()), _guide_file()
     if "service" in record:
         steps += _undo_service(record["service"])
     if record.get("linger") and _lingers():
@@ -650,18 +647,13 @@ def _remove_guide() -> None:
         kept.truncate()
 
 
-def _record_file() -> Path:
-    """Setup が足した物の控えのファイルを返す。データの置き場を移しても外せるように、置き場の外に置く。"""
-    return Path.home() / ".config/relkb-setup.json"
-
-
 def _note(**added: bool | str) -> None:
     """足した物を控える。
 
     Args:
         **added: 足した物。service と guide は書いた文、lang はその言語、mcp は登録のハッシュ、linger は真。
     """
-    file = _record_file()
+    file = setup_record()
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text(json.dumps(_json(file) | added) + "\n")
 
@@ -672,7 +664,7 @@ def _forget() -> bool:
     Returns:
         残した物があれば真。無ければ偽で、控えのファイルも消す。
     """
-    file = _record_file()
+    file = setup_record()
     record = _json(file)
     left = {
         "service": _service_file().exists() or _extended(),

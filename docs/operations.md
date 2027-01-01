@@ -1,8 +1,8 @@
 # Running relkb
 
-[日本語](operations.ja.md) | [README](../README.en.md) | [Use relkb from the command line](cli.md)
+[日本語](operations.ja.md) | [README](../README.md) | [Use relkb from the command line](cli.md)
 
-You do not need to read this from top to bottom. To get started, see the [README](../README.en.md#quick-start), and come back here when you need it.
+You do not need to read this from top to bottom. To get started, see the [README](../README.md#quick-start), and come back here when you need it.
 
 - [Set it up by hand](#set-it-up-by-hand)
 - [Keep it running](#keep-it-running)
@@ -23,7 +23,7 @@ The examples assume that you installed relkb with `uv tool install` and kept the
 
 ## Set it up by hand
 
-To connect an app without running a server yourself, see [Connect your app](connect.md). The steps below are for running the server yourself, if you do not use `relkb setup` from the [README](../README.en.md#quick-start). `relkb setup` is for first-time use with the default port and data folder. It stops without changing anything, and points here, if it finds one of these:
+To connect an app without running a server yourself, see [Connect your app](connect.md). The steps below are for running the server yourself, if you do not use `relkb setup` from the [README](../README.md#quick-start). `relkb setup` is for first-time use with the default port and data folder. It stops without changing anything, and points here, if it finds one of these:
 
 - an environment variable starting with `RELKB_`, other than `RELKB_LANG`
 - a service file that you wrote, or that you edited after setup wrote it
@@ -34,7 +34,7 @@ Where a service cannot be registered, such as in a container, use these steps or
 1. Start the server. It runs until you stop it.
 
    ```bash
-   RELKB_LANG=en relkb serve
+   relkb serve
    ```
 
 2. Leave the server running and connect your agent from another terminal on the same machine. For Claude Code:
@@ -71,7 +71,6 @@ Description=relkb
 
 [Service]
 ExecStart=$(uv tool dir --bin)/relkb serve
-Environment=RELKB_LANG=en
 Restart=on-failure
 RestartPreventExitStatus=1
 MemoryMax=768M
@@ -83,7 +82,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now relkb
 ```
 
-`$(uv tool dir --bin)` writes the full path of `relkb` into the file, because a service does not use your shell's `PATH`. `RELKB_LANG=en` makes replies and pages English; without it, they are in Japanese.
+`$(uv tool dir --bin)` writes the full path of `relkb` into the file, because a service does not use your shell's `PATH`.
 
 - See the log with `journalctl --user -u relkb -e`.
 - A user service stops when you log out. To keep it running, and to start it at boot, run `loginctl enable-linger` once.
@@ -101,8 +100,6 @@ cat > ~/Library/LaunchAgents/relkb.plist <<EOF
   <key>Label</key><string>relkb</string>
   <key>ProgramArguments</key>
   <array><string>$(uv tool dir --bin)/relkb</string><string>serve</string></array>
-  <key>EnvironmentVariables</key>
-  <dict><key>RELKB_LANG</key><string>en</string></dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>Crashed</key><true/></dict>
   <key>StandardErrorPath</key><string>$HOME/Library/Logs/relkb.log</string>
@@ -125,7 +122,12 @@ The log is `~/Library/Logs/relkb.log`. In the rest of this page, replace the `sy
 Settings are [environment variables](#environment-variables).
 
 - systemd: add a line such as `Environment=RELKB_PORT=8800` under `[Service]`, then run `systemctl --user daemon-reload` and restart relkb.
-- launchd: add a `<key>` and `<string>` pair to `EnvironmentVariables`, then stop and start relkb. A restart alone does not read the file again.
+- launchd: add the lines below after `</array>`, then stop and start relkb. A restart alone does not read the file again. If the file already has `EnvironmentVariables`, add only the `<key>` and `<string>` pair to it.
+
+  ```xml
+  <key>EnvironmentVariables</key>
+  <dict><key>RELKB_PORT</key><string>8800</string></dict>
+  ```
 
 The service does not see variables from your shell, and your shell does not see the ones in the service file. If you change `RELKB_HOME` or `RELKB_LANG`, set it in both places, so that commands such as `relkb read` use the same folder and language as the server.
 
@@ -198,7 +200,7 @@ uv tool install "git+https://github.com/shogo-hs/relkb@$version"
 systemctl --user start relkb
 ```
 
-If relkb starts, you are done. (If you have no service, run `RELKB_LANG=en relkb serve` in a terminal to see if it starts. If it does, it prints a line with `http://127.0.0.1:8765/mcp`. Press Ctrl-C to stop it.) If the log says that it cannot open the store, the newer version changed the storage format. Then do one of these:
+If relkb starts, you are done. (If you have no service, run `relkb serve` in a terminal to see if it starts. If it does, it prints a line with `http://127.0.0.1:8765/mcp`. Press Ctrl-C to stop it.) Versions 0.5.2 to 0.5.9 reply in Japanese unless you [set](#change-a-setting) `RELKB_LANG=en`. If the log says that it cannot open the store, the newer version changed the storage format. Then do one of these:
 
 - **Restore the backup you took before updating** ([Back up](#back-up)). You lose what was recorded since.
 - **Rebuild the claims from their text export.** This keeps claims recorded since the update. Operation records and procedures are not in the export, so put their copy back.
@@ -265,7 +267,7 @@ Passkeys for the approval page keep working only if the name in `RELKB_ADMIN_ORI
 If you started with `relkb setup`, first remove the settings it added. What you edited after setup (the service file, the connection, or the instructions) stays, and the command below shows how to remove it. Run it before you uninstall Claude Code: without the `claude` command, the connection stays in `~/.claude.json`. If that happens, make `claude` available and run the command again to remove it.
 
 ```bash
-RELKB_LANG=en relkb setup --undo
+relkb setup --undo
 ```
 
 If it fails partway, fix the cause and run it again. If it lists something that stays, remove that as shown; you can run the command again to see the list. Then remove relkb. After that, you can no longer run `--undo`.
@@ -723,7 +725,7 @@ The annotations on the tools, such as read-only, are hints for clients. They do 
 |---|---|---|
 | `RELKB_HOME` | `~/.local/share/relkb` | Data folder |
 | `RELKB_PORT` | `8765` | Port of the main endpoint |
-| `RELKB_LANG` | `ja` | Language of messages, tool descriptions, and skills: `ja` or `en` |
+| `RELKB_LANG` | `en` | Language of messages, tool descriptions, and skills: `en` or `ja`. If you ran `relkb setup`, the default is the language you ran it with |
 | `RELKB_ALLOWED_HOSTS` | none | Extra host names for the main endpoint ([Connect from other machines](#connect-from-other-machines)) |
 | `RELKB_ADMIN_PORT` | none | Port of the [approval page](#approve-deletions). It must differ from the other two ports |
 | `RELKB_ADMIN_ORIGIN` | none | Address of the approval page in the browser: `https://` and a name, or `http://localhost`, with a port if needed. No path, no `/` at the end, no IP address |
