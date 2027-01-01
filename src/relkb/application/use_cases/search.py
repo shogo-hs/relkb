@@ -18,8 +18,9 @@ from relkb.application.services.replies import (
     wrap,
     zone_of,
 )
+from relkb.application.services.review_list import ReviewList, render_review
 from relkb.domain.entities.records import KINDS, Claim, Entity, NewCall
-from relkb.domain.services.freshness import StaleBases, stale_bases
+from relkb.domain.services.freshness import StaleBases, review, stale_bases
 from relkb.domain.services.ranking import fuse, split_by_match
 from relkb.domain.services.rules import MAX_QUERY, Problem, Rejected, length_problems
 from relkb.domain.services.tokenize import camel_names, search_terms
@@ -72,29 +73,32 @@ class SearchClaims:
     def __call__(
         self,
         caller: Caller,
-        query: str,
+        query: str | None,
         *,
         scope: str | None = None,
         kind: str | None = None,
         limit: int = DEFAULT_LIMIT,
         offset: int = 0,
         include_closed: bool = False,
+        needs_review: bool = False,
     ) -> Reply:
         """主張を探して返す。呼び出しと、返した主張を記録する。
 
         Args:
             caller: 呼んだ相手。
-            query: 探す言葉。文でも単語でも URL でもよい。
+            query: 探す言葉。文でも単語でも URL でもよい。None にできるのは needs_review のときだけ。
             scope: 範囲で絞る。None なら全部。
             kind: 種類で絞る。None なら全部。
             limit: 返す件数。20 を超える値は 20 として扱う。
             offset: 上から何件を飛ばすか。続きを読むときに使う。
             include_closed: 真なら閉じた主張も返す。
+            needs_review: 真なら、見直しの一覧（ADR 0045）を返す。query を省くと全部、渡すと当たりだけ。
 
         Returns:
             当たった主張。問いに文字も数字も無いとき、kind が決まった値でないとき、
             問いか範囲が長すぎるときは拒否。
         """
+        missing, query = query is None, query or ""
         # 長すぎる問いは、語に区切る前に断る（とても長い問いは、区切るだけで時間がかかる）
         long_query = len(query) > MAX_QUERY
         all_terms = [] if long_query else search_terms(query)
@@ -102,8 +106,8 @@ class SearchClaims:
         # 空の範囲は、絞らないのと同じに扱う
         scope = (scope.strip() or None) if scope is not None else None
         problems = []
-        if not terms and not long_query:
-            problems.append(Problem("empty_query", tr("query に、探す言葉（文字か数字）を入れる")))
+        if not terms and not long_query and not (needs_review and not query.strip()):
+            problems.append(_no_query(missing))
         if kind is not None and kind not in KINDS:
             problems.append(
                 Problem("bad_value", tr(t"kind は {tr('・').join(KINDS)} のどれかにする"))
@@ -115,6 +119,8 @@ class SearchClaims:
             return rejection(rejected)
 
         limit, offset = max(1, min(limit, MAX_LIMIT)), max(0, offset)
+        if needs_review:
+            return self._review(caller, query, scope, kind, limit, offset)
 
         def narrow(within: str | None, sort: str | None) -> _Keep:
             return partial(
@@ -149,6 +155,57 @@ class SearchClaims:
                 tr(t"問いが長いので、先頭の {_MAX_TERMS} 語だけで探した。問いを短くして探し直す")
             )
         return Reply(ok=True, text="\n".join(lines))
+
+    def _review(
+        self,
+        caller: Caller,
+        query: str,
+        scope: str | None,
+        kind: str | None,
+        limit: int,
+        offset: int,
+    ) -> Reply:
+        """見直しの一覧を返す。呼び出しと、返した主張を記録する。
+
+        Args:
+            caller: 呼んだ相手。
+            query: 探す言葉。空なら絞らない。
+            scope: 範囲。None なら絞らない。
+            kind: 種類。None なら絞らない。
+            limit: 返す件数の上限。
+            offset: 飛ばす件数。
+
+        Returns:
+            見直しが要る主張（決定が先）と、その続きに、理由の事実がつながっていない決定。
+        """
+        claims = {c.id: c for c in self._store.snapshot(with_calls=False).claims}
+        found = review(list(claims.values()), self._store.rechecked_at())
+        listed = [*found.changed, *found.unlinked]
+
+        def keep(ids: Sequence[int]) -> list[int]:
+            return self._store.narrow(ids, scope=scope, kind=kind, include_closed=False)
+
+        kept = set(keep([*listed, *found.settled]))
+        if query.strip():
+            # ふだんの検索と同じ分け方で、当たりだけを残す
+            rated, strong, _ = self._by_words(query, keep, keep, 0, _ALL_HITS)
+            kept &= {claim_id for claim_id, _ in rated[:strong]}
+        # 直すのは決定なので、根拠が閉じた事実や推論が多くても、決定を先に読めるようにする
+        changed = sorted(kept & set(found.changed), key=lambda i: (claims[i].kind != "decision", i))
+        unlinked = [i for i in found.unlinked if i in kept]
+        rows = ReviewList(
+            [(claims[i], found.changed[i]) for i in changed],
+            [claims[i] for i in unlinked],
+            settled=len(kept & set(found.settled)),
+            left_out=len(listed) - len(changed) - len(unlinked),
+        )
+        page = [*changed, *unlinked][offset : offset + limit]
+        self._log(caller, query, "ok", page)
+
+        def now(closed: int) -> Claim | None:
+            return claims.get(self._store.current_version(closed) or 0)
+
+        return Reply(ok=True, text="\n".join(render_review(rows, claims, now, offset, limit)))
 
     def _hits(
         self,
@@ -373,6 +430,23 @@ class SearchClaims:
             outcome=outcome,
         )
         self._store.log_call(call, returned)
+
+
+def _no_query(missing: bool) -> Problem:
+    """探す言葉が無い問いを断る不備を作る。
+
+    Args:
+        missing: 引数を省いたか（渡したが、文字も数字も無かったのなら偽）。
+
+    Returns:
+        理由の名前と直し方。
+    """
+    fix = (
+        tr(t"{'query'} を渡す（省けない）")
+        if missing
+        else tr("query に、探す言葉（文字か数字）を入れる")
+    )
+    return Problem("empty_query", fix)
 
 
 def _cached(

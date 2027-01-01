@@ -793,7 +793,12 @@ def _tools(kb: KnowledgeBase, fetches: Fetches) -> list[tuple[_Tool, dict[str, A
 
     def search(
         ctx: Context,
-        query: Annotated[str, Field(description="探す言葉。文でも単語でも URL でもよい")],
+        query: Annotated[
+            str | None,
+            Field(
+                description="探す言葉。文でも単語でも URL でもよい。省けるのは needs_review のときだけ"
+            ),
+        ] = None,
         scope: Annotated[str | None, Field(description="範囲で絞る。省くと全部")] = None,
         kind: Annotated[
             str | None,
@@ -809,6 +814,13 @@ def _tools(kb: KnowledgeBase, fetches: Fetches) -> list[tuple[_Tool, dict[str, A
             int, Field(description="上から何件を飛ばすか（整数）。続きを読むときに使う")
         ] = 0,
         include_closed: Annotated[bool, Field(description="真なら閉じた主張も返す")] = False,
+        needs_review: Annotated[
+            bool,
+            Field(
+                description="真なら、探す代わりに、前提の事実が変わって見直しが要る主張を、変わった中身と一緒に全部挙げる。"
+                "理由の事実がつながっておらず、変わったか調べられない決定も続けて挙げる。query は省く（渡すと絞り込む）"
+            ),
+        ] = False,
     ) -> ToolResult:
         """主張を探す。調べる前に呼ぶ。返す主張には、要再確認などの印と次に呼ぶツールが付く。"""
         return _result(
@@ -820,6 +832,7 @@ def _tools(kb: KnowledgeBase, fetches: Fetches) -> list[tuple[_Tool, dict[str, A
                 limit=limit,
                 offset=offset,
                 include_closed=include_closed,
+                needs_review=needs_review,
             )
         )
 

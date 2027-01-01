@@ -247,7 +247,9 @@ def test_tools_lists_the_guide_and_every_tool(capsys: pytest.CaptureFixture[str]
     assert re.findall(r"^## (\S+)$", out, re.MULTILINE) == TOOLS
     search = out.split("## search\n")[1].split("\n## ")[0]
     assert search.startswith("主張を探す。")
-    assert '"required": ["query"]}' in search
+    # 探す言葉は、見直しの一覧（needs_review）のときだけ省ける
+    assert '"required"' not in search
+    assert '"required": ["text", "kind", "sources"]}' in out
     # 引数の説明は \uXXXX に崩さず、日本語のまま出す（読む量が増えず、読める）
     assert '"description": "探す言葉。' in search
 
