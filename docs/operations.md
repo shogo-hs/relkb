@@ -329,7 +329,7 @@ c4 [decision] Show auditors the log screen as it is.
 ```
 
 - Claims that rest on a closed claim come first, and decisions come before the others. After them come the decisions with no linked basis. If the reason behind one of those changes, relkb cannot tell.
-- A claim leaves the list when your agent replaces it (`remember` with `replaces`) or confirms that it still holds (`recheck`). A decision with no linked basis does not come back after a recheck, even if its reason changes later. To keep track of it, replace it and link the fact behind it.
+- A claim leaves the list when your agent replaces it (`remember` with `replaces`) or confirms that it still holds (`recheck`). If a linked basis, or the claim that replaced it, changes again after that, the claim comes back. A decision with no linked basis does not come back after a recheck, even if its reason changes later. To keep track of it, replace it and link the fact behind it.
 - One reply has 8 claims. Raise `limit` up to 20, and read on with `offset`. If you narrow the list with `scope`, `kind`, or `query`, the reply says how many were left out.
 - relkb reads the time of a recheck from its call log. If you rebuild the store from `kb/` or from an export made without `--calls`, a claim that was rechecked on the same day its basis was closed can come back to the list (because of time zones, sometimes the next day too).
 

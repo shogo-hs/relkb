@@ -687,7 +687,7 @@ MESSAGES: dict[str, str] = {
     "続きがある。残りは要確認の決定だけ（offset={0} で次を読む。絞るなら query・scope）": "There are more, and the rest are all decisions to check by hand (read the next page with offset={0}; to narrow, use query or scope)",
     "   前提だった{0}: {1}": "   rested on{0}: {1}",
     "   今は: {0}": "   now: {0}",
-    "   今は: 置き換えた主張は無い（閉じた理由: {0}）": "   now: nothing replaced it (closed because: {0})",
+    "   今は: 有効な主張は無い（閉じた理由: {0}）": "   now: no current claim (closed because: {0})",
     "探す言葉（query）": "query",
     "推論": "inference",
     "推論には based_on（根拠にした主張）が 1 件以上要る。根拠の事実がまだ主張に無ければ、先にその事実を remember で覚えてから、その id をつなぐ": "An inference needs at least one claim in based_on. If the fact it is based on is not a claim yet, remember that fact first, then pass its id",

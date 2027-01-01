@@ -1,6 +1,6 @@
 """見直しの一覧（search の needs_review）の返事を組み立てる（ADR 0045）。"""
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from relkb.application.services.replies import flat, headline, wrap
@@ -26,7 +26,7 @@ class ReviewList:
 def render_review(
     rows: ReviewList,
     claims: Mapping[int, Claim],
-    now: Callable[[int], Claim | None],
+    latest: Mapping[int, int],
     offset: int,
     limit: int,
 ) -> list[str]:
@@ -37,7 +37,7 @@ def render_review(
     Args:
         rows: 見直しの一覧。
         claims: 主張の id から主張への対応。
-        now: 閉じた主張の id から、置き換えた先の有効な主張を返す口。無ければ None。
+        latest: 閉じた主張の id から、置き換えをたどった最後の版の id への対応。
         offset: 飛ばす件数。
         limit: 返す件数の上限。
 
@@ -67,7 +67,7 @@ def render_review(
             )
         )
         lines += wrap(
-            [line for claim, closed in changed for line in _changed(claim, closed, claims, now)]
+            [line for claim, closed in changed for line in _changed(claim, closed, claims, latest)]
         )
     if unlinked:
         lines.append(
@@ -106,7 +106,7 @@ def _changed(
     claim: Claim,
     closed: Sequence[Reached],
     claims: Mapping[int, Claim],
-    now: Callable[[int], Claim | None],
+    latest: Mapping[int, int],
 ) -> list[str]:
     """見直しが要る主張 1 件の行を作る。
 
@@ -114,19 +114,19 @@ def _changed(
         claim: 見直しが要る主張。
         closed: その閉じた根拠。
         claims: 主張の id から主張への対応。
-        now: 閉じた主張の id から、置き換えた先の有効な主張を返す口。無ければ None。
+        latest: 閉じた主張の id から、置き換えをたどった最後の版の id への対応。
 
     Returns:
         主張の行と、閉じた根拠ごとに、前提だった主張と今の主張の行。
     """
     lines = [headline(claim)]
     for claim_id, via in closed:
-        old, new = claims[claim_id], now(claim_id)
+        old, new = claims[claim_id], claims[latest[claim_id]]
         through = "" if via is None else tr(t"（c{via} 経由）")
         lines.append(tr(t"   前提だった{through}: {headline(old)}"))
         lines.append(
             tr(t"   今は: {headline(new)}")
-            if new is not None
-            else tr(t"   今は: 置き換えた主張は無い（閉じた理由: {flat(old.close_reason or '')}）")
+            if new.closed_at is None
+            else tr(t"   今は: 有効な主張は無い（閉じた理由: {flat(new.close_reason or '')}）")
         )
     return lines

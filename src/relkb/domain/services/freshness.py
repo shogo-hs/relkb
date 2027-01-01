@@ -4,7 +4,7 @@
 """
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence, Set
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
 from datetime import date, timedelta, timezone
 
@@ -147,6 +147,8 @@ class Review:
     unlinked: list[int]
     # つながっていないが、書いたあとに再確認した決定の id
     settled: list[int]
+    # 閉じた主張の id から、置き換えをたどった最後の版の id（置き換えていなければ自分）への対応
+    latest: dict[int, int]
 
 
 def review(claims: Sequence[Claim], rechecked: Mapping[int, str]) -> Review:
@@ -156,6 +158,9 @@ def review(claims: Sequence[Claim], rechecked: Mapping[int, str]) -> Review:
     変わったことを知って書いたものなので外す（古い決定を根拠にした事実から、新しい決定を書いたとき）。外した主張の
     上に立つ主張も、そこを通っては挙げない。
 
+    再確認しても、つながりは書いたときの版を指したまま動かない。そのあとの変化を落とさないように、根拠にした主張を
+    置き換えた版も、全部根拠として扱う。続けて変わったときは、確かめていない変化のうち、いちばん古い版だけを挙げる。
+
     Args:
         claims: 全部の主張。
         rechecked: 主張の id から、最後に再確認した日時への対応。
@@ -164,19 +169,16 @@ def review(claims: Sequence[Claim], rechecked: Mapping[int, str]) -> Review:
         見直しの一覧。閉じた根拠は id の小さい順で、2 段目より先は、閉じた根拠を直接の根拠にした主張の id を添える。
     """
     by_id = {claim.id: claim for claim in claims}
-    resting: defaultdict[int, list[int]] = defaultdict(list)
-    for claim in claims:
-        if claim.closed_at is None:
-            for base in dict.fromkeys(basis.claim for basis in claim.based_on):
-                resting[base].append(claim.id)
     replaced_by = {claim.supersedes: claim.id for claim in claims if claim.supersedes is not None}
+    versions = {c.id: _newer(c.id, replaced_by) for c in claims if c.closed_at is not None}
+    resting = _resting(claims, versions)
     changed: defaultdict[int, list[Reached]] = defaultdict(list)
     for closed in claims:
         if (at := closed.closed_at) is None:
             continue
-        newer = _newer(closed.id, replaced_by)
+        newer = versions[closed.id]
 
-        def waiting(base: int, at: str = at, newer: Set[int] = newer) -> list[int]:
+        def waiting(base: int, at: str = at, newer: Collection[int] = newer) -> list[int]:
             return [
                 i
                 for i in resting[base]
@@ -185,28 +187,54 @@ def review(claims: Sequence[Claim], rechecked: Mapping[int, str]) -> Review:
 
         for dependent, via in all_dependents(closed.id, waiting):
             changed[dependent].append((closed.id, via))
+    for dependent, reached in changed.items():
+        # 別の道から届いた版は、その道の根拠として残す
+        later = {(newer, via) for closed_id, via in reached for newer in versions[closed_id]}
+        changed[dependent] = [found for found in reached if found not in later]
     unlinked: list[int] = []
     settled: list[int] = []
     for claim in claims:
         if claim.kind == "decision" and claim.closed_at is None and not claim.based_on:
             done = _rechecked_after(claim, claim.recorded_at, rechecked)
             (settled if done else unlinked).append(claim.id)
-    return Review(dict(changed), unlinked, settled)
+    latest = {claim_id: newer[-1] if newer else claim_id for claim_id, newer in versions.items()}
+    return Review(dict(changed), unlinked, settled, latest)
 
 
-def _newer(claim_id: int, replaced_by: Mapping[int, int]) -> set[int]:
-    """主張を置き換えた主張を、今の版まで全部たどる。
+def _resting(
+    claims: Sequence[Claim], versions: Mapping[int, Sequence[int]]
+) -> defaultdict[int, list[int]]:
+    """主張ごとに、それを根拠にしている有効な主張を集める。根拠を置き換えた版も、根拠として数える。
+
+    Args:
+        claims: 全部の主張。
+        versions: 閉じた主張の id から、それを置き換えた主張の id への対応。
+
+    Returns:
+        根拠の側の主張の id から、有効な主張の id への対応。
+    """
+    resting: defaultdict[int, list[int]] = defaultdict(list)
+    for claim in claims:
+        if claim.closed_at is None:
+            bases = {basis.claim for basis in claim.based_on}
+            for base in bases.union(*(versions.get(base, ()) for base in bases)):
+                resting[base].append(claim.id)
+    return resting
+
+
+def _newer(claim_id: int, replaced_by: Mapping[int, int]) -> list[int]:
+    """主張を置き換えた主張を、最後の版まで全部たどる。
 
     Args:
         claim_id: 主張の id。
         replaced_by: 置き換えられた主張の id から、置き換えた主張の id への対応。
 
     Returns:
-        置き換えた主張の id。
+        置き換えた主張の id。古い版から順に並べる。
     """
-    found: set[int] = set()
+    found: list[int] = []
     while (newer := replaced_by.get(claim_id)) is not None and newer not in found:
-        found.add(newer)
+        found.append(newer)
         claim_id = newer
     return found
 

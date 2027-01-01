@@ -123,7 +123,7 @@ def test_what_changed_is_shown_with_each_decision(changed: Tool) -> None:
 def test_a_basis_closed_without_a_replacement_shows_why(changed: Tool) -> None:
     changed("retire", id="c2", reason="提供が終わった")
 
-    assert "   今は: 置き換えた主張は無い（閉じた理由: 提供が終わった）" in review(changed)
+    assert "   今は: 有効な主張は無い（閉じた理由: 提供が終わった）" in review(changed)
 
 
 def test_decisions_without_a_linked_reason_are_named_after_the_changed_ones(changed: Tool) -> None:
@@ -185,6 +185,111 @@ def test_rechecking_takes_a_decision_off_until_another_basis_changes(
     clock.now += timedelta(minutes=5)
     changed("retire", id="c2", reason="提供が終わった")
     assert listed(review(changed)) == ["c4"]
+
+
+def test_a_rechecked_decision_comes_back_when_the_same_fact_changes_again(
+    changed: Tool, clock: FakeClock
+) -> None:
+    clock.now += timedelta(minutes=5)
+    changed("recheck", id="c3", source=DANA | {"quote": "今のままでよい"})
+    assert counts(review(changed)) == (0, 1)
+
+    clock.now += timedelta(minutes=5)
+    change(changed, "c6", "Acme の無料枠は 1 分 5 回まで")
+
+    reply = review(changed)
+    assert listed(reply) == ["c3", "c5"]
+    # 確かめたのは 60 回の版なので、そこからの変化を見せる
+    assert (
+        "c3 [決定] 夜の同期は待ち行列を作らない\n"
+        "   前提だった: c6 [事実] Acme の無料枠は 1 分 60 回まで\n"
+        "   今は: c7 [事実] Acme の無料枠は 1 分 5 回まで\n"
+    ) in reply
+
+
+def test_a_rechecked_decision_comes_back_when_another_basis_closes(
+    tool: Tool, clock: FakeClock
+) -> None:
+    fact(tool, "Acme の無料枠は 1 分 100 回まで")
+    fact(tool, "Birch の保存期間は 30 日")
+    claim(tool, "待ち行列を作らない", "c1", "c2")
+    change(tool, "c1", "Acme の無料枠は 1 分 60 回まで")
+    clock.now += timedelta(minutes=5)
+    tool("recheck", id="c3", source=DANA | {"quote": "今のままでよい"})
+    assert counts(review(tool)) == (0, 0)
+
+    clock.now += timedelta(minutes=5)
+    tool("retire", id="c2", reason="提供が終わった")
+
+    reply = review(tool)
+    assert listed(reply) == ["c3"]
+    assert "前提だった: c2" in reply
+    assert "前提だった: c1" not in reply
+
+
+def test_a_rechecked_decision_comes_back_through_an_inference_left_unchecked(
+    tool: Tool, clock: FakeClock
+) -> None:
+    fact(tool, "Acme の無料枠は 1 分 100 回まで")
+    claim(tool, "夜の同期は無料枠に収まる", "c1", kind="inference")
+    claim(tool, "待ち行列を作らない", "c2")
+    change(tool, "c1", "Acme の無料枠は 1 分 60 回まで")
+    clock.now += timedelta(minutes=5)
+    tool("recheck", id="c3", source=DANA | {"quote": "今のままでよい"})
+    assert listed(review(tool)) == ["c2"]
+
+    clock.now += timedelta(minutes=5)
+    change(tool, "c4", "Acme の無料枠は 1 分 5 回まで")
+
+    reply = review(tool)
+    assert listed(reply) == ["c3", "c2"]
+    assert "   前提だった（c2 経由）: c4 [事実]" in reply
+    # 確かめていない推論には、書いたときの版からの変化を 1 組だけ見せる
+    assert "   前提だった: c1 [事実]" in reply
+    assert "   前提だった: c4 [事実]" not in reply
+
+
+def test_a_rechecked_decision_comes_back_when_what_the_current_fact_rests_on_closes(
+    tool: Tool, clock: FakeClock
+) -> None:
+    fact(tool, "Acme の無料枠は 1 分 100 回まで")
+    claim(tool, "待ち行列を作らない", "c1")
+    fact(tool, "Acme の料金表は 2026 年版が最新")
+    basis = [{"claim": "c3", "effect": "料金表に載っている"}]
+    change_to = {"replaces": "c1", "replace_reason": "変わった", "valid_from": "2026-11-25"}
+    fact(tool, "Acme の無料枠は 1 分 60 回まで", based_on=basis, **change_to)
+    clock.now += timedelta(minutes=5)
+    tool("recheck", id="c2", source=DANA | {"quote": "今のままでよい"})
+    assert counts(review(tool)) == (0, 0)
+
+    clock.now += timedelta(minutes=5)
+    tool("retire", id="c3", reason="料金表が無くなった")
+
+    reply = review(tool)
+    assert listed(reply) == ["c2", "c4"]
+    assert "   前提だった（c4 経由）: c3 [事実]" in reply
+
+
+def test_the_version_a_decision_rests_on_directly_is_shown_beside_an_older_one(tool: Tool) -> None:
+    fact(tool, "Acme の無料枠は 1 分 100 回まで")
+    claim(tool, "夜の同期は無料枠に収まる", "c1", kind="inference")
+    change(tool, "c1", "Acme の無料枠は 1 分 60 回まで")
+    claim(tool, "待ち行列を作らない", "c2", "c3")
+    change(tool, "c3", "Acme の無料枠は 1 分 5 回まで")
+
+    reply = review(tool)
+
+    assert "   前提だった（c2 経由）: c1 [事実]" in reply
+    assert "   前提だった: c3 [事実]" in reply
+
+
+def test_a_replacement_that_was_closed_later_shows_its_own_reason(changed: Tool) -> None:
+    changed("retire", id="c6", reason="無料枠が無くなった")
+
+    assert (
+        "   前提だった: c1 [事実] Acme の無料枠は 1 分 100 回まで\n"
+        "   今は: 有効な主張は無い（閉じた理由: 無料枠が無くなった）\n"
+    ) in review(changed)
 
 
 def test_a_recheck_before_the_change_does_not_hide_the_decision(

@@ -201,11 +201,8 @@ class SearchClaims:
         )
         page = [*changed, *unlinked][offset : offset + limit]
         self._log(caller, query, "ok", page)
-
-        def now(closed: int) -> Claim | None:
-            return claims.get(self._store.current_version(closed) or 0)
-
-        return Reply(ok=True, text="\n".join(render_review(rows, claims, now, offset, limit)))
+        lines = render_review(rows, claims, found.latest, offset, limit)
+        return Reply(ok=True, text="\n".join(lines))
 
     def _hits(
         self,
