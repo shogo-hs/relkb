@@ -128,7 +128,7 @@ testpaths = ["tests"]
 source_paths = ["src/"]
 # mutmut は mutants/ にコピーを作ってそこでテストを流す。tests/tools が import する tools/ と、
 # 画面に出す文と同じかを test_setup.py が比べる docs/、test_listing.py が読む README.md と server.json も要る
-also_copy = ["tools/", "docs/", "README.md", "server.json"]
+also_copy = ["tools/", "docs/", "README.md", "server.json", ".github/"]  # .github/ は test_check_release.py が読む
 # 変異を入れたコードではカバレッジの門（80%）を通らないので、mutmut の中では測らない
 # 英訳の抜けを調べるテストは src/ の文を読むので、変異を入れた文まで「英訳が無い」と数えて必ず落ちる。mutmut の中では流さない
 pytest_add_cli_args = [
