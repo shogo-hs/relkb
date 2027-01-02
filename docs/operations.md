@@ -180,6 +180,13 @@ If you have no service, leave out the last line. If any of your apps run `relkb 
 
 If you copied the skills with `relkb skills`, copy them again.
 
+Updating does not change the instructions that `relkb setup` added to `~/.claude/CLAUDE.md`, and neither does running setup again. To get the current ones:
+
+1. In that file, delete everything from `<!-- relkb:start -->` to `<!-- relkb:end -->`, including those two lines.
+2. Run `relkb setup`. It adds the current instructions, and `relkb setup --undo` can still remove them later.
+
+Setup does not add them if you edited the service file or the connection, or if relkb is mentioned elsewhere in `~/.claude/CLAUDE.md`. In that case, paste the three items from [Set it up by hand](#set-it-up-by-hand) yourself. Instructions that you paste or edit by hand work the same way, but `--undo` does not remove them, so delete them yourself when you uninstall.
+
 ### Backups that relkb makes
 
 relkb stores its data with [relate](https://relatedb.ai), pinned to one version. When an update brings a different relate version, relkb copies both stores before opening them, to `store.bak-…` and `ops.bak-…` in the data folder. The name contains the previous relate version. If it cannot make the copy, it does not start, and your data is left as it was.

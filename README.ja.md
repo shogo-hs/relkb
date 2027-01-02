@@ -91,7 +91,7 @@ uv tool install relkb && RELKB_LANG=ja "$(uv tool dir --bin)/relkb" setup
 - サーバーを常駐させる。`127.0.0.1` だけで待ち受けます。落ちても、マシンを再起動しても、また起動します（macOS では、ログインしたとき）。
 - Claude Code があれば、つないで、いつ relkb を使うかの指示を `~/.claude/CLAUDE.md` に 3 項目足す。relkb が自分から動くことはなく、探すのも書き込むのもエージェントだからです。
 
-もう一度実行しても、二重にはなりません。setup は、足した物を `~/.config/relkb-setup.json` に控えます。元に戻すには `relkb setup --undo` を実行します。外すのは setup が足した設定だけで、relkb に覚えさせた記録は残ります。控えのファイルも、元に戻し終えると消えます。
+もう一度実行しても、二重にはなりません。前の版の setup が足した指示も、そのまま残ります。今の版の指示に替えるには、[更新する](docs/operations.ja.md#更新する)の手順を行います。setup は、足した物を `~/.config/relkb-setup.json` に控えます。元に戻すには `relkb setup --undo` を実行します。外すのは setup が足した設定だけで、relkb に覚えさせた記録は残ります。控えのファイルも、元に戻し終えると消えます。
 
 relkb のメッセージは、何も設定しないと英語です。`RELKB_LANG=ja` を付けて setup を実行すると、そのあとのサーバーとコマンドは、付けなくても日本語のままです。付け忘れると、エージェントが書く主張も英語になることがあります。付けずに実行してしまったら、`relkb setup --undo` のあとに `RELKB_LANG=ja relkb setup` を実行します。記録は残りますが、書いたあとの主張は訳しません。
 
