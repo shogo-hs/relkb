@@ -51,7 +51,7 @@ Where a service cannot be registered, such as in a container, use these steps or
 ```markdown
 - Before researching something, use relkb's search to see if it was researched before. To read a claim in detail, pass its id to read_doc.
 - Fetch web pages with relkb's fetch_doc and read them with read_doc, so that quotes can be checked.
-- After researching something, write a note with write_doc, then remember each conclusion as one claim.
+- After researching something, write a note with write_doc, then remember each fact you relied on as one claim. If you also gave a recommendation or a judgment of your own, remember it last, as an inference with based_on pointing to those facts. Do not repeat a fact as an inference.
   Cite both the page's URL and the note (doc:d<number>).
 ```
 

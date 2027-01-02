@@ -984,3 +984,45 @@ def test_the_guide_is_the_same_as_in_the_docs(lang: str, page: str, machine: Mac
     shown = re.sub(r"^     ", "", machine.capsys.readouterr().out, flags=re.MULTILINE)
     guide = (REPO / page).read_text().split("```markdown\n", 1)[1].split("```", 1)[0]
     assert guide in shown
+
+
+@pytest.mark.parametrize(
+    ("lang", "line"),
+    [
+        (
+            "ja",
+            "おすすめや自分の判断も答えたなら、最後にそれを、その事実を based_on でつないだ推論",
+        ),
+        (
+            "en",
+            "a recommendation or a judgment of your own, remember it last, as an inference with based_on",
+        ),
+    ],
+)
+def test_the_guide_asks_for_the_agents_own_judgment(lang: str, line: str, machine: Machine) -> None:
+    # 事実だけを残すと、次の会話が「前に何と結論した?」に答えられない
+    machine.patch.setenv("RELKB_LANG", lang)
+
+    assert machine.run() == 0
+
+    assert line in machine.guide.read_text()
+
+
+def test_a_guide_written_by_an_older_setup_is_kept_and_undone(machine: Machine) -> None:
+    machine.guide.parent.mkdir(parents=True, exist_ok=True)
+    machine.guide.write_text("# mine\n")
+    assert machine.run() == 0
+    # 前の版の setup が足した文と、その控えに戻す
+    record = machine.root / ".config/relkb-setup.json"
+    noted = json.loads(record.read_text())
+    older = "- 調べて分かったことは、結論を 1 つずつ remember で入れる。\n"
+    written = machine.guide.read_text().replace(noted["guide"], older)
+    machine.guide.write_text(written)
+    record.write_text(json.dumps(noted | {"guide": older}))
+
+    assert machine.run() == 0
+    assert machine.guide.read_text() == written
+    assert machine.run("--undo") == 0
+
+    assert machine.guide.read_text() == "# mine\n"
+    assert not record.exists()
