@@ -984,3 +984,95 @@ def test_the_guide_is_the_same_as_in_the_docs(lang: str, page: str, machine: Mac
     shown = re.sub(r"^     ", "", machine.capsys.readouterr().out, flags=re.MULTILINE)
     guide = (REPO / page).read_text().split("```markdown\n", 1)[1].split("```", 1)[0]
     assert guide in shown
+
+
+@pytest.mark.parametrize(
+    ("lang", "line"),
+    [
+        (
+            "ja",
+            "おすすめや自分の判断も答えたなら、最後にそれを、その事実を based_on でつないだ推論",
+        ),
+        (
+            "en",
+            "a recommendation or a judgment of your own, remember it last, as an inference with based_on",
+        ),
+    ],
+)
+def test_the_guide_asks_for_the_agents_own_judgment(lang: str, line: str, machine: Machine) -> None:
+    # 事実だけを残すと、次の会話が「前に何と結論した?」に答えられない
+    machine.patch.setenv("RELKB_LANG", lang)
+
+    assert machine.run() == 0
+
+    assert line in machine.guide.read_text()
+
+
+# 0.5.9 と 0.5.10 の setup が足した文
+OLDER = {
+    "ja": "- 調べ物を始める前に、前に調べたことが無いかを relkb の search で探す。"
+    "詳しく知りたい主張は read_doc に主張の番号を渡して読む。\n"
+    "- Web ページは relkb の fetch_doc で取得してから read_doc で読む（引用を照合できるように）。\n"
+    "- 調べて分かったことは、まとめを write_doc で書き、結論を 1 つずつ remember で入れる。\n"
+    "  出所には、ページの URL と、まとめの番号（doc:d<番号>）の両方を書く。\n",
+    "en": "- Before researching something, use relkb's search to see if it was researched before. "
+    "To read a claim in detail, pass its id to read_doc.\n"
+    "- Fetch web pages with relkb's fetch_doc and read them with read_doc, "
+    "so that quotes can be checked.\n"
+    "- After researching something, write a note with write_doc, "
+    "then remember each conclusion as one claim.\n"
+    "  Cite both the page's URL and the note (doc:d<number>).\n",
+}
+
+
+def _set_up_by_an_older_version(machine: Machine, lang: str) -> tuple[str, str]:
+    """前の版の setup で始めた状態にする。
+
+    Returns:
+        今の版が足す文と、前の版の文が入った指示のファイルの中身。
+    """
+    machine.patch.setenv("RELKB_LANG", lang)
+    machine.guide.parent.mkdir(parents=True, exist_ok=True)
+    machine.guide.write_text("# mine\n")
+    assert machine.run() == 0
+    record = machine.root / ".config/relkb-setup.json"
+    noted = json.loads(record.read_text())
+    written = machine.guide.read_text().replace(noted["guide"], OLDER[lang])
+    machine.guide.write_text(written)
+    record.write_text(json.dumps(noted | {"guide": OLDER[lang]}))
+    # 言語は、控えから引き継ぐ
+    machine.patch.delenv("RELKB_LANG")
+    return noted["guide"], written
+
+
+@pytest.mark.parametrize("lang", ["ja", "en"])
+def test_a_guide_written_by_an_older_setup_is_kept_and_undone(lang: str, machine: Machine) -> None:
+    _, written = _set_up_by_an_older_version(machine, lang)
+
+    assert machine.run() == 0
+    assert machine.guide.read_text() == written
+    assert machine.run("--undo") == 0
+
+    assert machine.guide.read_text() == "# mine\n"
+    assert not (machine.root / ".config/relkb-setup.json").exists()
+
+
+@pytest.mark.parametrize("lang", ["ja", "en"])
+def test_an_older_guide_is_renewed_by_deleting_it_and_running_setup(
+    lang: str, machine: Machine
+) -> None:
+    # docs/operations の「更新する」の手順
+    current, written = _set_up_by_an_older_version(machine, lang)
+    block = f"<!-- relkb:start -->\n{OLDER[lang]}<!-- relkb:end -->\n"
+    assert block in written
+    machine.guide.write_text(written.replace(block, ""))
+    done = machine.commands()
+
+    assert machine.run() == 0
+
+    assert machine.guide.read_text().endswith(block.replace(OLDER[lang], current))
+    # サーバーも接続もそのまま
+    assert machine.commands() == done
+    assert machine.run("--undo") == 0
+    assert machine.guide.read_text().strip() == "# mine"
+    assert not (machine.root / ".config/relkb-setup.json").exists()

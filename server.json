@@ -3,7 +3,7 @@
   "name": "io.github.shogo-hs/relkb",
   "title": "relkb",
   "description": "Knowledge base for AI agents: sourced, dated claims that are flagged when they go stale",
-  "version": "0.5.10",
+  "version": "0.5.11",
   "websiteUrl": "https://github.com/shogo-hs/relkb",
   "repository": {
     "url": "https://github.com/shogo-hs/relkb",
@@ -13,7 +13,7 @@
     {
       "registryType": "pypi",
       "identifier": "relkb",
-      "version": "0.5.10",
+      "version": "0.5.11",
       "runtimeHint": "uvx",
       "transport": { "type": "stdio" },
       "packageArguments": [{ "type": "positional", "value": "mcp" }],

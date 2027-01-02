@@ -4,6 +4,22 @@ What changes for people who use relkb, by version. How versions are numbered is 
 
 Entries before 0.5.0 are in Japanese. Numbers such as #97 in them refer to the private repository where relkb was developed until 0.5.0.
 
+## 0.5.11 - 2027-01-02
+
+You do not need to change anything when you update from 0.5.10. The storage format is the same, and calls to the tools that worked before still work.
+
+**To get the new instructions for your agent:** updating does not change the ones you already have. If you started with `relkb setup`, follow the steps in [Update](docs/operations.md#update). If you pasted them yourself, paste the [three items](docs/operations.md#set-it-up-by-hand) again.
+
+### Changed
+
+- The instructions that tell your agent when to use relkb now also ask it to save its own recommendation, linked to the facts behind it. A later session can then tell you what was concluded and why, not only the facts. In our tests with a smaller model, the recommendation was saved 18 times out of 18, up from 2 out of 18 (one topic, in English and Japanese).
+- `relkb merge` is about three times faster when it adds many claims to a large knowledge base (from 3 min 37 s to 1 min 1 s for 420 claims, one run each).
+
+### Fixed
+
+- Many `relkb call` commands run at the same time no longer fail after 30 seconds while the line is still moving. They give up only if the same relkb keeps the data folder for 30 seconds.
+- When a question is too long and only its first words are used, the list of recent claims and the list of decisions that need review now say so, as the ordinary search already did.
+
 ## 0.5.10 - 2027-01-01
 
 Unless the note about Japanese below applies to you, you do not need to change anything when you update from 0.5.9. The storage format is the same, and calls to the tools that worked before still work. This is the first version prepared for PyPI and the MCP Registry.

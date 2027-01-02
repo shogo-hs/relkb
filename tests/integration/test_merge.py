@@ -5,6 +5,7 @@ import re
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -13,6 +14,7 @@ from relkb.adapters.inbound import cli
 from relkb.adapters.inbound.cli import main
 from relkb.adapters.outbound.doc_folder import DocFiles
 from relkb.adapters.outbound.kb_folder import read_snapshot, write_snapshot
+from relkb.application.use_cases import merge as merge_module
 from relkb.application.use_cases.merge import MergeClaims, Merged
 from relkb.application.use_cases.transfer import (
     ImportRefusedError,
@@ -150,6 +152,35 @@ def test_merging_twice_changes_nothing(
     assert counts(result) == (0, 2, 0, 0)
     assert kb.store.snapshot(with_calls=False) == after
     assert doc_files(home) == files
+
+
+def test_work_per_claim_does_not_grow_with_the_export(
+    tmp_path: Path, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """1 件足すごとに渡された主張を全部照らし直すと、数千件の書き出しが終わらない。"""
+
+    def looks(size: int) -> int:
+        """Size 件を空の relkb に足すあいだに、同じ本文かを見るために本文をそろえた回数。"""
+        source = open_knowledge_base(Home(tmp_path / f"from{size}"), clock)
+        target = open_knowledge_base(Home(tmp_path / f"to{size}"), clock)
+        seen = Mock(wraps=merge_module.squash)
+        try:
+            for number in range(size):
+                put(
+                    source,
+                    " ".join([f"w{number}x{i}" for i in range(6)]),
+                    about=["自治体"] if number else [TOWN],
+                )
+            folder = pack(source, tmp_path / f"pack{size}")
+            with monkeypatch.context() as patched:
+                patched.setattr(merge_module, "squash", seen)
+                assert merge(target, folder).added == size
+        finally:
+            source.close()
+            target.close()
+        return seen.call_count
+
+    assert looks(20) == 2 * looks(10)
 
 
 def test_similar_claim_is_refused_and_left_to_a_person(
