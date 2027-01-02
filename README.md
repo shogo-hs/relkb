@@ -93,7 +93,7 @@ uv tool install relkb && "$(uv tool dir --bin)/relkb" setup
 - Runs the server in the background. It listens on `127.0.0.1` only, and starts again after a crash or a reboot (on macOS, when you log in).
 - If you have Claude Code, connects it to the server and adds three items to `~/.claude/CLAUDE.md` that say when to use relkb. relkb does nothing on its own: your agent does the searching and the writing.
 
-Running it again does not add anything twice. Setup keeps a list of what it added in `~/.config/relkb-setup.json`. To undo it, run `relkb setup --undo`. That removes only the settings that setup added, and keeps what relkb has stored. The list is deleted once everything is undone.
+Running it again does not add anything twice. It also does not change instructions that an earlier version added; to get the current ones, see [Update](https://github.com/shogo-hs/relkb/blob/main/docs/operations.md#update). Setup keeps a list of what it added in `~/.config/relkb-setup.json`. To undo it, run `relkb setup --undo`. That removes only the settings that setup added, and keeps what relkb has stored. The list is deleted once everything is undone.
 
 relkb's messages are in English. For Japanese, follow the [Japanese README](https://github.com/shogo-hs/relkb/blob/main/README.ja.md#始め方), which runs setup with `RELKB_LANG=ja`. relkb then keeps using the language you ran setup with. If you ran setup with version 0.5.9 or earlier and see Japanese messages, run `relkb setup --undo`, then `RELKB_LANG=en relkb setup`. This keeps your claims, but does not translate them.
 
